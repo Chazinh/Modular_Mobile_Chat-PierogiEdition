@@ -7,6 +7,23 @@ implemented features.
 
 ## Released
 
+### ModularChat 4.3.7: Local Wi-Fi Stability, Stay-in-Chat Recovery, OpenAI Preset Removal & Colab Gateway Worker — 2026-12-13
+
+- **Local Wi-Fi connection stability & hysteresis (`client/src/server-connection.js`, `client/src/api.js`)**:
+  - Raised PC health-probe timeouts from `400 ms` to `1200 ms` (initial) and `2500 ms` when already connected to the PC host, eliminating false disconnects from brief Wi-Fi jitter.
+  - Added 2-miss hysteresis (`pcMisses`) before dropping an active PC connection to the embedded local host or emitting `PC_CONNECTION_LOST`.
+  - Stopped `navigator.connection` `change` events from immediately invalidating and aborting active PC requests; instead they schedule a gentle 500 ms probe.
+  - Marked background `/api/events` SSE (`subscribeEvents`) as `passive: true` so transient background stream drops no longer call `failed(target)` or trigger `mc:pc-connection-lost`, and removed premature modal dispatch from `connectionFailed()`.
+- **Keep open conversation on connection switches (`client/src/App.jsx`, `client/src/components/ChatView.jsx`)**:
+  - Removed `setOpenId(null)` and `setChats([])` from the `mc:connection-change` handler so host oscillations never kick the user out of the open chat back to the chat list menu; the active chat refreshes in place and `ConnectionLossModal` closes automatically once PC connectivity recovers.
+  - Updated `ChatView.load()` to ignore `STALE_CONNECTION` errors instead of marking the view offline.
+- **OpenAI model preset removed (`server-rust/src/presets.json`, `server-rust/src/presets.rs`, `client/src/default-presets.js`, `client/src/api.js`)**:
+  - Removed `gpt-6-2-sol` (`Gpt-sol-6.2`) from server and client default presets and retired its ID and route marks (`gpt-6.2-sol`, `gpt-sol-6.2`) so existing conversations migrate cleanly to `deepseek-v41-flash` and legacy server/cache entries stay hidden (generic OpenAI-compatible wire protocol remains intact).
+- **Cloudflare Worker Colab gateway with strongly consistent Durable Object (`scripts/colab-gateway-worker.js`)**:
+  - Added the Cloudflare Worker gateway using a SQLite-backed Durable Object (`UpstreamState` / `UPSTREAM_DO`) to eliminate 60-second per-PoP KV stale tunnel reads that caused HTTP 530 (Error 1033), plus `DELETE /_admin/upstream` cleanup, one automatic retry on HTTP 530 re-reading the DO, and clean JSON `503` (`COLAB_TUNNEL_530`) fallback instead of raw HTML 530.
+- **Automated regression tests (`tests/regression-connection-stability-and-stay-in-chat.test.js`, `tests/regression-gpt-sol-62.test.js`, `tests/regression-colab-gateway-worker.test.js`, `tests/server-connection.test.js`, `server-rust/src/presets.rs`, `server-rust/tests/context_contracts.rs`)**:
+  - Added regression coverage for 2500 ms probe / 2-miss hysteresis, gentle `navigator.connection` handling, passive SSE errors, staying in the open chat across `mc:connection-change`, OpenAI preset retirement/filtering, and Worker Durable Object 530 retry + `DELETE` clearing.
+
 ### ModularChat 4.3.6: GPT 6.2 Sol System Mode, Style-Repair Acceptance & Dialogue/Monologue Reconciliation — 2026-11-27
 
 - **GPT 6.2 Sol `systemMode` restored to `"system"` (`server-rust/src/presets.json`)**:
