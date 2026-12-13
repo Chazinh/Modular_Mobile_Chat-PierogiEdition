@@ -32,7 +32,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
   let health = null;
   const onStatus = detail => { health = detail; notifyStatus(detail); };
   let active = null, validUntil = 0, syncedUntil = 0, syncRetryAt = 0, epoch = 0, pending = null, boundary = null, stopWatching = null;
-  let preferredKind = 'auto';
+  let preferredKind = 'auto', pcMisses = 0;
   const leases = new Map();
   const capturedEpochs = new WeakMap();
   const local = () => mode === 'auto' && native() ? embedded?.target() : null;
@@ -67,6 +67,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
     storage.setItem('mc.connection', JSON.stringify(next));
     try { storage.removeItem('mc.server'); } catch { /* The new record takes precedence. */ }
     if (!leases.size) active = local();
+    pcMisses = 0;
     invalidate();
     return () => {
       if (previous.record) storage.setItem('mc.connection', previous.record); else storage.removeItem('mc.connection');
@@ -87,7 +88,8 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
   }
   async function available(server, key, signal, timeoutMs) {
     const timeout = new AbortController();
-    const deadline = timeoutMs || (local() ? 400 : 2500);
+    // 400ms caused constant false LAN disconnects on Android Wi-Fi power-save/wake even in the same room.
+    const deadline = timeoutMs || (local() ? (active?.kind === 'pc' ? 2500 : 1200) : 2500);
     const timer = timers.setTimeout(() => timeout.abort(), deadline);
     try {
       const combined = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
@@ -163,6 +165,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
         else if (remote && remote !== lan && await available(remote, pcToken, controller.signal)) selected = { server: remote, kind: 'pc' };
         check();
         pcReachable = !!selected;
+        if (pcReachable) pcMisses = 0;
       }
       if (desired === 'local' && !host) throw startupFailure || error('LOCAL_HOST_UNAVAILABLE', 'O host Android não está disponível. Tente novamente ou configure o PC.');
       if (host && selected && !pcToken) {
@@ -200,6 +203,12 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
         } finally { if (boundary === controller) boundary = null; }
       }
       check();
+      if (!selected && !requiredKind && active?.kind === 'pc' && !pcReachable) {
+        // Require consecutive probe failures before dropping an active PC session to local host.
+        if (++pcMisses < 2) {
+          selected = active;
+        }
+      }
       if (!selected && requiredKind === 'pc') throw error('PC_UNAVAILABLE', 'Não consegui conectar ao PC. Confira o endereço, a porta, o servidor e o firewall.');
       if (!selected && host) {
         if (wasPc && !pcReachable) {
@@ -218,8 +227,9 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       if (startedAt !== epoch || controller.signal.aborted) throw error('STALE_CONNECTION', 'A conexão mudou. Tente novamente.');
       const changed = active?.server !== selected.server || active?.kind !== selected.kind;
       active = selected;
+      if (selected.kind !== 'pc') pcMisses = 0;
       write('mc.active_kind', selected.kind);
-      validUntil = now() + (host ? 10000 : 30000);
+      validUntil = now() + (pcMisses > 0 ? 3000 : host ? 10000 : 30000);
       if (requiredKind) preferredKind = requiredKind === 'local' ? 'local' : 'auto';
       if (changed || requiredKind) onChange(selected.server, { kind: selected.kind, sync: syncResult });
       if (syncResult) onStatus({ code: 'SYNCED', kind: selected.kind, skippedVectors: syncResult.skippedVectors,
@@ -297,9 +307,22 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       timer = null;
       if (foreground() && !stopped) timer = timers.setTimeout(tick, 0);
     };
+    const networkChanged = () => {
+      // Android fires navigator.connection 'change' on minor Wi-Fi RSSI/link-speed fluctuations.
+      // When already connected to PC and still online, re-probe gently after settle instead of aborting requests.
+      if (active?.kind === 'pc' && nav?.onLine !== false && foreground() && !stopped) {
+        validUntil = 0;
+        if (!pending) {
+          timers.clearTimeout(timer);
+          timer = timers.setTimeout(tick, 500);
+        }
+        return;
+      }
+      changed();
+    };
     for (const event of ['online', 'offline', 'mc:resume']) win?.addEventListener(event, changed);
     doc?.addEventListener('visibilitychange', changed);
-    nav?.connection?.addEventListener('change', changed);
+    nav?.connection?.addEventListener('change', networkChanged);
     const stopHost = embedded?.subscribe?.(state => {
       if (state.phase === 'ready' && (!pending || pending.controller.signal.aborted)) changed();
     });
@@ -312,7 +335,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       stopHost?.();
       for (const event of ['online', 'offline', 'mc:resume']) win?.removeEventListener(event, changed);
       doc?.removeEventListener('visibilitychange', changed);
-      nav?.connection?.removeEventListener('change', changed);
+      nav?.connection?.removeEventListener('change', networkChanged);
       if (stopWatching === stop) stopWatching = null;
     };
     stopWatching = stop;
@@ -378,9 +401,6 @@ export const startConnection = () => connection.start({ window, document, naviga
 export const invalidateConnection = () => connection.invalidate();
 export const connectionFailed = target => {
   if (native() && (!target || target.server === connection.current())) {
-    if (connection.kind() === 'pc') {
-      window.dispatchEvent(new CustomEvent('mc:pc-connection-lost', { detail: { server: target?.server } }));
-    }
     connection.invalidate();
   }
 };

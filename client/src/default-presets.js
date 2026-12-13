@@ -1,5 +1,5 @@
-const HIDDEN_PRESETS = new Set(['gemma-4', 'minimax-m31', 'nemotron-35', 'muse-spark-13']);
-export const narrativeRouteVisible = route => !/(?:gemma[-_ ]?4|minimax|nemotron|muse)/i.test(route || '');
+const HIDDEN_PRESETS = new Set(['gemma-4', 'minimax-m31', 'nemotron-35', 'muse-spark-13', 'gpt-6-2-sol']);
+export const narrativeRouteVisible = route => !/(?:gemma[-_ ]?4|minimax|nemotron|muse|gpt-6\.2-sol|gpt-sol-6\.2)/i.test(route || '');
 export const narrativePresetVisible = preset => !HIDDEN_PRESETS.has(preset.id)
   && narrativeRouteVisible(preset.family) && narrativeRouteVisible(preset.groupRoute);
 
@@ -127,30 +127,6 @@ export const DEFAULT_PRESETS = {
       defaultEffort: "high",
       thinkingCanDisable: true,
       thinkingDefault: false,
-      thinking: "enabled",
-      available: true
-    },
-    {
-      id: "gpt-6-2-sol",
-      groupRoute: "Gpt-sol-6.2",
-      thinkingCanDisable: true,
-      selectable: true,
-      label: "Gpt-sol-6.2",
-      family: "openai",
-      preferredRoutes: [
-        "Gpt-sol-6.2",
-        "cx/gpt-6.2-sol",
-        "cx/gpt-6.2-sol(high)",
-        "cx/gpt-6.2-sol[1m]"
-      ],
-      routes: [
-        { id: "Gpt-sol-6.2" },
-        { id: "cx/gpt-6.2-sol" },
-        { id: "cx/gpt-6.2-sol(high)" },
-        { id: "cx/gpt-6.2-sol[1m]" }
-      ],
-      efforts: ["low", "medium", "high"],
-      defaultEffort: "high",
       thinking: "enabled",
       available: true
     }

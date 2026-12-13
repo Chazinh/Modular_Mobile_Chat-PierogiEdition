@@ -140,6 +140,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
       setOffline(false);
       return c;
     } catch (e) {
+      if (e.code === 'STALE_CONNECTION') return null;
       setOffline(true);
       if (e.status && e.status !== 0) setError(e.message);
       return null;

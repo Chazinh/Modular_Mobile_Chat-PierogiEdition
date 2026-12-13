@@ -1050,9 +1050,9 @@ fn bounded_context_defaults_and_unprocessed_backlog_cap() {
 }
 
 #[test]
-fn gpt_sol_62_uses_system_mode_and_tail_reinforces_style_and_size() {
+fn system_mode_preset_tail_reinforces_style_and_size() {
     let p = presets::request(
-        &json!({"presetId":"gpt-6-2-sol","routeId":"Gpt-sol-6.2","effort":"high"}),
+        &json!({"presetId":"claude-sonnet-5-5","routeId":"Sonnet","effort":"medium"}),
         vec![],
         &json!({}),
     );

@@ -104,6 +104,7 @@ export default function App() {
       setOffline(false);
       setStatus('online');
       setError(''); setConnectionError('');
+      if (config.kind === 'pc') setConnectionLossOpen(false);
     } catch (e) {
       if (!isCurrent() || signal.aborted || e.code === 'STALE_CONNECTION') return;
       setOffline(true);
@@ -224,15 +225,18 @@ export default function App() {
       const changedHost = visibleOrigin.current !== origin;
       visibleOrigin.current = origin;
       listRequests.current.cancel();
-      if (changedHost) { setChats([]); setOpenId(null); setCreatedChat(null); }
-      if (config.kind === 'pc') wasOnPcRef.current = true;
+      if (changedHost) setCreatedChat(null);
+      if (config.kind === 'pc') {
+        wasOnPcRef.current = true;
+        setConnectionLossOpen(false);
+      }
       setKind(config.kind);
       setNeedsServer(config.needsServer);
       if (config.embeddedReady) setUnpaired(false);
       setConnectionError('');
       setStatus('checking');
       if (document.visibilityState !== 'hidden') refresh();
-      if (!changedHost) window.dispatchEvent(new CustomEvent('mc:event', { detail: { type: 'connection' } }));
+      window.dispatchEvent(new CustomEvent('mc:event', { detail: { type: 'connection', changedHost } }));
     };
     window.addEventListener('mc:connection-change', connectionChanged);
     return () => window.removeEventListener('mc:connection-change', connectionChanged);

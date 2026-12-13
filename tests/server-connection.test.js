@@ -176,7 +176,7 @@ test('auto: standalone sem configuração PC; recusa de conexão ativa host sem 
   assert.ok(f.calls.every(c => c.options.headers.Authorization === 'Bearer fixture-token'));
 });
 
-test('auto: deadline PC de 400ms e fallback após abort, sem garantia de latência de recusa', async () => {
+test('auto: deadline PC inicial de 1200ms e fallback após abort, sem garantia de latência de recusa', async () => {
   const pendingTimers = new Map(); let seq = 0;
   const timers = { setTimeout: (fn, ms) => { pendingTimers.set(++seq, { fn, ms }); return seq; }, clearTimeout: id => pendingTimers.delete(id) };
   const f = autoFixture({ timers, fetch: (_url, options) => new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })) });
@@ -184,7 +184,7 @@ test('auto: deadline PC de 400ms e fallback após abort, sem garantia de latênc
   const resolution = f.connection.resolveTarget();
   assert.equal(pendingTimers.size, 1);
   const timer = [...pendingTimers.values()][0];
-  assert.equal(timer.ms, 400);
+  assert.equal(timer.ms, 1200);
   timer.fn();
   assert.equal((await resolution).kind, 'local');
   assert.equal(pendingTimers.size, 0);

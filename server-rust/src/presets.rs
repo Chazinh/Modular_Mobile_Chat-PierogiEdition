@@ -12,11 +12,13 @@ pub fn narrative_route_visible(route: &str) -> bool {
         .iter().any(|mark| lower.contains(mark))
 }
 /// Retired presets: old conversations that use them still open and generate with the current default preset.
-const RETIRED_PRESETS: &[&str] = &["space-bunny"];
-/// Routes that must not be exposed or selected (e.g. space-bunny is retired).
+const RETIRED_PRESETS: &[&str] = &["space-bunny", "gpt-6-2-sol"];
+/// Routes that must not be exposed or selected (e.g. space-bunny and gpt-6-2-sol are retired).
 const RETIRED_ROUTE_MARKS: &[&str] = &[
     "space-bunny",
     "nvidia/z-ai/glm-5.2",
+    "gpt-6.2-sol",
+    "gpt-sol-6.2",
 ];
 pub fn selectable_route(route: &str) -> bool {
     !route.trim().is_empty() && route.len() <= 512 && !route.chars().any(char::is_control)
@@ -482,26 +484,31 @@ mod tests {
     }
 
     #[test]
-    fn gpt_sol_62_resolves_with_low_medium_high_efforts() {
+    fn gpt_sol_62_is_retired_and_migrates_to_default() {
         for route in ["Gpt-sol-6.2", "cx/gpt-6.2-sol", "cx/gpt-6.2-sol(high)"] {
-            let preset = for_route(route);
-            assert_eq!(preset["id"], "gpt-6-2-sol", "route {route} should match gpt-6-2-sol");
-            for effort in ["low", "medium", "high"] {
-                let resolved = resolve(
-                    &json!({"presetId": "gpt-6-2-sol", "routeId": route, "effort": effort}),
-                    None,
-                )
-                .unwrap();
-                assert_eq!(resolved["effort"], effort);
-                let plan = request(
-                    &json!({"presetId": "gpt-6-2-sol", "routeId": route, "effort": effort}),
-                    vec![],
-                    &json!({}),
-                );
-                assert_eq!(plan.body["reasoning_effort"], effort);
-                // Codex responsesLite injects its built-in coding-agent developer prompt when role=system is absent.
-                assert_eq!(plan.system_mode, "system");
-            }
+            assert!(!selectable_route(route), "route {route} must be unselectable");
+            assert!(resolve(&json!({"routeId": route}), None).is_err());
+            let (migrated_route, migrated_preset, migrated_effort) =
+                migrate("gpt-6-2-sol", route, &json!("high"));
+            assert_eq!(migrated_preset, "deepseek-v41-flash");
+            assert_eq!(migrated_route, "cbai/deepseek-v4.1-flash");
+            assert_eq!(migrated_effort, "high");
         }
+        let catalog = public(
+            &[
+                "Deepseek".into(),
+                "Gpt-sol-6.2".into(),
+                "cx/gpt-6.2-sol".into(),
+            ],
+            &json!({}),
+        );
+        assert!(catalog.iter().all(|p| p["id"] != "gpt-6-2-sol"));
+        assert!(catalog.iter().all(|p| {
+            p["routes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|r| !r["id"].as_str().unwrap_or_default().to_lowercase().contains("gpt"))
+        }));
     }
 }
