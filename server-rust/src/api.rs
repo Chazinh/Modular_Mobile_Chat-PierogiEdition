@@ -64,8 +64,10 @@ pub struct AppState {
     pub locks: Locks,
     pub validation: Value,
     pub providers: crate::providers::RuntimeProviders,
+    pub antigravity: crate::antigravity::AntigravityClient,
     pub policy: crate::memory_backend::PolicySnapshot,
     mobile_providers: Arc<tokio::sync::Mutex<crate::providers::MobileProviders>>,
+    remote_llm: Arc<tokio::sync::Mutex<Option<crate::providers::RemoteLlmConfig>>>,
     configuration_gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) discovery: Option<Arc<crate::local_discovery::Discovery>>,
     /// Route list as last fetched from the providers (see `models`).
@@ -101,10 +103,25 @@ impl AppState {
         } else {
             crate::providers::MobileProviders::default()
         };
+        let remote_llm = if config.is_android() {
+            mobile_providers
+                .providers
+                .iter()
+                .find(|p| p.id == crate::providers::REMOTE_LLM_PROVIDER_ID)
+                .and_then(crate::providers::RemoteLlmConfig::from_mobile_provider)
+        } else {
+            crate::providers::load_remote_llm(&config.data_dir)?
+        };
         let providers = if config.is_android() {
             crate::providers::RuntimeProviders::new_for_android(mobile_providers.runtime()?)
         } else {
-            crate::providers::RuntimeProviders::new(config.providers.clone())
+            let merged = match (config.providers.as_deref(), remote_llm.as_ref()) {
+                (Some(p), Some(r)) => Some(Arc::new(p.with_remote_llm(Some(r)))),
+                (Some(_), None) => config.providers.clone(),
+                (None, Some(r)) => Some(Arc::new(crate::providers::Providers::from_remote_llm(r))),
+                (None, None) => None,
+            };
+            crate::providers::RuntimeProviders::new(merged)
         };
         let memory_policy = if store.encrypted {
             match store.call(Request::LoadMobilePolicy).await {
@@ -152,6 +169,7 @@ impl AppState {
         );
         generation.locks = locks.clone();
         generation.providers = providers.clone();
+        let antigravity = generation.antigravity.clone();
         let mut runner = Runner::new(
             store.clone(),
             local.clone(),
@@ -174,8 +192,10 @@ impl AppState {
             locks,
             validation,
             providers,
+            antigravity,
             policy,
             mobile_providers: Arc::new(tokio::sync::Mutex::new(mobile_providers)),
+            remote_llm: Arc::new(tokio::sync::Mutex::new(remote_llm)),
             configuration_gate: Arc::new(tokio::sync::Mutex::new(())),
             discovery,
             models_cache: Arc::default(),
@@ -187,6 +207,7 @@ impl AppState {
     }
     pub async fn shutdown(&self) {
         self.generation.shutdown().await;
+        self.antigravity.shutdown().await;
         self.runner.stop();
         if let Some(mut worker) = self.worker.lock().await.take()
             && tokio::time::timeout(Duration::from_secs(10), &mut worker)
@@ -214,10 +235,11 @@ impl AppState {
     async fn fresh_models(&self) -> Result<Vec<String>> {
         self.refresh_discovery().await?;
         let snapshot = self.providers.snapshot();
+        let has_antigravity = !self.config.is_android() && self.antigravity.is_available();
         let mut ids: Vec<String> = match snapshot {
             Some(providers) => match providers.models(&self.client).await {
                 Ok(ids) => ids,
-                Err(_) if self.config.is_android() => Vec::new(),
+                Err(_) if self.config.is_android() || has_antigravity => Vec::new(),
                 Err(e) => return Err(e),
             },
             None => Vec::new(),
@@ -225,6 +247,9 @@ impl AppState {
         .into_iter()
         .filter(|id| presets::selectable_route(id))
         .collect();
+        if has_antigravity && !ids.iter().any(|id| id == crate::antigravity::DEFAULT_ANTIGRAVITY_ROUTE) {
+            ids.push(crate::antigravity::DEFAULT_ANTIGRAVITY_ROUTE.into());
+        }
         if self.config.is_android() {
             ids.push("mobile-local".into());
         }
@@ -335,9 +360,146 @@ impl AppState {
             .await?;
         self.providers.set(runtime);
         *old = next;
+        *self.remote_llm.lock().await = old
+            .providers
+            .iter()
+            .find(|p| p.id == crate::providers::REMOTE_LLM_PROVIDER_ID)
+            .and_then(crate::providers::RemoteLlmConfig::from_mobile_provider);
         *self.models_cache.lock().unwrap() = None;
         self.runner.reset_cooldown();
         Ok(old.redacted())
+    }
+    async fn get_remote_llm(&self) -> Value {
+        self.remote_llm
+            .lock()
+            .await
+            .as_ref()
+            .map_or_else(
+                crate::providers::RemoteLlmConfig::redacted_empty,
+                crate::providers::RemoteLlmConfig::redacted,
+            )
+    }
+    async fn update_remote_llm(&self, body: &Value) -> Result<Value> {
+        let _gate = self.configuration_gate.lock().await;
+        let mut current = self.remote_llm.lock().await;
+        let explicitly_disabled = body.get("enabled") == Some(&Value::Bool(false));
+        let next_cfg = if explicitly_disabled {
+            None
+        } else {
+            let raw_base = match body.get("baseUrl") {
+                Some(Value::String(raw)) => (!raw.trim().is_empty()).then(|| raw.clone()),
+                Some(Value::Null) => None,
+                Some(_) => return Err(Error::new(400, "baseUrl inválida.")),
+                None => current.as_ref().map(|prev| prev.base_url.clone()),
+            };
+            match raw_base {
+                None => {
+                    if body.get("baseUrl").is_some() {
+                        None
+                    } else {
+                        return Err(Error::new(400, "Informe baseUrl do servidor remoto."));
+                    }
+                }
+                Some(base_url) => {
+                    let model = match body.get("model") {
+                        Some(Value::String(m)) => {
+                            let trimmed = m.trim();
+                            if trimmed.is_empty() {
+                                crate::providers::DEFAULT_REMOTE_LLM_MODEL.to_owned()
+                            } else {
+                                trimmed.to_owned()
+                            }
+                        }
+                        Some(Value::Null) | None => current
+                            .as_ref()
+                            .map(|prev| prev.model.clone())
+                            .unwrap_or_else(|| crate::providers::DEFAULT_REMOTE_LLM_MODEL.to_owned()),
+                        Some(_) => return Err(Error::new(400, "Modelo remoto inválido.")),
+                    };
+                    let clear_key = body.get("clearKey") == Some(&Value::Bool(true));
+                    let api_key = if clear_key {
+                        None
+                    } else {
+                        match body.get("apiKey") {
+                            Some(Value::String(k)) if !k.is_empty() => {
+                                Some(crate::providers::Secret(k.clone()))
+                            }
+                            Some(Value::Null) => None,
+                            Some(Value::String(_)) | None => current
+                                .as_ref()
+                                .filter(|prev| {
+                                    crate::providers::normalize_base_url(&prev.base_url)
+                                        == crate::providers::normalize_base_url(&base_url)
+                                })
+                                .and_then(|prev| prev.api_key.clone()),
+                            Some(_) => return Err(Error::new(400, "Chave de API remota inválida.")),
+                        }
+                    };
+                    let cfg = crate::providers::RemoteLlmConfig {
+                        base_url,
+                        api_key,
+                        model,
+                    };
+                    cfg.validate()?;
+                    Some(crate::providers::RemoteLlmConfig {
+                        base_url: cfg.base_url.trim_end_matches('/').to_owned(),
+                        ..cfg
+                    })
+                }
+            }
+        };
+        if self.config.is_android() {
+            let mut mobile = self.mobile_providers.lock().await;
+            let mut next_mobile = mobile.clone();
+            next_mobile
+                .providers
+                .retain(|p| p.id != crate::providers::REMOTE_LLM_PROVIDER_ID);
+            if let Some(cfg) = next_cfg.as_ref() {
+                next_mobile.providers.push(cfg.to_mobile_provider());
+            }
+            if next_mobile.default.as_deref() == Some(crate::providers::REMOTE_LLM_PROVIDER_ID)
+                && next_cfg.is_none()
+            {
+                next_mobile.default = next_mobile.providers.first().map(|p| p.id.clone());
+            }
+            let discovered = match &self.discovery {
+                Some(discovery) => discovery.cached_provider().await,
+                None => None,
+            };
+            let runtime = next_mobile.runtime_with_discovered(discovered)?;
+            self.store
+                .call(Request::SaveMobileProviders(next_mobile.clone()))
+                .await?;
+            self.providers.set(runtime);
+            *mobile = next_mobile;
+        } else {
+            crate::providers::save_remote_llm(&self.config.data_dir, next_cfg.as_ref())?;
+            let next_providers = match next_cfg.as_ref() {
+                Some(cfg) => {
+                    let updated = self
+                        .providers
+                        .snapshot()
+                        .map(|cur| cur.with_remote_llm(Some(cfg)))
+                        .unwrap_or_else(|| crate::providers::Providers::from_remote_llm(cfg));
+                    Some(Arc::new(updated))
+                }
+                None => self
+                    .providers
+                    .snapshot()
+                    .map(|cur| cur.with_remote_llm(None))
+                    .filter(|p| !p.is_empty())
+                    .map(Arc::new),
+            };
+            self.providers.set(next_providers);
+        }
+        *current = next_cfg;
+        *self.models_cache.lock().unwrap() = None;
+        self.runner.reset_cooldown();
+        let _ = self.events.send(json!({"type":"providers"}));
+        Ok(current.as_ref().map_or_else(
+            crate::providers::RemoteLlmConfig::redacted_empty,
+            crate::providers::RemoteLlmConfig::redacted,
+        ))
     }
     async fn update_policy(&self, body: &Value) -> Result<Value> {
         let _gate = self.configuration_gate.lock().await;
@@ -714,6 +876,42 @@ async fn dispatch(
             out
         }
         ["local", "providers"] if put => state.update_providers(&b).await?,
+        ["remote-llm"] if get => state.get_remote_llm().await,
+        ["remote-llm"] if put => state.update_remote_llm(&b).await?,
+        ["antigravity", "status"] if get => state.antigravity.status().await,
+        ["antigravity", "login"] if post => {
+            let out = state.antigravity.start_login().await?;
+            *state.models_cache.lock().unwrap() = None;
+            let _ = state.events.send(json!({"type":"providers"}));
+            out
+        }
+        ["remote-llm", "health"] if get => {
+            let cfg = state.remote_llm.lock().await.clone();
+            match cfg {
+                Some(cfg) => {
+                    let health = crate::providers::check_remote_health(
+                        &state.client,
+                        &cfg.base_url,
+                        cfg.api_key.as_ref().map(|k| k.0.as_str()),
+                    )
+                    .await;
+                    if health["ok"] != true {
+                        status = 503;
+                    }
+                    health
+                }
+                None => {
+                    status = 503;
+                    json!({
+                        "ok": false,
+                        "httpStatus": Value::Null,
+                        "latencyMs": 0,
+                        "url": Value::Null,
+                        "error": "URL do Colab não configurada."
+                    })
+                }
+            }
+        }
         ["local", "policy"] if get => {
             json!({"memoryPolicy":state.policy.read().unwrap().clone(),"concurrency":1})
         }
@@ -777,7 +975,11 @@ async fn dispatch(
         }
         ["models"] if get => {
             let ids = state.models().await?;
-            let default = if state.config.is_android() { state.default_mobile_model().await } else { "cbai/deepseek-v4.1-flash".into() };
+            let default = if state.config.is_android() {
+                state.default_mobile_model().await
+            } else {
+                crate::antigravity::DEFAULT_ANTIGRAVITY_ROUTE.into()
+            };
             json!({"models":ids,"default":default,"presets":presets::public(&ids,&state.validation),"routes":ids.iter().map(|id|json!({"id":id,"presetId":presets::for_route(id)["id"]})).collect::<Vec<_>>()})
         }
         ["validation"] if get => state.validation.clone(),

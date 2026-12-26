@@ -4,6 +4,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, ChevronLeft, Trash2, MessageSquarePlus, Upload, Check, Users, Camera, Copy, Cpu, UserRound, Pencil, FileText, Layers, SlidersHorizontal, History } from 'lucide-react';
 import { api, publicPresets, mergeWithDefaults } from '../api.js';
 import { DEFAULT_PRESETS } from '../default-presets.js';
+import { notifyProviderCatalog } from '../provider-catalog.js';
 import { useLayer } from '../nav.js';
 import { Avatar, fileToAvatar } from '../ui.jsx';
 import { VerdictDot } from './ChatView.jsx';
@@ -352,74 +353,363 @@ function ModelPage({ chat, presets, error, onBack, onPick }) {
       {list.map((p) => {
         const usable = p.available !== false && p.routes.length > 0;
         return (
-          <div key={p.id} className={`mc-bubble mx-[10px] mb-[10px] rounded-[26px] ${sel.presetId === p.id ? 'mc-selected' : ''}`}>
-            <button disabled={!usable} onClick={() => choosePreset(p)} className="flex w-full items-center justify-between px-4 py-3 text-left disabled:opacity-50">
-              <span>
-                <span className="block font-medium">{p.label}</span>
-                <span className="block text-xs text-textMuted">
-                  {usable ? `${p.efforts.length ? tr("esforço padrão: {0}", [p.defaultEffort]) : tr("sem controle de esforço")} · ${tr(thinkingText(p))}${p.thinkingDefault === false ? tr(" (começa desligado)") : ''}` : tr('rota não exposta pelos provedores')}
+          <React.Fragment key={p.id}>
+            <div className={`mc-bubble mx-[10px] mb-[10px] rounded-[26px] ${sel.presetId === p.id ? 'mc-selected' : ''}`}>
+              <button disabled={!usable} onClick={() => choosePreset(p)} className="flex w-full items-center justify-between px-4 py-3 text-left disabled:opacity-50">
+                <span>
+                  <span className="block font-medium">{p.label}</span>
+                  <span className="block text-xs text-textMuted">
+                    {usable ? `${p.efforts.length ? tr("esforço padrão: {0}", [p.defaultEffort]) : tr("sem controle de esforço")} · ${tr(thinkingText(p))}${p.thinkingDefault === false ? tr(" (começa desligado)") : ''}` : tr('rota não exposta pelos provedores')}
+                  </span>
                 </span>
-              </span>
-              {sel.presetId === p.id && <Check size={18} className="text-accentPurpleLight" />}
-            </button>
-            {sel.presetId === p.id && (
-              <div className="border-t border-borderDark px-4 pb-3 pt-2">
-                {isReasoningModel(p) && p.thinkingCanDisable === true ? (
-                  <button role="switch" aria-label={tr("Modo pensamento profundo")} aria-checked={sel.thinkingEnabled} onClick={() => setSel(s => ({ ...s, thinkingEnabled: !s.thinkingEnabled }))} className="mb-3 flex w-full items-center justify-between gap-3 rounded-full bg-composer px-3.5 py-2 text-left">
-                    <span>{tr("Modo pensamento profundo")}</span><Switch on={sel.thinkingEnabled} />
-                  </button>
-                ) : isReasoningModel(p) ? (
-                  <p className="mb-3 text-xs text-textMuted">{p.thinking === 'none' ? tr("Esta rota usa o menor pensamento disponível e não permite desligá-lo.") : tr("Pensamento sempre ativo neste modelo.")}</p>
-                ) : null}
-                {p.efforts.length > 0 && (
-                  <>
-                    <p className="mb-1 mt-1 text-xs text-textMuted">{curCanDisable && !sel.thinkingEnabled ? tr("Esforço guardado para quando o pensamento estiver ligado") : tr("Nível de esforço")}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {p.efforts.map((e) => {
-                        const isGroup = p.groupRoute && sel.routeId === p.groupRoute;
-                        const targetSubroute = p.effortByRoute ? p.routes.find((r) => p.effortByRoute[r.id] === e) : null;
-                        const hasGroupRoute = p.groupRoute && p.routes.some((r) => r.id === p.groupRoute);
-                        const canSelect = !p.effortByRoute || isGroup || targetSubroute || hasGroupRoute;
-                        const on = sel.effort === e;
+                {sel.presetId === p.id && <Check size={18} className="text-accentPurpleLight" />}
+              </button>
+              {sel.presetId === p.id && (
+                <div className="border-t border-borderDark px-4 pb-3 pt-2">
+                  {isReasoningModel(p) && p.thinkingCanDisable === true ? (
+                    <button role="switch" aria-label={tr("Modo pensamento profundo")} aria-checked={sel.thinkingEnabled} onClick={() => setSel(s => ({ ...s, thinkingEnabled: !s.thinkingEnabled }))} className="mb-3 flex w-full items-center justify-between gap-3 rounded-full bg-composer px-3.5 py-2 text-left">
+                      <span>{tr("Modo pensamento profundo")}</span><Switch on={sel.thinkingEnabled} />
+                    </button>
+                  ) : isReasoningModel(p) ? (
+                    <p className="mb-3 text-xs text-textMuted">{p.thinking === 'none' ? tr("Esta rota usa o menor pensamento disponível e não permite desligá-lo.") : tr("Pensamento sempre ativo neste modelo.")}</p>
+                  ) : null}
+                  {p.efforts.length > 0 && (
+                    <>
+                      <p className="mb-1 mt-1 text-xs text-textMuted">{curCanDisable && !sel.thinkingEnabled ? tr("Esforço guardado para quando o pensamento estiver ligado") : tr("Nível de esforço")}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {p.efforts.map((e) => {
+                          const isGroup = p.groupRoute && sel.routeId === p.groupRoute;
+                          const targetSubroute = p.effortByRoute ? p.routes.find((r) => p.effortByRoute[r.id] === e) : null;
+                          const hasGroupRoute = p.groupRoute && p.routes.some((r) => r.id === p.groupRoute);
+                          const canSelect = !p.effortByRoute || isGroup || targetSubroute || hasGroupRoute;
+                          const on = sel.effort === e;
 
-                        const handleEffortClick = () => {
-                          if (!p.effortByRoute || isGroup) {
-                            setSel((s) => ({ ...s, effort: e }));
-                          } else if (targetSubroute) {
-                            setSel((s) => ({ ...s, routeId: targetSubroute.id, effort: e }));
-                          } else if (hasGroupRoute) {
-                            setSel((s) => ({ ...s, routeId: p.groupRoute, effort: e }));
-                          }
-                        };
+                          const handleEffortClick = () => {
+                            if (!p.effortByRoute || isGroup) {
+                              setSel((s) => ({ ...s, effort: e }));
+                            } else if (targetSubroute) {
+                              setSel((s) => ({ ...s, routeId: targetSubroute.id, effort: e }));
+                            } else if (hasGroupRoute) {
+                              setSel((s) => ({ ...s, routeId: p.groupRoute, effort: e }));
+                            }
+                          };
 
-                        return (
-                          <button
-                            key={e}
-                            disabled={!canSelect}
-                            aria-pressed={on}
-                            title={targetSubroute ? targetSubroute.id : isGroup ? p.groupRoute : e}
-                            onClick={handleEffortClick}
-                            className={`rounded-full px-3 py-1.5 text-sm text-white disabled:opacity-40 ${on ? 'mc-bubble mc-glass-accent' : 'bg-composer'}`}
-                          >
-                            {e}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {verdict && (
-                      <p className="mt-2 flex items-start gap-2 text-xs text-textMuted">
-                        <span className="mt-1"><VerdictDot verdict={verdict} /></span>
-                        <span>{tr(VERDICT_TEXT[verdict] || verdict)}</span>
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+                          return (
+                            <button
+                              key={e}
+                              disabled={!canSelect}
+                              aria-pressed={on}
+                              title={targetSubroute ? targetSubroute.id : isGroup ? p.groupRoute : e}
+                              onClick={handleEffortClick}
+                              className={`rounded-full px-3 py-1.5 text-sm text-white disabled:opacity-40 ${on ? 'mc-bubble mc-glass-accent' : 'bg-composer'}`}
+                            >
+                              {e}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {verdict && (
+                        <p className="mt-2 flex items-start gap-2 text-xs text-textMuted">
+                          <span className="mt-1"><VerdictDot verdict={verdict} /></span>
+                          <span>{tr(VERDICT_TEXT[verdict] || verdict)}</span>
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+            {p.id === 'gemini-helium' && <AntigravityCliConfig />}
+            {p.id === 'gemma-4' && <RemoteColabConfig />}
+          </React.Fragment>
         );
       })}
+      {!list.some((p) => p.id === 'gemini-helium') && <AntigravityCliConfig />}
+      {!list.some((p) => p.id === 'gemma-4') && <RemoteColabConfig />}
     </SubPage>
+  );
+}
+
+function AntigravityCliConfig() {
+  useLanguage();
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loggingIn, setLoggingIn] = useState(false);
+  const [status, setStatus] = useState(null);
+  const [message, setMessage] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  async function refreshStatus() {
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const res = await api.antigravityStatus();
+      setStatus(res);
+      if (res?.authenticated) notifyProviderCatalog();
+    } catch (e) {
+      setErrorMsg(e?.message || tr('Não foi possível consultar o Antigravity CLI.'));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!open || status !== null) return;
+    refreshStatus();
+  }, [open, status]);
+
+  async function startLogin() {
+    setLoggingIn(true);
+    setErrorMsg('');
+    setMessage('');
+    try {
+      const res = await api.antigravityLogin();
+      setMessage(res?.message || tr('Login iniciado no navegador do PC.'));
+      await refreshStatus();
+    } catch (e) {
+      setErrorMsg(e?.message || tr('Não foi possível iniciar o login no Antigravity CLI.'));
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  return (
+    <div className="mc-bubble mx-[10px] mb-[10px] rounded-[22px]">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-medium text-accentPurpleLight"
+      >
+        <span>{tr('Conexão Antigravity CLI (Helium)')}</span>
+        <ChevronRight size={15} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {open && (
+        <div className="space-y-2.5 border-t border-borderDark px-4 pb-3.5 pt-2.5 text-xs">
+          {loading && !status && <p className="text-textMuted">{tr('Carregando…')}</p>}
+          {status && (
+            <p role="status" className={status.authenticated ? 'text-emerald-400' : 'text-amber-300'}>
+              {!status.available
+                ? tr('Antigravity CLI (agy) não encontrado no servidor do PC.')
+                : status.authenticated
+                  ? tr('Conectado via CLI (agy{0})', [status.version ? ` ${status.version}` : ''])
+                  : status.loginInProgress
+                    ? tr('Aguardando confirmação do login Google no navegador do PC…')
+                    : tr('CLI pronto, mas falta conectar sua conta Google no PC.')}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={loading || loggingIn}
+              onClick={refreshStatus}
+              className="rounded-full bg-composer px-3.5 py-1.5 font-medium text-white disabled:opacity-40"
+            >
+              {loading ? tr('Atualizando…') : tr('Atualizar status')}
+            </button>
+            <button
+              type="button"
+              disabled={loggingIn || (status && !status.available)}
+              onClick={startLogin}
+              className="mc-bubble mc-glass-accent rounded-full px-4 py-1.5 font-semibold text-white disabled:opacity-40"
+            >
+              {loggingIn ? tr('Abrindo login…') : tr('Conectar conta Google (CLI)')}
+            </button>
+          </div>
+          {status?.authUrl && (
+            <p className="break-all text-[11px] text-textMuted">{status.authUrl}</p>
+          )}
+          {message && <p role="status" className="text-emerald-400">{tr(message)}</p>}
+          {(errorMsg || status?.error) && (
+            <p role="alert" className="text-red-400">{tr(errorMsg || status?.error)}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RemoteColabConfig() {
+  useLanguage();
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [baseUrl, setBaseUrl] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [hasApiKey, setHasApiKey] = useState(false);
+  const [clearKey, setClearKey] = useState(false);
+  const [model, setModel] = useState('gemma-4-31b');
+  const [health, setHealth] = useState(null);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!open || loaded) return;
+    let alive = true;
+    setLoading(true);
+    setErrorMsg('');
+    api.remoteLlm()
+      .then((res) => {
+        if (!alive) return;
+        const cfg = res?.remoteLlm ?? res ?? {};
+        setBaseUrl(cfg.baseUrl ?? cfg.base_url ?? '');
+        setModel(cfg.model || 'gemma-4-31b');
+        setHasApiKey(Boolean(cfg.hasApiKey ?? cfg.has_api_key));
+        setClearKey(false);
+        setLoaded(true);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setErrorMsg(e?.message || tr('Não foi possível carregar a configuração do Colab.'));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => { alive = false; };
+  }, [open, loaded]);
+
+  async function testHealth() {
+    setTesting(true);
+    setErrorMsg('');
+    setHealth(null);
+    try {
+      const res = await api.remoteLlmHealth();
+      setHealth(res);
+    } catch (e) {
+      setHealth({ ok: false, error: e?.message });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function saveConfig(e) {
+    e.preventDefault();
+    setSaving(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const trimmedUrl = baseUrl.trim();
+      const trimmedModel = model.trim() || 'gemma-4-31b';
+      const payload = trimmedUrl
+        ? {
+            enabled: true,
+            baseUrl: trimmedUrl,
+            model: trimmedModel,
+            ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+            ...(clearKey ? { clearKey: true } : {}),
+          }
+        : { enabled: false, baseUrl: '', model: trimmedModel };
+      const saved = await api.saveRemoteLlm(payload);
+      const cfg = saved?.remoteLlm ?? saved ?? {};
+      setBaseUrl(cfg.baseUrl ?? cfg.base_url ?? trimmedUrl);
+      setModel(cfg.model || trimmedModel);
+      setHasApiKey(Boolean(cfg.hasApiKey ?? cfg.has_api_key ?? (trimmedUrl && !clearKey && (Boolean(apiKey.trim()) || hasApiKey))));
+      setApiKey('');
+      setClearKey(false);
+      setStatusMsg(tr('Configuração do Colab salva.'));
+      notifyProviderCatalog();
+    } catch (err) {
+      setErrorMsg(err?.message || tr('Não foi possível salvar a configuração do Colab.'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="mc-bubble mx-[10px] mb-[10px] rounded-[22px]">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-medium text-accentPurpleLight"
+      >
+        <span>{tr('Configurar URL do Colab')}</span>
+        <ChevronRight size={15} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {open && (
+        <form onSubmit={saveConfig} className="space-y-2.5 border-t border-borderDark px-4 pb-3.5 pt-2.5 text-xs">
+          {loading && <p className="text-textMuted">{tr('Carregando…')}</p>}
+          <label className="block">
+            <span className="mb-1 block text-textMuted">{tr('URL base (LLM_BASE_URL)')}</span>
+            <input
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://gemma-colab.example.workers.dev/v1"
+              className="w-full rounded-xl bg-composer px-3 py-2 text-[14px] text-white outline-none"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-textMuted">
+              {tr('Chave de API (em branco mantém a atual)')}
+              {hasApiKey ? ` · ${tr('Chave salva (oculta)')}` : ''}
+            </span>
+            <input
+              type="password"
+              value={apiKey}
+              onChange={(e) => { setApiKey(e.target.value); if (e.target.value) setClearKey(false); }}
+              placeholder={hasApiKey ? tr('Em branco mantém a chave salva') : tr('Opcional ou conforme o worker')}
+              className="w-full rounded-xl bg-composer px-3 py-2 text-[14px] text-white outline-none"
+            />
+          </label>
+          {hasApiKey && (
+            <label className="flex items-center gap-2 text-textMuted">
+              <input
+                type="checkbox"
+                checked={clearKey}
+                onChange={(e) => { setClearKey(e.target.checked); if (e.target.checked) setApiKey(''); }}
+              />
+              <span>{tr('Remover chave salva')}</span>
+            </label>
+          )}
+          <label className="block">
+            <span className="mb-1 block text-textMuted">{tr('Modelo')}</span>
+            <input
+              type="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="gemma-4-31b"
+              className="w-full rounded-xl bg-composer px-3 py-2 text-[14px] text-white outline-none"
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={testing || saving}
+              onClick={testHealth}
+              className="rounded-full bg-composer px-3.5 py-1.5 font-medium text-white disabled:opacity-40"
+            >
+              {testing ? tr('Testando…') : tr('Testar /health')}
+            </button>
+            <button
+              type="submit"
+              disabled={saving || loading}
+              className="mc-bubble mc-glass-accent rounded-full px-4 py-1.5 font-semibold text-white disabled:opacity-40"
+            >
+              {saving ? tr('Salvando…') : tr('Salvar')}
+            </button>
+          </div>
+          {health && (
+            <p role="status" className={health.ok ? 'text-emerald-400' : 'text-amber-300'}>
+              {health.ok
+                ? tr('Online ({0} ms)', [health.latencyMs ?? 0])
+                : `${health.latencyMs != null ? tr('Offline ({0} ms)', [health.latencyMs]) : tr('Offline')}${health.error ? ` · ${health.error}` : ''}`}
+            </p>
+          )}
+          {statusMsg && <p role="status" className="text-emerald-400">{statusMsg}</p>}
+          {errorMsg && <p role="alert" className="text-red-400">{tr(errorMsg)}</p>}
+        </form>
+      )}
+    </div>
   );
 }
 

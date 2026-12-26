@@ -192,7 +192,7 @@ const settingsReads = createLatestRequest(connectionSnapshot);
 function invalidateSettings() { globalSettingsCache = null; settingsReads.cancel(); }
 const CACHE_LIST = 'chats';
 const CACHE_CHAT = (id) => `chat.${id}`;
-const PUBLIC_PRESETS = new Set(['deepseek-v41-flash', 'claude-opus-5-5', 'claude-sonnet-5-5', 'gemini-4-argon-medium', 'gemini-4-hydrogen', 'kimi-k3', 'step-5-preview', 'glm-52', 'mobile-local', 'mobile-api']);
+const PUBLIC_PRESETS = new Set(['gemini-helium', 'gemma-4', 'mobile-local', 'mobile-api']);
 export const publicPresets = data => data ? {
   ...data,
   presets: (data.presets || [])
@@ -200,7 +200,7 @@ export const publicPresets = data => data ? {
     .filter(p => p.selectable !== false && (p.selectable === true || PUBLIC_PRESETS.has(p.id)))
     .filter(p => config.kind !== 'pc' || (p.id !== 'mobile-local' && p.id !== 'mobile-api'))
     .map(p => {
-      const out = p.id === 'glm-52' ? { ...p, label: 'GLM' } : { ...p };
+      const out = { ...p };
       if (Array.isArray(p.routes)) out.routes = p.routes.filter(r => narrativeRouteVisible(r.id || r.route));
       if (Array.isArray(p.preferredRoutes)) out.preferredRoutes = p.preferredRoutes.filter(narrativeRouteVisible);
       return out;
@@ -211,17 +211,11 @@ export function normalizeChatPreset(chat) {
   if (!chat) return chat;
   if ((!chat.presetId || chat.presetId === 'generic') && chat.routeId) {
     const r = String(chat.routeId).toLowerCase();
-    if (r.includes('minimax') || r === 'minimaxm3.1') {
-      return { ...chat, presetId: 'minimax-m31' };
-    }
-    if ((r.includes('gemma-4') || r === 'gemma4') && !r.includes('embedding')) {
+    if ((r.includes('gemma-4') || r.includes('gemma4')) && !r.includes('embedding')) {
       return { ...chat, presetId: 'gemma-4' };
     }
-    if (/gemini-4-hydrogen(?:[^0-9]|$)|(?:^|\/)hydrogen(?:-|$)/.test(r)) {
-      return { ...chat, presetId: 'gemini-4-hydrogen' };
-    }
-    if (/gemini-4-argon(?:[^0-9]|$)|(?:^|\/)argon(?:-|$)/.test(r)) {
-      return { ...chat, presetId: 'gemini-4-argon-medium' };
+    if (/^antigravity:gemini-?(?:4-)?helium|gemini-?(?:4-)?helium(?:[^0-9]|$)|(?:^|[/:])helium(?:-|$)/.test(r)) {
+      return { ...chat, presetId: 'gemini-helium' };
     }
   }
   return chat;
@@ -235,7 +229,7 @@ export function mergeWithDefaults(data, { injectMissing = true } = {}) {
   })) };
   const defaults = publicPresets(DEFAULT_PRESETS);
   if (!data?.presets?.length) return defaults;
-  const hasStandardPresets = data.presets.some(p => p.id === 'deepseek-v41-flash');
+  const hasStandardPresets = data.presets.some(p => p.id === 'gemini-helium' || p.id === 'gemma-4');
   if (!hasStandardPresets) return data;
 
   const map = new Map(data.presets.map((p) => [p.id, p]));
@@ -248,6 +242,9 @@ export function mergeWithDefaults(data, { injectMissing = true } = {}) {
       if (dp.thinkingCanDisable && !existing.thinkingCanDisable) existing.thinkingCanDisable = true;
       if (Array.isArray(dp.efforts) && (!Array.isArray(existing.efforts) || existing.efforts.length < dp.efforts.length)) {
         existing.efforts = [...dp.efforts];
+      }
+      if (dp.defaultEffort !== undefined && existing.defaultEffort !== dp.defaultEffort) {
+        existing.defaultEffort = dp.defaultEffort;
       }
       if (dp.label && (existing.label === 'GLM 5.2' || !existing.label)) existing.label = dp.label;
       if (Array.isArray(dp.routes)) {
@@ -347,6 +344,11 @@ export const api = {
   localActivate: (options) => request('POST', '/api/local/activate', undefined, { ...embeddedOptions(options), localOnly: true }),
   downloadLocalModel: (model, options) => request('POST', '/api/local/models/download', { model }, embeddedOptions(options)),
   deleteLocalModel: (model, options) => request('POST', '/api/local/models/delete', { model }, embeddedOptions(options)),
+  remoteLlm: (options) => request('GET', '/api/remote-llm', undefined, options),
+  saveRemoteLlm: (body, options) => request('PUT', '/api/remote-llm', body, options),
+  remoteLlmHealth: (options) => request('GET', '/api/remote-llm/health', undefined, options),
+  antigravityStatus: (options) => request('GET', '/api/antigravity/status', undefined, options),
+  antigravityLogin: (options) => request('POST', '/api/antigravity/login', {}, options),
 
   // ----- conversas -----
   async listChats(archived = false, q = '', options = {}) {

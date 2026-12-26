@@ -10,18 +10,27 @@ import { api, config, mergeWithDefaults, normalizeChatPreset } from '../client/s
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '..');
 
-test('Regressão: normalizeChatPreset promove Hydrogen e Argon salvos sob preset genérico sem afetar modelos desconhecidos', () => {
+test('Regressão: normalizeChatPreset promove Gemini Helium e Gemma 4 sem promover modelos aposentados', () => {
   assert.equal(
-    normalizeChatPreset({ id: 'h1', presetId: 'generic', routeId: 'Hydrogen' }).presetId,
-    'gemini-4-hydrogen'
+    normalizeChatPreset({ id: 'h1', presetId: 'generic', routeId: 'antigravity:gemini-helium' }).presetId,
+    'gemini-helium'
   );
   assert.equal(
-    normalizeChatPreset({ id: 'h2', presetId: null, routeId: 'ag/gemini-4-hydrogen-low' }).presetId,
-    'gemini-4-hydrogen'
+    normalizeChatPreset({ id: 'h2', presetId: null, routeId: 'gemini-helium' }).presetId,
+    'gemini-helium'
   );
   assert.equal(
-    normalizeChatPreset({ id: 'a1', presetId: 'generic', routeId: 'Argon' }).presetId,
-    'gemini-4-argon-medium'
+    normalizeChatPreset({ id: 'g1', presetId: 'generic', routeId: 'colab:gemma-4-31b' }).presetId,
+    'gemma-4'
+  );
+  // Aposentados (Hydrogen e Argon) não são mais promovidos
+  assert.equal(
+    normalizeChatPreset({ id: 'old-h', presetId: 'generic', routeId: 'Hydrogen' }).presetId,
+    'generic'
+  );
+  assert.equal(
+    normalizeChatPreset({ id: 'old-a', presetId: 'generic', routeId: 'Argon' }).presetId,
+    'generic'
   );
   assert.equal(
     normalizeChatPreset({ id: 'o1', presetId: 'generic', routeId: 'other/model' }).presetId,
@@ -60,14 +69,14 @@ test('Regressão: api.presets não injeta presets ausentes do servidor conectado
       return new Response(JSON.stringify({
         presets: [
           {
-            id: 'deepseek-v41-flash',
-            groupRoute: 'Deepseek',
+            id: 'gemma-4',
+            groupRoute: 'colab:gemma-4-31b',
             selectable: true,
-            label: 'DeepSeek V4.1 Flash',
-            family: 'deepseek',
-            efforts: ['low', 'medium', 'high'],
-            defaultEffort: 'high',
-            routes: [{ id: 'Deepseek' }],
+            label: 'Gemma 4 31B (Colab)',
+            family: 'gemma',
+            efforts: [],
+            defaultEffort: null,
+            routes: [{ id: 'colab:gemma-4-31b' }],
           },
           {
             id: 'generic',
@@ -102,12 +111,12 @@ test('Regressão: api.presets não injeta presets ausentes do servidor conectado
 
     const liveCatalog = await api.presets();
     assert.ok(
-      !liveCatalog.presets.some((p) => p.id === 'gemini-4-hydrogen'),
-      'api.presets não deve anunciar gemini-4-hydrogen quando o servidor conectado não o possui'
+      !liveCatalog.presets.some((p) => p.id === 'gemini-helium'),
+      'api.presets não deve anunciar gemini-helium quando o servidor conectado não o possui'
     );
     assert.ok(
-      mergeWithDefaults({ presets: [{ id: 'deepseek-v41-flash', routes: [{ id: 'Deepseek' }] }] })
-        .presets.some((p) => p.id === 'gemini-4-hydrogen'),
+      mergeWithDefaults({ presets: [{ id: 'gemma-4', routes: [{ id: 'colab:gemma-4-31b' }] }] })
+        .presets.some((p) => p.id === 'gemini-helium'),
       'mergeWithDefaults padrão (cache offline) continua completando defaults'
     );
 
@@ -152,9 +161,6 @@ test('Regressão: start-server.ps1 detecta binário desatualizado quando fontes 
     const tNew = new Date();
     fs.utimesSync(presetsJson, tOld, tOld);
 
-    // 1. Missing binary -> stale ($true)
-    // 2. Binary newer than presets.json -> fresh ($false)
-    // 3. presets.json newer than binary -> stale ($true)
     const psScript = `
       $ErrorActionPreference = 'Stop'
       $tokens = $null; $errors = $null

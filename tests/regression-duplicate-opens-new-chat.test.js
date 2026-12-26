@@ -12,7 +12,7 @@ test('regressão: duplicar devolve a conversa nova (id próprio, histórico vazi
   globalThis.localStorage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) };
   globalThis.fetch = async (url, options) => {
     calls.push({ url, method: options.method });
-    return Response.json({ id: 'copy-0000-0000-0000-000000000000', name: 'Mira (cópia)', presetId: 'deepseek-v41-flash' }, { status: 201 });
+    return Response.json({ id: 'copy-0000-0000-0000-000000000000', name: 'Mira (cópia)', presetId: 'gemini-helium' }, { status: 201 });
   };
   try {
     const copy = await api.duplicateChat('orig-0000-0000-0000-000000000000');

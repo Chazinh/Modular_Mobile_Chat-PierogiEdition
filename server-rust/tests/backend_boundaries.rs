@@ -107,7 +107,7 @@ async fn fixture(reply: Reply) -> Fixture {
     }
 }
 async fn state(dir: &Path, upstream: &Fixture) -> AppState {
-    let providers = Providers::from_json(&json!({"providers":[{"id":"fixture","baseUrl":format!("{}/v1",upstream.server.url),"apiKey":"fixture-key","models":["cbai/glm-5.2"]}]})).unwrap();
+    let providers = Providers::from_json(&json!({"providers":[{"id":"fixture","baseUrl":format!("{}/v1",upstream.server.url),"apiKey":"fixture-key","models":["custom/fixture-model"]}]})).unwrap();
     let state = AppState::new(Config {
         data_dir: dir.into(),
         dist: dir.join("absent"),
@@ -132,7 +132,7 @@ async fn state(dir: &Path, upstream: &Fixture) -> AppState {
     state
 }
 async fn conversation(state: &AppState) -> String {
-    state.store.call(Request::CreateConversation(json!({"name":"Lote 2 fixture","persona":"Alex","routeId":"cbai/glm-5.2","presetId":"glm-52","prompt":"SCENE_SENTINEL: Lia examina uma carta."}))).await.unwrap()["id"].as_str().unwrap().into()
+    state.store.call(Request::CreateConversation(json!({"name":"Lote 2 fixture","persona":"Alex","routeId":"custom/fixture-model","presetId":"generic","prompt":"SCENE_SENTINEL: Lia examina uma carta."}))).await.unwrap()["id"].as_str().unwrap().into()
 }
 fn turn(conv: &str, op: &str) -> TurnRequest {
     serde_json::from_value(
@@ -186,7 +186,7 @@ async fn generation_detaches_releases_output_and_replays_from_persistence_withou
     let conv = conversation(&state).await;
     tokio::fs::write(
         dir.path().join("route-validation.json"),
-        json!({"routes":{"cbai/glm-5.2":{"contextWindow":1}}}).to_string(),
+        json!({"routes":{"custom/fixture-model":{"contextWindow":1}}}).to_string(),
     )
     .await
     .unwrap();
@@ -282,7 +282,7 @@ async fn generation_detaches_releases_output_and_replays_from_persistence_withou
     assert!(messages.contains("SCENE_SENTINEL") && messages.contains("USER_SENTINEL 🚀"));
     assert_eq!(messages.matches("SCENE_SENTINEL").count(), 1);
     assert_eq!(messages.matches("USER_SENTINEL 🚀").count(), 1);
-    assert_eq!(payload["model"], "cbai/glm-5.2");
+    assert_eq!(payload["model"], "custom/fixture-model");
     assert_eq!(upstream.requests.lock().unwrap().len(), 1);
     let db = rusqlite::Connection::open(dir.path().join("modularchat.db")).unwrap();
     assert_eq!(

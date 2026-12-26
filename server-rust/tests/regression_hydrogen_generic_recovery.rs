@@ -2,59 +2,62 @@ use modularchat_server::presets;
 use serde_json::json;
 
 #[test]
-fn hydrogen_generic_and_low_effort_preserve_reasoning_controls_and_token_reserve() {
-    // Regression: a Hydrogen conversation saved with presetId="generic" (e.g. from a stale server downgrade)
-    // must still resolve to gemini-4-hydrogen and emit reasoning_effort + thinking reserve instead of
-    // omitting reasoning_effort and starving content at max_tokens=1356.
+fn helium_generic_and_medium_high_efforts_preserve_reasoning_controls_and_token_reserve() {
     let mut from_generic = presets::request(
         &json!({
             "presetId": "generic",
-            "routeId": "Hydrogen",
+            "routeId": "antigravity:gemini-helium",
             "effort": null
         }),
         vec![json!({"role": "user", "content": "Oi"})],
         &json!({}),
     );
-    assert_eq!(from_generic.body["model"], "Hydrogen");
-    assert_eq!(from_generic.body["reasoning_effort"], "high");
+    assert_eq!(from_generic.body["model"], "antigravity:gemini-helium");
+    assert_eq!(from_generic.body["reasoning_effort"], "low");
     assert!(from_generic.body.get("temperature").is_none());
-    let len_high = presets::apply_length(&mut from_generic, &json!({"botChars": 1700, "lengthMode": "target"}));
-    assert_eq!(len_high["reasoningReserve"], 8192);
-    assert!(from_generic.body["max_tokens"].as_u64().unwrap() > 8192);
+    let len_default = presets::apply_length(&mut from_generic, &json!({"botChars": 1700, "lengthMode": "target"}));
+    assert_eq!(len_default["reasoningReserve"], 2048);
+    assert!(from_generic.body["max_tokens"].as_u64().unwrap() > 2048);
 
-    // Explicit low effort on Hydrogen (both under presetId="generic" and "gemini-4-hydrogen")
-    for preset_id in ["generic", "gemini-4-hydrogen"] {
-        let mut low = presets::request(
-            &json!({
-                "presetId": preset_id,
-                "routeId": "Hydrogen",
-                "effort": "low"
-            }),
-            vec![json!({"role": "user", "content": "Oi"})],
-            &json!({}),
-        );
-        assert_eq!(low.body["model"], "Hydrogen");
-        assert_eq!(low.body["reasoning_effort"], "low");
-        assert_eq!(low.controls["requestedEffort"], "low");
-        let len_low = presets::apply_length(&mut low, &json!({"botChars": 1700, "lengthMode": "target"}));
-        assert_eq!(len_low["reasoningReserve"], 2048);
-        assert!(low.body["max_tokens"].as_u64().unwrap() > 2048);
+    for (effort, reserve) in [("medium", 4096u64), ("high", 8192u64)] {
+        for preset_id in ["generic", "gemini-helium"] {
+            let mut req = presets::request(
+                &json!({
+                    "presetId": preset_id,
+                    "routeId": "antigravity:gemini-helium",
+                    "effort": effort
+                }),
+                vec![json!({"role": "user", "content": "Oi"})],
+                &json!({}),
+            );
+            assert_eq!(req.body["model"], "antigravity:gemini-helium");
+            assert_eq!(req.body["reasoning_effort"], effort);
+            assert_eq!(req.controls["requestedEffort"], effort);
+            let len = presets::apply_length(&mut req, &json!({"botChars": 1700, "lengthMode": "target"}));
+            assert_eq!(len["reasoningReserve"], reserve);
+            assert!(req.body["max_tokens"].as_u64().unwrap() > reserve);
+        }
     }
 }
 
 #[test]
-fn migrate_and_resolve_upgrade_generic_hydrogen_routes() {
+fn migrate_and_resolve_upgrade_helium_and_retire_hydrogen_argon() {
+    assert_eq!(
+        presets::migrate("generic", "antigravity:gemini-helium", &json!(null)),
+        ("antigravity:gemini-helium".into(), "gemini-helium".into(), json!("low"))
+    );
+    // Retired Hydrogen & Argon migrate cleanly to default (Gemini Helium)
     assert_eq!(
         presets::migrate("generic", "Hydrogen", &json!(null)),
-        ("Hydrogen".into(), "gemini-4-hydrogen".into(), json!("high"))
+        ("antigravity:gemini-helium".into(), "gemini-helium".into(), json!("low"))
     );
     assert_eq!(
         presets::migrate("generic", "ag/gemini-4-hydrogen-low", &json!(null)),
-        ("ag/gemini-4-hydrogen-low".into(), "gemini-4-hydrogen".into(), json!("low"))
+        ("antigravity:gemini-helium".into(), "gemini-helium".into(), json!("low"))
     );
     assert_eq!(
         presets::migrate("generic", "Argon", &json!(null)),
-        ("Argon".into(), "gemini-4-argon-medium".into(), json!("low"))
+        ("antigravity:gemini-helium".into(), "gemini-helium".into(), json!("low"))
     );
     assert_eq!(
         presets::migrate("generic", "other/model", &json!(null)),
@@ -62,11 +65,11 @@ fn migrate_and_resolve_upgrade_generic_hydrogen_routes() {
     );
 
     let resolved = presets::resolve(
-        &json!({"presetId": "generic", "routeId": "Hydrogen", "effort": "low"}),
+        &json!({"presetId": "generic", "routeId": "antigravity:gemini-helium", "effort": "medium"}),
         None,
     )
     .unwrap();
-    assert_eq!(resolved["presetId"], "gemini-4-hydrogen");
-    assert_eq!(resolved["routeId"], "Hydrogen");
-    assert_eq!(resolved["effort"], "low");
+    assert_eq!(resolved["presetId"], "gemini-helium");
+    assert_eq!(resolved["routeId"], "antigravity:gemini-helium");
+    assert_eq!(resolved["effort"], "medium");
 }

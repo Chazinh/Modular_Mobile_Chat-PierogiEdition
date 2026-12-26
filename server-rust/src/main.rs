@@ -130,8 +130,10 @@ async fn run() -> Result<()> {
     }
     let config = Config::from_env()?;
     let app = AppState::new(config.clone()).await?;
+    app.antigravity.warmup();
     let pairing = app.auth.start().await;
     let listener = tokio::net::TcpListener::bind(config.address).await?;
+    let ag_status = app.antigravity.status().await;
     println!(
         "ModularChat Rust {} em http://{}; pareamento={} (15 min); DATA_DIR={}",
         if config.production {
@@ -143,6 +145,16 @@ async fn run() -> Result<()> {
         pairing["code"].as_str().unwrap_or_default(),
         config.data_dir.display()
     );
+    if ag_status["available"] == true {
+        println!(
+            "Antigravity CLI (Gemini Helium): {}",
+            if ag_status["authenticated"] == true {
+                "autenticado (perfil isolado pronto)"
+            } else {
+                "aguardando login Google (use start-server.ps1 -AntigravityLogin ou Modelo e esforço -> Gemini Helium)"
+            }
+        );
+    }
     let server = axum::serve(
         listener,
         api::router(app.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),

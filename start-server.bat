@@ -18,15 +18,29 @@ if /i "%~1"=="-9router" set "ARGS=-With9Router"
 if /i "%~1"=="--9router" set "ARGS=-With9Router"
 if /i "%~1"=="/9router" set "ARGS=-With9Router"
 if /i "%~1"=="-with9router" set "ARGS=-With9Router"
+if "%~1"=="3" set "ARGS=-AntigravityLogin"
+if /i "%~1"=="login" set "ARGS=-AntigravityLogin"
+if /i "%~1"=="-login" set "ARGS=-AntigravityLogin"
+if /i "%~1"=="--login" set "ARGS=-AntigravityLogin"
+if "%~1"=="4" set "ARGS=-AntigravityLogout"
+if /i "%~1"=="logout" set "ARGS=-AntigravityLogout"
+if /i "%~1"=="-logout" set "ARGS=-AntigravityLogout"
+if /i "%~1"=="--logout" set "ARGS=-AntigravityLogout"
 
 rem Menu interativo apenas quando executado sem nenhum argumento (ex: duplo clique)
 if "%~1"=="" (
     echo Opcoes de inicializacao:
     echo   [1] Iniciar somente ModularChat
     echo   [2] Iniciar ModularChat + 9Router
+    echo   [3] Conectar conta Google ^(Gemini Helium / Antigravity^) e iniciar
+    echo   [4] Desconectar conta Google ^(Gemini Helium / Antigravity^)
     echo.
-    choice /c 12 /t 5 /d 1 /m "Selecione uma opcao (padrao [1] em 5s): "
-    if errorlevel 2 (
+    choice /c 1234 /t 5 /d 1 /m "Selecione uma opcao (padrao [1] em 5s): "
+    if errorlevel 4 (
+        set "ARGS=-AntigravityLogout"
+    ) else if errorlevel 3 (
+        set "ARGS=-AntigravityLogin"
+    ) else if errorlevel 2 (
         set "ARGS=-With9Router"
     )
     echo.

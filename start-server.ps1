@@ -13,6 +13,8 @@ param(
   [switch]$Production,     # explicit production mode (the default)
   [switch]$With9Router,    # also ensure 9Router is running (starts it if not active)
   [switch]$NineRouter,     # alias for -With9Router
+  [switch]$AntigravityLogin, # sign in with Google in ModularChat's isolated Antigravity CLI profile
+  [switch]$AntigravityLogout, # sign out: delete ModularChat's saved Antigravity credential and sessions, then exit
   [int]$NineRouterPort = 20128, # port used by 9Router (default: 20128)
   [string]$Upstream = '',  # OpenAI-compatible base URL when there is no providers.json
   [string]$DataDir = '',   # override the data directory
@@ -273,6 +275,20 @@ if ($processesToStop.Count -gt 0) {
 }
 
 New-Item -ItemType Directory -Path $data -Force | Out-Null
+if ($AntigravityLogout) {
+  $agProfile = if ($env:MC_ANTIGRAVITY_PROFILE_DIR) { $env:MC_ANTIGRAVITY_PROFILE_DIR } else { Join-Path $data 'antigravity-profile' }
+  New-Item -ItemType Directory -Path $agProfile -Force | Out-Null
+  foreach ($f in @((Join-Path $agProfile 'antigravity-acp\acp_token.json'), (Join-Path $agProfile 'acp_sessions.json'))) {
+    if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }
+  }
+  Set-Content -LiteralPath (Join-Path $agProfile 'disconnected') -Value '1' -Encoding Ascii
+  Write-Host 'Conta Google desconectada do ModularChat (sessoes e credenciais locais desativadas).' -ForegroundColor Green
+  Write-Host 'Sua sessao do Antigravity App/CLI neste PC foi preservada.' -ForegroundColor Cyan
+  Write-Host 'Para reconectar no ModularChat, escolha a opcao [3].' -ForegroundColor DarkGray
+  Write-Host 'Para sair tambem do Antigravity App/CLI no PC inteiro, rode: agy logout' -ForegroundColor DarkGray
+  exit 0
+}
+
 $vault = Join-Path $data 'modularchat.db.vault'
 if (Test-Path -LiteralPath (Join-Path $data 'modularchat.db')) { throw 'A plain-text legacy database was found. Keep it safe; this launcher only opens the encrypted vault.' }
 if ($Sandbox) {
@@ -304,6 +320,64 @@ if ($Sandbox) {
 
 if ($With9Router) {
   Start-NineRouter -TargetPort $NineRouterPort
+}
+
+if ($AntigravityLogin) {
+  $agyBin = $env:MC_ANTIGRAVITY_BIN
+  if (-not $agyBin) {
+    $cmd = Get-Command 'agy.exe' -ErrorAction SilentlyContinue
+    if ($cmd) { $agyBin = $cmd.Source }
+  }
+  if (-not $agyBin) {
+    $t3Active = Join-Path $env:USERPROFILE '.t3\tools\antigravity-acp\win32-x64\active.json'
+    if (Test-Path -LiteralPath $t3Active) {
+      $rel = (Get-Content -LiteralPath $t3Active -Raw | ConvertFrom-Json).releaseId
+      if ($rel) {
+        $cand = Join-Path $env:USERPROFILE ".t3\tools\antigravity-acp\win32-x64\versions\$rel\agy.exe"
+        if (Test-Path -LiteralPath $cand) { $agyBin = $cand }
+      }
+    }
+  }
+  if (-not $agyBin -or -not (Test-Path -LiteralPath $agyBin)) {
+    throw 'Antigravity CLI (agy.exe) nao encontrado. Defina MC_ANTIGRAVITY_BIN ou instale o agy.'
+  }
+  $agProfile = if ($env:MC_ANTIGRAVITY_PROFILE_DIR) { $env:MC_ANTIGRAVITY_PROFILE_DIR } else { Join-Path $data 'antigravity-profile' }
+  New-Item -ItemType Directory -Path $agProfile -Force | Out-Null
+  $discFile = Join-Path $agProfile 'disconnected'
+  if (Test-Path -LiteralPath $discFile) { Remove-Item -LiteralPath $discFile -Force }
+
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $statusOut = (& $agyBin login --status 2>&1 | Out-String).Trim()
+    $statusCode = $LASTEXITCODE
+    $supportsUnifiedLogin = ($statusCode -eq 0) -or ($statusOut -notmatch 'unexpected argument "login"')
+
+    if ($statusCode -eq 0) {
+      Write-Host "Sessao Google unificada ja ativa neste PC: $statusOut" -ForegroundColor Green
+      $ans = Read-Host 'Pressione Enter para usar esta conta agora, ou digite T para trocar/reautenticar (agy login)'
+      if ($ans -and $ans.Trim().ToUpperInvariant() -eq 'T') {
+        Write-Host 'Abrindo login oficial do Antigravity CLI (agy login)...' -ForegroundColor Cyan
+        & $agyBin login
+        if ($LASTEXITCODE -ne 0) { throw "Login do Antigravity CLI falhou (exit $LASTEXITCODE)." }
+      } else {
+        Write-Host 'Usando a sessao Google ativa do PC no ModularChat.' -ForegroundColor Green
+      }
+    } elseif ($supportsUnifiedLogin) {
+      Write-Host 'Abrindo login oficial do Antigravity CLI (agy login)...' -ForegroundColor Cyan
+      & $agyBin login
+      if ($LASTEXITCODE -ne 0) { throw "Login do Antigravity CLI falhou (exit $LASTEXITCODE)." }
+    } else {
+      $env:GEMINI_HOME = $agProfile
+      $env:AGY_ACP_FORCE_FILE_STORAGE = '1'
+      $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'
+      Write-Host "Iniciando login Google no perfil isolado do Antigravity CLI ($agProfile)..." -ForegroundColor Cyan
+      & $agyBin acp --login --gemini-dir $agProfile --app-data-dir antigravity-acp --include-default-customizations=false
+      if ($LASTEXITCODE -ne 0) { throw "Login do Antigravity CLI falhou (exit $LASTEXITCODE)." }
+    }
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
 }
 
 $env:DATA_DIR = $data

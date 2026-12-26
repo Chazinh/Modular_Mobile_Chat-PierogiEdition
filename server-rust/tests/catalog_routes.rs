@@ -19,24 +19,25 @@ async fn request(state: &AppState, method: &str, path: &str, body: Value) -> (u1
 async fn desktop_catalog_lists_and_saves_configured_opencode_routes() {
     let dir = tempfile::tempdir().unwrap();
     let providers = Providers::from_json(&json!({"providers":[{"id":"router","baseUrl":"http://127.0.0.1:1/v1",
-        "models":["oc/deepseek-v4-flash", "oc/deepseek-v4.1-flash", "oc/space-bunny-free"]}]})).unwrap();
+        "models":["oc/custom-model-1", "gemma-4-31b", "oc/deepseek-v4.1-flash", "oc/space-bunny-free"]}]})).unwrap();
     let state = AppState::new(Config { data_dir:dir.path().into(), dist:dir.path().join("absent"),
         address:"127.0.0.1:0".parse().unwrap(), require_pairing:false, providers:Some(Arc::new(providers)),
         max_generations:1, production:false, native_lib_dir:None, review:false }).await.unwrap();
     state.runner.stop();
     let (status, catalog) = request(&state,"GET","/api/models",Value::Null).await;
     assert_eq!(status,200,"{catalog}");
-    assert!(catalog["models"].as_array().unwrap().contains(&json!("oc/deepseek-v4-flash")));
+    assert!(catalog["models"].as_array().unwrap().contains(&json!("oc/custom-model-1")));
     assert!(!catalog["models"].as_array().unwrap().contains(&json!("oc/space-bunny-free")));
+    assert!(!catalog["models"].as_array().unwrap().contains(&json!("oc/deepseek-v4.1-flash")));
     let (status, chat) = request(&state,"POST","/api/chats",json!({"name":"Catalog fixture","persona":"Alex",
-        "presetId":"generic","routeId":"oc/deepseek-v4-flash","effort":"high"})).await;
+        "presetId":"generic","routeId":"oc/custom-model-1","effort":"high"})).await;
     assert_eq!(status,201,"{chat}");
-    assert_eq!(chat["routeId"],"oc/deepseek-v4-flash");
+    assert_eq!(chat["routeId"],"oc/custom-model-1");
     assert!(chat["effort"].is_null());
     let path = format!("/api/chats/{}",chat["id"].as_str().unwrap());
-    let (status, _) = request(&state,"PUT",&path,json!({"presetId":"deepseek-v41-flash","routeId":"oc/deepseek-v4.1-flash"})).await;
+    let (status, _) = request(&state,"PUT",&path,json!({"presetId":"gemma-4","routeId":"gemma-4-31b"})).await;
     assert_eq!(status,200);
-    let (status, updated) = request(&state,"PUT",&path,json!({"presetId":"generic","routeId":"oc/deepseek-v4-flash"})).await;
+    let (status, updated) = request(&state,"PUT",&path,json!({"presetId":"generic","routeId":"oc/custom-model-1"})).await;
     assert_eq!(status,200,"{updated}");
     let (status, _) = request(&state,"PUT",&path,json!({"presetId":"generic","routeId":"unconfigured/model"})).await;
     assert_eq!(status,400);

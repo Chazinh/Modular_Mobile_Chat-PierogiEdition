@@ -212,6 +212,7 @@ pub struct Manager {
     pub client: reqwest::Client,
     pub config: Config,
     pub providers: crate::providers::RuntimeProviders,
+    pub antigravity: crate::antigravity::AntigravityClient,
     pub events: broadcast::Sender<Value>,
     pub jobs: Arc<Notify>,
     pub locks: Locks,
@@ -245,12 +246,14 @@ impl Manager {
         } else {
             crate::providers::RuntimeProviders::new(config.providers.clone())
         };
+        let antigravity = crate::antigravity::AntigravityClient::new(&config);
         Self {
             store,
             local,
             client,
             config,
             providers,
+            antigravity,
             events,
             jobs,
             locks: Locks::default(),
@@ -362,7 +365,10 @@ impl Manager {
         // before registering or finalizing). Left alone it answered 409 to every send until a restart.
         self.store.call(Request::RecoverConversation(req.conv_id.clone())).await?;
         let provider_snapshot = self.providers.snapshot();
-        if provider_snapshot.is_none() && !self.config.is_android() {
+        if provider_snapshot.is_none()
+            && !self.antigravity.is_available()
+            && !self.config.is_android()
+        {
             return Err(Error::new(
                 503,
                 "Geração experimental desabilitada; habilite apenas um upstream explícito.",
@@ -431,8 +437,21 @@ impl Manager {
         }
         let mut plan = presets::request(&conv_for_plan, vec![], &validation);
         let requested_route = s(&conv, "routeId");
+        let is_antigravity = crate::antigravity::is_antigravity_route(&requested_route)
+            || s(&conv, "presetId") == "gemini-helium";
         let backend = if self.config.is_android() && requested_route == "mobile-local" {
             crate::providers::SelectedBackend::Local
+        } else if !self.config.is_android() && is_antigravity {
+            if !self.antigravity.is_available() {
+                return Err(Error::new(
+                    503,
+                    "Antigravity CLI (agy) indisponível neste PC.",
+                )
+                .extra("code", "PROVIDER_UNAVAILABLE"));
+            }
+            crate::providers::SelectedBackend::Antigravity {
+                model: crate::antigravity::strip_model_prefix(&requested_route),
+            }
         } else if let Some(providers) = &provider_snapshot {
             self.providers
                 .select(
@@ -444,6 +463,11 @@ impl Manager {
                     },
                 )
                 .await
+        } else if !self.config.is_android() {
+            return Err(Error::new(
+                503,
+                "Geração experimental desabilitada; habilite apenas um upstream explícito.",
+            ));
         } else {
             crate::providers::SelectedBackend::Local
         };
@@ -466,6 +490,7 @@ impl Manager {
                 crate::providers::SelectedBackend::Cloud { provider, .. } => {
                     provider.prepare_mobile_plan(&mut plan)
                 }
+                crate::providers::SelectedBackend::Antigravity { .. } => {}
             }
         }
         if !presets::unrestricted_safety_enabled(&conv) {
@@ -630,11 +655,87 @@ impl Manager {
         };
         let mut error_code = Value::Null;
         let consume = async {
+            if let crate::providers::SelectedBackend::Antigravity { model } = &backend {
+                let messages = plan.body["messages"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let thinking_enabled = plan.controls["thinkingEnabled"] != false;
+                let effort = plan.controls["requestedEffort"].as_str().map(str::to_owned);
+                let (cancel_tx, cancel_rx) = watch::channel(g.is_cancelled());
+                let g_cancel = g.clone();
+                let cancel_bridge = tokio::spawn(async move {
+                    g_cancel.cancelled().await;
+                    let _ = cancel_tx.send(true);
+                });
+                let g_checkpoint = g.clone();
+                let store_checkpoint = self.store.clone();
+                let checkpoint_task = tokio::spawn(async move {
+                    let mut interval = tokio::time::interval(Duration::from_secs(2));
+                    interval.tick().await;
+                    let mut flushed = 0usize;
+                    loop {
+                        interval.tick().await;
+                        if g_checkpoint.is_cancelled() {
+                            break;
+                        }
+                        let grown = {
+                            let output = g_checkpoint.output.lock().await;
+                            (output.units != flushed).then(|| (output.units, output.buffer.clone()))
+                        };
+                        if let Some((units, text)) = grown
+                            && store_checkpoint
+                                .call(Request::FlushVersion {
+                                    version_id: g_checkpoint.version.clone(),
+                                    text,
+                                })
+                                .await
+                                .is_ok()
+                        {
+                            flushed = units;
+                        }
+                    }
+                });
+                let turn_res = self
+                    .antigravity
+                    .stream_turn(
+                        model,
+                        &messages,
+                        thinking_enabled,
+                        effort.as_deref(),
+                        crate::antigravity::TurnSessionContext {
+                            conv_id: Some(g.conv.clone()),
+                            mode: Some(g.mode.clone()),
+                        },
+                        cancel_rx,
+                        |chunk| {
+                            let visible = filter.push(&chunk);
+                            let g_ref = g.clone();
+                            let mgr = self.clone();
+                            async move { mgr.delta(&g_ref, &visible).await }
+                        },
+                    )
+                    .await;
+                cancel_bridge.abort();
+                checkpoint_task.abort();
+                let turn = turn_res?;
+                reasoning = reasoning.saturating_add(turn.reasoning_chars);
+                if !turn.usage.is_null() {
+                    measured = turn.usage;
+                }
+                if turn.capped {
+                    capped = true;
+                }
+                finish = turn.finish_reason.or_else(|| Some("stop".to_owned()));
+                saw_done = !turn.cancelled;
+                return Ok(());
+            }
             let current_model = match &backend {
                 crate::providers::SelectedBackend::Cloud { model, .. } => model.clone(),
                 _ => String::new(),
             };
             let mut retries = 0usize;
+            let mut colab_tunnel_retries = 0usize;
             let (response, _stream_permit) = loop {
                 if g.is_cancelled() {
                     return Ok(());
@@ -645,7 +746,8 @@ impl Manager {
                             .acquire_outbound(provider, Duration::from_secs(900))
                             .await?
                     }
-                    crate::providers::SelectedBackend::Local => None,
+                    crate::providers::SelectedBackend::Local
+                    | crate::providers::SelectedBackend::Antigravity { .. } => None,
                 };
                 if g.is_cancelled() {
                     return Ok(());
@@ -655,12 +757,35 @@ impl Manager {
                         Ok(session) => session.send(&plan.body, Duration::from_secs(900)).await?,
                         Err(e) => return Err(e.clone()),
                     },
+                    crate::providers::SelectedBackend::Antigravity { .. } => unreachable!(),
                     crate::providers::SelectedBackend::Cloud { provider, .. } => {
                         provider
                             .chat_request(&self.client, &current_model, &plan.body, Duration::from_secs(900))
                             .send()
                             .await
-                            .map_err(|_| Error::new(502, "Requisição ao provedor falhou; nenhum destino alternativo foi enviado.").extra("code", "PROVIDER_UNAVAILABLE"))?
+                            .map_err(|err| {
+                                if provider.id == crate::providers::REMOTE_LLM_PROVIDER_ID {
+                                    if err.is_timeout() {
+                                        Error::new(
+                                            504,
+                                            "Tempo limite esgotado ao aguardar o Colab (GPU pode estar carregando o modelo ou o túnel expirou).",
+                                        )
+                                        .extra("code", "UPSTREAM_TIMEOUT")
+                                    } else {
+                                        Error::new(
+                                            502,
+                                            "Não foi possível conectar ao Colab (GPU ou túnel Cloudflare pode estar offline ou expirado).",
+                                        )
+                                        .extra("code", "PROVIDER_UNAVAILABLE")
+                                    }
+                                } else {
+                                    Error::new(
+                                        502,
+                                        "Requisição ao provedor falhou; nenhum destino alternativo foi enviado.",
+                                    )
+                                    .extra("code", "PROVIDER_UNAVAILABLE")
+                                }
+                            })?
                     }
                 };
                 if resp.status().is_success() {
@@ -714,6 +839,7 @@ impl Manager {
                     .ok()
                     .and_then(|v| {
                         v["error"]["message"].as_str()
+                            .or_else(|| v["error"].as_str())
                             .or_else(|| v["message"].as_str())
                             .or_else(|| v["msg"].as_str())
                             .or_else(|| v["displayTips"]["en"].as_str())
@@ -724,6 +850,43 @@ impl Manager {
                         provider.id.as_str(),
                     _ => "mobile-local",
                 };
+                if provider_name == crate::providers::REMOTE_LLM_PROVIDER_ID
+                    && matches!(status.as_u16(), 502 | 503 | 530)
+                    && colab_tunnel_retries < 1
+                    && !g.is_cancelled()
+                {
+                    colab_tunnel_retries += 1;
+                    warn!(generation = %g.id, http = status.as_u16(), "túnel do Colab retornou erro transitório; tentando novamente em 1s");
+                    tokio::select! {
+                        biased;
+                        _ = g.cancelled() => return Ok(()),
+                        _ = tokio::time::sleep(Duration::from_millis(1000)) => {}
+                    }
+                    continue;
+                }
+                if provider_name == crate::providers::REMOTE_LLM_PROVIDER_ID {
+                    match status.as_u16() {
+                        504 => {
+                            let err_msg = match detail {
+                                Some(msg) => format!("Colab excedeu o tempo limite (HTTP 504): {msg}. A GPU ou o túnel pode estar offline ou expirado."),
+                                None => "Colab excedeu o tempo limite (HTTP 504). A GPU ou o túnel pode estar offline ou expirado.".into(),
+                            };
+                            return Err(Error::new(504, err_msg)
+                                .extra("code", "UPSTREAM_TIMEOUT")
+                                .extra("body", json!(body_text)));
+                        }
+                        502 | 503 | 530 => {
+                            let err_msg = match detail {
+                                Some(msg) => format!("Colab indisponível (HTTP {status}): {msg}. A GPU ou o túnel Cloudflare pode estar offline ou expirado."),
+                                None => format!("Colab indisponível (HTTP {status}). A GPU ou o túnel Cloudflare pode estar offline ou expirado."),
+                            };
+                            return Err(Error::new(502, err_msg)
+                                .extra("code", "PROVIDER_UNAVAILABLE")
+                                .extra("body", json!(body_text)));
+                        }
+                        _ => {}
+                    }
+                }
                 let err_msg = match detail {
                     Some(msg) => format!("Provedor {provider_name} HTTP {status}: {msg}"),
                     None => format!("Provedor {provider_name} HTTP {status}"),
@@ -890,13 +1053,23 @@ impl Manager {
         let before = style_policy::assess_settings(&visible, size, pct, &global_settings);
         let mut style_report = json!({"attempted":false,"before":before,"after":before});
         let server_capped = capped && !matches!(finish.as_deref(), Some("length" | "max_tokens"));
+        let needs_style_repair =
+            if matches!(backend, crate::providers::SelectedBackend::Antigravity { .. }) {
+                let extreme_ratio_miss = (pct == 0.0 || pct == 100.0) && before["ratioOk"] != true;
+                server_capped
+                    || before["languageOk"] != true
+                    || before["sizeOk"] != true
+                    || extreme_ratio_miss
+            } else {
+                before["ok"] != true || server_capped
+            };
         if !visible.trim().is_empty()
             && !stopped
             && error.is_none()
             // a reply cut by the upstream limit is never rewritten: continuing it completes it;
             // a reply cut locally at bot_limit without upstream length exhaustion can be condensed cleanly
             && (status == "complete" || server_capped)
-            && (before["ok"] != true || server_capped)
+            && needs_style_repair
         {
             let repair_body = style_policy::repair_body(&plan.body, &visible,
                 &style_policy::instruction_settings(&before,pct,&global_settings));
@@ -905,13 +1078,49 @@ impl Manager {
                 if g.is_cancelled() {
                     return Ok(None);
                 }
+                if let crate::providers::SelectedBackend::Antigravity { model } = &backend {
+                    let repair_messages = repair_body["messages"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
+                    let (cancel_tx, cancel_rx) = watch::channel(g.is_cancelled());
+                    let g_cancel = g.clone();
+                    let cancel_bridge = tokio::spawn(async move {
+                        g_cancel.cancelled().await;
+                        let _ = cancel_tx.send(true);
+                    });
+                    let turn = self
+                        .antigravity
+                        .complete_text_with_context(
+                            model,
+                            &repair_messages,
+                            false,
+                            None,
+                            crate::antigravity::TurnSessionContext {
+                                conv_id: None,
+                                mode: Some("repair".into()),
+                            },
+                            cancel_rx,
+                        )
+                        .await;
+                    cancel_bridge.abort();
+                    let turn = turn?;
+                    return Ok(Some(json!({
+                        "choices": [{
+                            "finish_reason": turn.finish_reason.unwrap_or_else(|| "stop".into()),
+                            "message": { "content": turn.text }
+                        }],
+                        "usage": turn.usage
+                    })));
+                }
                 let _repair_permit = match &backend {
                     crate::providers::SelectedBackend::Cloud { provider, .. } => {
                         self.providers
                             .acquire_outbound(provider, Duration::from_secs(180))
                             .await?
                     }
-                    crate::providers::SelectedBackend::Local => None,
+                    crate::providers::SelectedBackend::Local
+                    | crate::providers::SelectedBackend::Antigravity { .. } => None,
                 };
                 if g.is_cancelled() {
                     return Ok(None);
@@ -921,6 +1130,7 @@ impl Manager {
                         Ok(session) => session.send(&repair_body, Duration::from_secs(180)).await?,
                         Err(e) => return Err(e.clone()),
                     },
+                    crate::providers::SelectedBackend::Antigravity { .. } => unreachable!(),
                     crate::providers::SelectedBackend::Cloud {
                         provider, model, ..
                     } => provider
@@ -972,6 +1182,9 @@ impl Manager {
                     style_report["usage"] = result["usage"].clone();
                     if accept {
                         visible = candidate;
+                        if matches!(backend, crate::providers::SelectedBackend::Antigravity { .. }) {
+                            self.antigravity.record_accepted_repair(&g.conv, &visible);
+                        }
                         g.output.lock().await.replace(visible.clone());
                         if server_capped {
                             status = "complete";
@@ -995,7 +1208,9 @@ impl Manager {
             "reasoning":measured.pointer("/completion_tokens_details/reasoning_tokens").cloned().unwrap_or(if reasoning>0{json!((reasoning as f64/3.6).ceil())}else{Value::Null}),
             "method":{"input":if measured["prompt_tokens"].is_number(){"measured"}else{"estimated"},"output":if measured["completion_tokens"].is_number(){"measured"}else{"estimated"},"reasoning":if reasoning>0{"estimated"}else{"unknown"}},
             "visibleEstimate":rules::estimate(&visible),"finish":finish,"reasoningHidden":reasoning>0||filter.hidden>0,"style":style_report,"length":plan.controls["length"]});
-        if let Some(input) = measured["prompt_tokens"].as_u64() {
+        if !matches!(backend, crate::providers::SelectedBackend::Antigravity { .. })
+            && let Some(input) = measured["prompt_tokens"].as_u64()
+        {
             let _ = self
                 .store
                 .call(Request::RecordUsage {

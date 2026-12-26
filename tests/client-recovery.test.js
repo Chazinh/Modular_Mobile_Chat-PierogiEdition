@@ -34,7 +34,7 @@ test('presets: cache nativo mobile não é substituído pelos defaults PC', asyn
 
 test('presets: catálogo extensível e cache sem Gemini conservam o OpenCode e novos modelos', async () => {
   const catalog = { presets: [
-    { id: 'generic', selectable: true, label: 'Outros modelos do servidor', routes: [{ id: 'oc/deepseek-v4-flash' }], efforts: [] },
+    { id: 'generic', selectable: true, label: 'Outros modelos do servidor', routes: [{ id: 'oc/custom-model-1' }], efforts: [] },
     { id: 'new-family', selectable: true, routes: [{ id: 'custom:model' }], efforts: [] },
   ] };
   assert.deepEqual(publicPresets(catalog), catalog);

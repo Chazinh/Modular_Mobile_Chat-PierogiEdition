@@ -17,44 +17,23 @@ test('R3: isReasoningModel returns false for falsy or empty presets', () => {
   assert.equal(isReasoningModel({}), false, 'empty preset object must return false');
 });
 
-test('R3: isReasoningModel returns false for mobile-local and generic', () => {
+test('R3: isReasoningModel returns false for mobile-local, generic and gemma-4', () => {
   assert.equal(isReasoningModel({ id: 'mobile-local', efforts: [] }), false, 'mobile-local by id must return false');
   assert.equal(isReasoningModel({ id: 'generic', efforts: [] }), false, 'generic by id must return false');
   assert.equal(isReasoningModel({ id: 'custom-local', family: 'local', efforts: ['low'] }), false, 'family local must return false');
 
-  const mobileLocal = DEFAULT_PRESETS.presets.find((p) => p.id === 'mobile-local');
-  if (mobileLocal) {
-    assert.equal(isReasoningModel(mobileLocal), false, 'mobile-local from DEFAULT_PRESETS must return false');
-  }
-
-  const generic = DEFAULT_PRESETS.presets.find((p) => p.id === 'generic');
-  if (generic) {
-    assert.equal(isReasoningModel(generic), false, 'generic from DEFAULT_PRESETS must return false');
-  }
+  const gemma = DEFAULT_PRESETS.presets.find((p) => p.id === 'gemma-4');
+  assert.ok(gemma, 'gemma-4 must exist in DEFAULT_PRESETS');
+  assert.equal(isReasoningModel(gemma), false, 'gemma-4 must not be treated as reasoning model');
 });
 
-test('R3: isReasoningModel returns true for reasoning models', () => {
-  const expectedReasoningIds = [
-    'deepseek-v41-flash',
-    'glm-52',
-    'gemini-4-hydrogen',
-    'gemini-4-argon-medium',
-    'claude-sonnet-5-5',
-    'claude-opus-5-5',
-  ];
-
-  for (const id of expectedReasoningIds) {
-    const preset = DEFAULT_PRESETS.presets.find((p) => p.id === id);
-    assert.ok(preset, `Preset ${id} must exist in DEFAULT_PRESETS`);
-    assert.equal(
-      isReasoningModel(preset),
-      true,
-      `isReasoningModel must return true for reasoning preset: ${id}`
-    );
-  }
+test('R3: isReasoningModel returns true for Gemini Helium', () => {
+  const helium = DEFAULT_PRESETS.presets.find((p) => p.id === 'gemini-helium');
+  assert.ok(helium, 'Preset gemini-helium must exist in DEFAULT_PRESETS');
+  assert.equal(isReasoningModel(helium), true, 'isReasoningModel must return true for gemini-helium');
 });
 
-test('R3: Thinking switch display condition evaluates to false for non-reasoning models and models that cannot disable thinking', () => {
+test('R3: Thinking switch display condition evaluates correctly for controllable vs fixed vs non-reasoning models', () => {
   const canShowThinkingSwitch = (p) => isReasoningModel(p) && p?.thinkingCanDisable === true;
 
   // Non-reasoning models must evaluate to false
@@ -63,54 +42,35 @@ test('R3: Thinking switch display condition evaluates to false for non-reasoning
   assert.equal(canShowThinkingSwitch({ id: 'other', family: 'local', thinkingCanDisable: true }), false, 'local family must be false');
   assert.equal(canShowThinkingSwitch({ id: 'no-efforts', efforts: [], thinking: 'none', thinkingCanDisable: true }), false, 'none thinking must be false');
 
-  // Reasoning models that CANNOT disable thinking (e.g. Opus) must evaluate to false
-  const opus = DEFAULT_PRESETS.presets.find((p) => p.id === 'claude-opus-5-5');
-  assert.ok(opus);
-  assert.equal(isReasoningModel(opus), true, 'claude-opus-5-5 is reasoning model');
-  assert.equal(canShowThinkingSwitch(opus), false, 'claude-opus-5-5 switch display condition must be false (thinking cannot disable)');
+  // Reasoning models that CANNOT disable thinking must evaluate to false
+  const fixedReasoning = { id: 'fixed-reasoning', efforts: ['high'], thinking: 'always', thinkingCanDisable: false };
+  assert.equal(isReasoningModel(fixedReasoning), true);
+  assert.equal(canShowThinkingSwitch(fixedReasoning), false);
 
-  // Reasoning models that CAN disable thinking must evaluate to true
-  const controllableModels = [
-    'deepseek-v41-flash',
-    'glm-52',
-    'gemini-4-hydrogen',
-    'gemini-4-argon-medium',
-    'claude-sonnet-5-5',
-  ];
-
-  for (const id of controllableModels) {
-    const p = DEFAULT_PRESETS.presets.find((x) => x.id === id);
-    assert.ok(p, `Preset ${id} must exist`);
-    assert.equal(canShowThinkingSwitch(p), true, `canShowThinkingSwitch must be true for ${id}`);
-  }
+  // Gemini Helium supports deep thinking toggle with low, medium and high efforts
+  const helium = DEFAULT_PRESETS.presets.find((x) => x.id === 'gemini-helium');
+  assert.ok(helium);
+  assert.equal(canShowThinkingSwitch(helium), true, 'canShowThinkingSwitch must be true for gemini-helium');
+  assert.deepEqual(helium.efforts, ['low', 'medium', 'high']);
 });
 
 test('R3: SettingsDrawer.jsx source code conforms strictly to R3 reasoning gate requirements', () => {
-  // 1. Exportable helper function exists
   assert.ok(
     settingsDrawerSource.includes('export function isReasoningModel(preset)'),
     'SettingsDrawer.jsx must declare and export isReasoningModel(preset)'
   );
-
-  // 2. Main page thinking switch condition
   assert.ok(
     settingsDrawerSource.includes('isReasoningModel(preset) && preset?.thinkingCanDisable === true'),
     'Main page switch must be strictly guarded by isReasoningModel(preset) && preset?.thinkingCanDisable === true'
   );
-
-  // 3. ModelPage switch condition
   assert.ok(
     settingsDrawerSource.includes('isReasoningModel(p) && p.thinkingCanDisable === true'),
     'ModelPage switch must be strictly guarded by isReasoningModel(p) && p.thinkingCanDisable === true'
   );
-
-  // 4. ModelPage fallback text only rendered for reasoning models that cannot disable thinking
   assert.ok(
     settingsDrawerSource.includes(') : isReasoningModel(p) ? ('),
     'ModelPage fallback disclaimer text must only be shown for reasoning models'
   );
-
-  // 5. ModelPage state handling curCanDisable
   assert.ok(
     settingsDrawerSource.includes('const curCanDisable = isReasoningModel(cur) && cur?.thinkingCanDisable === true;'),
     'ModelPage curCanDisable must be guarded by isReasoningModel(cur) && cur?.thinkingCanDisable === true'

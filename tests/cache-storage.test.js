@@ -210,6 +210,6 @@ test('API: cache de presets continua melhor-esforço quando kv.set rejeita', asy
   const original = kv.set;
   t.after(() => { kv.set = original; });
   kv.set = async () => { throw Error('quota'); };
-  globalThis.fetch = async () => Response.json({ presets: [{ id: 'glm-52' }] });
-  assert.equal((await api.presets()).presets[0].id, 'glm-52');
+  globalThis.fetch = async () => Response.json({ presets: [{ id: 'gemini-helium' }] });
+  assert.equal((await api.presets()).presets[0].id, 'gemini-helium');
 });

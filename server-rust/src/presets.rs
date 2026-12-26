@@ -3,26 +3,67 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 /// Version of the preset definitions; every generation records it.
-pub const PRESET_VERSION: u32 = 12;
+pub const PRESET_VERSION: u32 = 14;
 // Keep historical request contracts for existing chats, but do not offer these narrative models.
-const HIDDEN_NARRATIVE_PRESETS: &[&str] = &["gemma-4", "minimax-m31", "nemotron-35", "muse-spark-13"];
-pub fn narrative_route_visible(route: &str) -> bool {
-    let lower = route.to_lowercase();
-    !["gemma4", "gemma-4", "gemma_4", "gemma 4", "minimax", "nemotron", "muse"]
-        .iter().any(|mark| lower.contains(mark))
-}
+const HIDDEN_NARRATIVE_PRESETS: &[&str] = &[
+    "minimax-m31",
+    "nemotron-35",
+    "muse-spark-13",
+    "kimi-k3",
+    "step-5-preview",
+];
 /// Retired presets: old conversations that use them still open and generate with the current default preset.
-const RETIRED_PRESETS: &[&str] = &["space-bunny", "gpt-6-2-sol"];
-/// Routes that must not be exposed or selected (e.g. space-bunny and gpt-6-2-sol are retired).
+const RETIRED_PRESETS: &[&str] = &[
+    "space-bunny",
+    "gpt-6-2-sol",
+    "deepseek-v41-flash",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "gemini-4-argon-medium",
+    "gemini-4-hydrogen",
+    "glm-52",
+];
+/// Routes that must not be exposed or selected.
 const RETIRED_ROUTE_MARKS: &[&str] = &[
     "space-bunny",
     "nvidia/z-ai/glm-5.2",
     "gpt-6.2-sol",
     "gpt-sol-6.2",
+    "deepseek",
+    "claude-opus",
+    "claude-sonnet",
+    "gemini-4-argon",
+    "gemini-4-hydrogen",
+    "glm-5",
 ];
+fn is_retired_route(route: &str) -> bool {
+    let lower = route.trim().to_ascii_lowercase();
+    if RETIRED_ROUTE_MARKS.iter().any(|m| lower.contains(m)) {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "deepseek" | "opus" | "sonnet" | "argon" | "hydrogen" | "glm"
+    ) || lower.ends_with("/opus")
+        || lower.ends_with("/sonnet")
+        || lower.ends_with("/argon")
+        || lower.ends_with("/hydrogen")
+        || lower.ends_with("/glm")
+        || lower.contains("/argon-")
+        || lower.contains("/hydrogen-")
+}
+pub fn narrative_route_visible(route: &str) -> bool {
+    let lower = route.to_lowercase();
+    !["minimax", "nemotron", "muse", "kimi-k3", "step-5-preview"]
+        .iter()
+        .any(|mark| lower.contains(mark))
+        && !is_retired_route(&lower)
+}
 pub fn selectable_route(route: &str) -> bool {
-    !route.trim().is_empty() && route.len() <= 512 && !route.chars().any(char::is_control)
-        && !RETIRED_ROUTE_MARKS.iter().any(|m| route.to_lowercase().contains(m))
+    !route.trim().is_empty()
+        && route.len() <= 512
+        && !route.chars().any(char::is_control)
+        && !is_retired_route(route)
 }
 static PRESETS: LazyLock<Vec<Value>> =
     LazyLock::new(|| serde_json::from_str(include_str!("presets.json")).unwrap());
@@ -87,13 +128,14 @@ fn effective_preset(preset_id: &str, route_id: &str) -> Value {
 /// the stored record is not changed.
 pub fn migrate(preset_id: &str, route_id: &str, effort: &Value) -> (String, String, Value) {
     let lower = route_id.to_lowercase();
-    if RETIRED_PRESETS.contains(&preset_id) || RETIRED_ROUTE_MARKS.iter().any(|m| lower.contains(m))
+    if RETIRED_PRESETS.contains(&preset_id) || is_retired_route(&lower)
     {
         let d = &PRESETS[0];
+        let default_route = d["preferredRoutes"][0].as_str().unwrap_or_default();
         return (
-            d["preferredRoutes"][0].as_str().unwrap_or_default().into(),
+            default_route.into(),
             d["id"].as_str().unwrap_or_default().into(),
-            d["defaultEffort"].clone(),
+            effort_for(d, default_route, effort),
         );
     }
     let known = PRESETS.iter().any(|p| p["id"] == preset_id);
@@ -204,7 +246,8 @@ pub fn resolve(body: &Value, current: Option<&Value>) -> Result<Value> {
 /// Unknown model families remain selectable only when advertised by a configured provider.
 /// They use the generic request contract, without invented effort/thinking controls.
 pub fn resolve_available(body: &Value, current: Option<&Value>, available: &[String]) -> Result<Value> {
-    let default = std::env::var("DEFAULT_MODEL").unwrap_or("cbai/deepseek-v4.1-flash".into());
+    let default = std::env::var("DEFAULT_MODEL")
+        .unwrap_or_else(|_| crate::antigravity::DEFAULT_ANTIGRAVITY_ROUTE.into());
     let route = body["routeId"]
         .as_str()
         .or(body["model"].as_str())
@@ -454,31 +497,28 @@ mod tests {
 
     #[test]
     fn group_route_not_injected_when_absent_from_models() {
-        let ids = vec!["cc/claude-sonnet-5-5".to_string()];
+        let ids = vec!["gemma-4-31b".to_string()];
         let out = public(&ids, &json!({}));
-        let sonnet = out
-            .iter()
-            .find(|p| p["id"] == "claude-sonnet-5-5")
-            .unwrap();
-        let routes: Vec<&str> = sonnet["routes"]
+        let gemma = out.iter().find(|p| p["id"] == "gemma-4").unwrap();
+        let routes: Vec<&str> = gemma["routes"]
             .as_array()
             .unwrap()
             .iter()
             .map(|r| r["id"].as_str().unwrap())
             .collect();
-        assert_eq!(routes, vec!["cc/claude-sonnet-5-5"]);
+        assert_eq!(routes, vec!["gemma-4-31b"]);
     }
 
     #[test]
     fn resolve_available_route_falls_back_from_missing_group_route() {
-        let ids = vec!["cc/claude-sonnet-5-5".to_string()];
+        let ids = vec!["gemma-4-31b".to_string()];
         assert_eq!(
-            resolve_available_route("claude-sonnet-5-5", "Sonnet", &ids).as_deref(),
-            Some("cc/claude-sonnet-5-5")
+            resolve_available_route("gemma-4", "colab:gemma-4-31b", &ids).as_deref(),
+            Some("gemma-4-31b")
         );
-        let with_group = vec!["Sonnet".to_string(), "cc/claude-sonnet-5-5".to_string()];
+        let with_group = vec!["colab:gemma-4-31b".to_string(), "gemma-4-31b".to_string()];
         assert_eq!(
-            resolve_available_route("claude-sonnet-5-5", "Sonnet", &with_group),
+            resolve_available_route("gemma-4", "colab:gemma-4-31b", &with_group),
             None
         );
     }
@@ -490,13 +530,13 @@ mod tests {
             assert!(resolve(&json!({"routeId": route}), None).is_err());
             let (migrated_route, migrated_preset, migrated_effort) =
                 migrate("gpt-6-2-sol", route, &json!("high"));
-            assert_eq!(migrated_preset, "deepseek-v41-flash");
-            assert_eq!(migrated_route, "cbai/deepseek-v4.1-flash");
+            assert_eq!(migrated_preset, "gemini-helium");
+            assert_eq!(migrated_route, "antigravity:gemini-helium");
             assert_eq!(migrated_effort, "high");
         }
         let catalog = public(
             &[
-                "Deepseek".into(),
+                "antigravity:gemini-helium".into(),
                 "Gpt-sol-6.2".into(),
                 "cx/gpt-6.2-sol".into(),
             ],
@@ -510,5 +550,21 @@ mod tests {
                 .flatten()
                 .all(|r| !r["id"].as_str().unwrap_or_default().to_lowercase().contains("gpt"))
         }));
+    }
+
+    #[test]
+    fn retired_conversation_preserves_valid_effort_override_on_default_preset() {
+        let (route, preset, medium) =
+            migrate("deepseek-v41-flash", "cbai/deepseek-v4.1-flash", &json!("medium"));
+        assert_eq!(route, "antigravity:gemini-helium");
+        assert_eq!(preset, "gemini-helium");
+        assert_eq!(medium, "medium");
+
+        let (_, _, valid_low) =
+            migrate("gemini-4-hydrogen", "ag/gemini-4-hydrogen-low", &json!("low"));
+        assert_eq!(valid_low, "low");
+
+        let (_, _, empty) = migrate("claude-opus-5-5", "cc/claude-opus-5-5", &json!(null));
+        assert_eq!(empty, "low");
     }
 }

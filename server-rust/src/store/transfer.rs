@@ -287,7 +287,7 @@ impl Database {
                 let metadata:Value=serde_json::from_slice(&std::fs::read(entry.path().join("metadata.json"))?).map_err(|_|Error::new(400,"metadata.json inválido."))?;
                 let history:Vec<Value>=serde_json::from_slice(&std::fs::read(entry.path().join("history.json"))?).map_err(|_|Error::new(400,"history.json inválido."))?;
                 let prompt=std::fs::read_to_string(entry.path().join("character.txt")).unwrap_or_default();
-                let route=metadata["model"].as_str().unwrap_or("cbai/deepseek-v4.1-flash");let preset=crate::presets::for_route(route);
+                let route=metadata["model"].as_str().unwrap_or(crate::antigravity::DEFAULT_ANTIGRAVITY_ROUTE);let preset=crate::presets::for_route(route);
                 self.create(&json!({"id":old,"name":metadata["name"].as_str().unwrap_or("Chat importado"),"persona":metadata["persona"].as_str().unwrap_or("Alex"),"routeId":route,"presetId":preset["id"],"effort":preset["defaultEffort"],"temperature":metadata["temperature"],"prompt":prompt,"promptSource":"migration","createdAt":metadata["createdAt"].as_str().unwrap_or(&now())}))?;
                 let(mut parent,mut current)=(Value::Null,Value::Null);let(mut seq,mut idx)=(0,0);let mut expected=Vec::new();
                 for m in history {let role=s(&m,"role");let Some(text)=m["content"].as_str()else{continue;};if !["user","assistant"].contains(&role.as_str()){continue;}

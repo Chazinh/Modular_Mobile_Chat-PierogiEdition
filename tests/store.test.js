@@ -140,14 +140,14 @@ test('configurações salvas durante a geração permanecem salvas', async () =>
   try {
     const c = await newConv(t.store);
     const b = await t.store.call('beginTurn', { convId: c.id, mode: 'send', content: 'Oi', routeId: c.routeId, presetId: c.presetId });
-    await t.store.call('patchConversation', c.id, { name: 'Renomeada', persona: 'Alex R.', temperature: 1.1, pinned: true, effort: 'low', settings: { context: { preferredPairs: 40 } } });
+    await t.store.call('patchConversation', c.id, { name: 'Renomeada', persona: 'Alex R.', temperature: 1.1, pinned: true, effort: 'medium', settings: { context: { preferredPairs: 40 } } });
     await t.store.call('finishGeneration', { generationId: b.generationId, text: 'Mira: Oi.', status: 'complete' });
     const after = await t.store.call('getConversationMeta', c.id);
     assert.equal(after.name, 'Renomeada');
     assert.equal(after.persona, 'Alex R.');
     assert.equal(after.temperature, 1.1);
     assert.equal(after.pinned, true);
-    assert.equal(after.effort, 'low');
+    assert.equal(after.effort, 'medium');
     assert.equal(after.settings.context.preferredPairs, 40);
   } finally {
     await t.cleanup();

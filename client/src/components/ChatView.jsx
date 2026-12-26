@@ -859,7 +859,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
                   type="button"
                   onClick={async () => {
                     try {
-                      const updated = await api.updateChat(chatId, { presetId: 'deepseek-v41-flash', routeId: 'cbai/deepseek-v4.1-flash' });
+                      const updated = await api.updateChat(chatId, { presetId: 'gemini-helium', routeId: 'antigravity:gemini-helium', effort: 'low' });
                       onSaved?.(updated);
                       setError('');
                     } catch (e) {
@@ -868,7 +868,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
                   }}
                   className="mt-2 block rounded-full bg-accentPurple px-4 py-1.5 text-xs font-semibold text-white active:scale-95"
                 >
-                  {tr('Mudar para modelo do PC/nuvem (DeepSeek)')}
+                  {tr('Mudar para modelo do PC/nuvem (Gemini Helium)')}
                 </button>
               )}
             </div>

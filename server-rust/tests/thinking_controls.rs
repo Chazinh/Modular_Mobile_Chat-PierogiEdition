@@ -4,8 +4,9 @@ use serde_json::json;
 #[test]
 fn supported_models_toggle_without_losing_the_selected_effort() {
     for (id, route, effort) in [
-        ("deepseek-v41-flash", "cbai/deepseek-v4.1-flash", "high"),
-        ("claude-sonnet-5-5", "cc/claude-sonnet-5-5", "medium"),
+        ("gemini-helium", "antigravity:gemini-helium", "low"),
+        ("gemini-helium", "antigravity:gemini-helium", "medium"),
+        ("gemini-helium", "antigravity:gemini-helium", "high"),
     ] {
         let mut conv = json!({"presetId":id,"routeId":route,"effort":effort,"settings":{"thinkingEnabled":false}});
         let mut off = presets::request(&conv, vec![], &json!({}));

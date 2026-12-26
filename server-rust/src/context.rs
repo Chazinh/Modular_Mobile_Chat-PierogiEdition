@@ -529,9 +529,9 @@ pub fn assemble(
             thousands(bot_chars)
         )
     };
-    let turn_control = style_policy::turn_instruction_for(gs, Some(npc_count));
+    let turn_control = style_policy::turn_instruction_stable(gs);
     let token_hint = format!(
-        "Planeje o texto antes de escrevê-lo: orçamento visível estimado de {} tokens (conversão aproximada de caracteres). Conclua as frases e a reação dentro do limite de caracteres; o orçamento da API pode incluir raciocínio e não é uma meta de tamanho.",
+        "Orçamento visível estimado: ~{} tokens; conclua frases completas dentro do limite.",
         (bot_chars + 2) / 3
     );
     let size_target = format!("{size_target} {token_hint}");
@@ -1314,27 +1314,14 @@ fn thousands(n: i64) -> String {
 pub fn build_pov_matrix(persona: &str) -> String {
     format!(
 r#"[MATRIZ DE PONTO DE VISTA (POV) E DESAMBIGUAÇÃO DE POSSE — LEI DE PERSPECTIVA]
-Esta matriz governa rigorosamente o uso de pronomes possessivos e a atribuição de parentesco e pertences em todas as falas e narrações:
-
 1. NÍVEL 1 — NARRAÇÃO E AÇÕES (3ª Pessoa; dono explícito quando ambíguo):
-   - Quando um possessivo puder ser lido como de mais de uma pessoa, nomeie o dono: "a mãe de {persona}", "o carro de Lia", "a espada de Kael".
-   - Quando o dono for óbvio pela frase, escreva com naturalidade ("ela veste o próprio casaco", "Lia guarda a carta no bolso"). Não repita o nome do dono a cada menção.
-
+   - Se ambíguo, nomeie o dono ("a mãe de {persona}", "o carro de Lia"). Quando óbvio pela frase, escreva com naturalidade. Não repita o nome do dono a cada menção.
 2. NÍVEL 2 — PERSONAGEM FALANDO COM {persona} (2ª Pessoa Direta):
-   - Ao se referir aos pertences ou familiares de {persona}: use 2ª pessoa direta ("você", "seu/sua", "sua mãe", "seu carro").
-   - Ao se referir aos PRÓPRIOS pertences ou familiares do personagem que está falando: use 1ª pessoa ("eu", "meu/minha", "minha mãe", "meu casaco"). Exemplo: se Lia fala de sua própria mãe para {persona}, Lia diz "minha mãe", JAMAIS "sua mãe".
-   - Ao se referir a terceiros (outros personagens): use 3ª pessoa nominativa ("a irmã de Carlos", "a mochila de Kael").
-
+   - Bens/família de {persona}: 2ª pessoa ("você", "seu/sua"). Bens/família do próprio falante: 1ª pessoa ("meu/minha"). Terceiros: 3ª pessoa nominativa ("a irmã de Carlos").
 3. NÍVEL 3 — DIÁLOGO ENTRE PERSONAGENS (NPC falando com outro NPC / Dinâmica Coral):
-   - Quando um NPC conversa com outro NPC (ex: Lia falando com Kael):
-     * Ao mencionar {persona} ou a família/bens de {persona}: use OBRIGATORIAMENTE 3ª pessoa nominativa ("a mãe de {persona}", "o carro de {persona}"). É TERMINANTEMENTE PROIBIDO usar "sua mãe" com outro NPC para se referir à família de {persona}, pois isso atribuiria falsamente a mãe ao NPC ouvinte.
-     * Ao mencionar a família ou bens do NPC ouvinte: use 2ª pessoa ("seu pai", "sua espada").
-     * Ao mencionar a própria família ou bens do falante: use 1ª pessoa ("minha irmã", "meu arco").
-
+   - Ao mencionar {persona} ou bens/família de {persona} a outro NPC: use 3ª pessoa nominativa ("a mãe de {persona}"). É TERMINANTEMENTE PROIBIDO usar "sua mãe" com outro NPC para se referir à família de {persona}. Bens/família do NPC ouvinte: "seu/sua"; do próprio falante: "meu/minha".
 4. NÍVEL 4 — AUTORREFERÊNCIA DO FALANTE (1ª Pessoa do Personagem):
-   - Cada personagem é dono exclusivo de sua própria 1ª pessoa ("eu", "meu", "minha", "meus", "minhas").
-   - O usuário ({persona}) é o único dono da 1ª pessoa do jogador.
-   - Nenhum personagem assume os familiares ou pertences de outrem como se fossem seus."#
+   - Cada personagem usa "eu/meu/minha" exclusivamente para si; {persona} é o único dono da 1ª pessoa do jogador."#
     )
 }
 

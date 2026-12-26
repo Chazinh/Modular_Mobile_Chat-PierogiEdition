@@ -757,6 +757,9 @@ pub enum SelectedBackend {
         model: String,
         preflight_fallback: bool,
     },
+    Antigravity {
+        model: String,
+    },
     Local,
 }
 impl SelectedBackend {
@@ -768,6 +771,9 @@ impl SelectedBackend {
                 preflight_fallback,
             } => {
                 serde_json::json!({"requestedRoute":requested,"effectiveRoute":format!("{}:{model}", provider.id),"backend":"api","provider":provider.id,"model":model,"preflightFallback":preflight_fallback})
+            }
+            Self::Antigravity { model } => {
+                serde_json::json!({"requestedRoute":requested,"effectiveRoute":format!("{}:{model}", crate::antigravity::ANTIGRAVITY_PROVIDER_ID),"backend":"antigravity-cli","provider":crate::antigravity::ANTIGRAVITY_PROVIDER_ID,"model":model,"preflightFallback":false})
             }
             Self::Local => {
                 serde_json::json!({"requestedRoute":requested,"effectiveRoute":"mobile-local","backend":"local","model":"Nemotron-3.5-Bolt-E4B-4GB","originalRoutePreserved":true})
@@ -811,14 +817,331 @@ fn read_local_9router_key() -> Option<String> {
     .ok()
 }
 
+pub const REMOTE_LLM_PROVIDER_ID: &str = "colab";
+pub const DEFAULT_REMOTE_LLM_MODEL: &str = "gemma-4-31b";
+const REMOTE_LLM_FILE: &str = "remote-llm.json";
+
+fn default_remote_llm_model() -> String {
+    DEFAULT_REMOTE_LLM_MODEL.to_owned()
+}
+
+/// Configuration for an external OpenAI-compatible remote LLM (e.g. Colab via Cloudflare Worker).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteLlmConfig {
+    pub base_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<Secret>,
+    #[serde(default = "default_remote_llm_model")]
+    pub model: String,
+}
+
+impl RemoteLlmConfig {
+    pub fn validate(&self) -> Result<()> {
+        desktop_url(&self.base_url)?;
+        if self.model.trim().is_empty()
+            || self.model.trim() != self.model
+            || self.model.len() > 256
+            || self.model.chars().any(char::is_control)
+        {
+            return Err(Error::new(400, "Modelo remoto inválido."));
+        }
+        if let Some(key) = &self.api_key {
+            if key.0.is_empty()
+                || key.0.len() > 4096
+                || key.0.chars().any(char::is_control)
+                || reqwest::header::HeaderValue::from_str(&format!("Bearer {}", key.0)).is_err()
+            {
+                return Err(Error::new(400, "Chave de API remota inválida."));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn redacted(&self) -> Value {
+        serde_json::json!({
+            "enabled": true,
+            "providerId": REMOTE_LLM_PROVIDER_ID,
+            "baseUrl": self.base_url,
+            "model": self.model,
+            "hasApiKey": self.api_key.is_some(),
+        })
+    }
+
+    pub fn redacted_empty() -> Value {
+        serde_json::json!({
+            "enabled": false,
+            "providerId": REMOTE_LLM_PROVIDER_ID,
+            "baseUrl": "",
+            "model": DEFAULT_REMOTE_LLM_MODEL,
+            "hasApiKey": false,
+        })
+    }
+
+    pub fn to_provider(&self) -> Provider {
+        Provider {
+            id: REMOTE_LLM_PROVIDER_ID.to_owned(),
+            base_url: self.base_url.trim_end_matches('/').to_owned(),
+            api_key: self.api_key.as_ref().map(|k| k.0.clone()),
+            models: vec![self.model.clone()],
+            request_log: None,
+            reasoning_format: ReasoningFormat::Omit,
+            context_window: 16384,
+            max_output: 4096,
+            max_concurrent: Some(1),
+        }
+    }
+
+    pub fn to_mobile_provider(&self) -> MobileProvider {
+        MobileProvider {
+            id: REMOTE_LLM_PROVIDER_ID.to_owned(),
+            base_url: self.base_url.trim_end_matches('/').to_owned(),
+            api_key: self.api_key.clone(),
+            models: vec![self.model.clone()],
+            allow_loopback: desktop_url(&self.base_url).is_ok_and(|u| loopback_url(&u)),
+            reasoning_format: ReasoningFormat::Omit,
+            context_window: 16384,
+            max_output: 4096,
+            max_concurrent: Some(1),
+        }
+    }
+
+    pub fn from_mobile_provider(provider: &MobileProvider) -> Option<Self> {
+        if provider.id != REMOTE_LLM_PROVIDER_ID {
+            return None;
+        }
+        let model = provider
+            .models
+            .first()
+            .map(|m| m.trim().to_owned())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| DEFAULT_REMOTE_LLM_MODEL.to_owned());
+        Some(Self {
+            base_url: provider.base_url.trim_end_matches('/').to_owned(),
+            api_key: provider.api_key.clone(),
+            model,
+        })
+    }
+}
+
+/// Reads `data_dir/remote-llm.json` or falls back to `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`.
+pub fn load_remote_llm(data_dir: &Path) -> Result<Option<RemoteLlmConfig>> {
+    let path = data_dir.join(REMOTE_LLM_FILE);
+    if path.exists() {
+        let text = std::fs::read_to_string(&path).map_err(|e| {
+            Error::new(
+                400,
+                format!("Não foi possível ler {}: {e}", path.display()),
+            )
+        })?;
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|e| Error::new(400, format!("remote-llm.json inválido: {e}")))?;
+        if value.get("enabled") == Some(&Value::Bool(false)) {
+            return Ok(None);
+        }
+        let base_url = value["baseUrl"].as_str().unwrap_or_default().to_owned();
+        if base_url.is_empty() && value.get("baseUrl").is_none() {
+            return Ok(None);
+        }
+        let api_key = match value.get("apiKey") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(k)) if k.is_empty() => None,
+            Some(Value::String(k)) => Some(Secret(k.clone())),
+            Some(_) => return Err(Error::new(400, "apiKey inválida em remote-llm.json.")),
+        };
+        let model = value["model"]
+            .as_str()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or(DEFAULT_REMOTE_LLM_MODEL)
+            .to_owned();
+        let cfg = RemoteLlmConfig {
+            base_url,
+            api_key,
+            model,
+        };
+        cfg.validate()?;
+        return Ok(Some(RemoteLlmConfig {
+            base_url: cfg.base_url.trim_end_matches('/').to_owned(),
+            ..cfg
+        }));
+    }
+    let Some(base_url) = env("LLM_BASE_URL") else {
+        return Ok(None);
+    };
+    let model = env("LLM_MODEL")
+        .map(|m| m.trim().to_owned())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| DEFAULT_REMOTE_LLM_MODEL.to_owned());
+    let cfg = RemoteLlmConfig {
+        base_url,
+        api_key: env("LLM_API_KEY").map(Secret),
+        model,
+    };
+    cfg.validate()?;
+    Ok(Some(RemoteLlmConfig {
+        base_url: cfg.base_url.trim_end_matches('/').to_owned(),
+        ..cfg
+    }))
+}
+
+/// Atomically persists `data_dir/remote-llm.json`, or removes it when `config` is `None`.
+pub fn save_remote_llm(data_dir: &Path, config: Option<&RemoteLlmConfig>) -> Result<()> {
+    let path = data_dir.join(REMOTE_LLM_FILE);
+    let Some(cfg) = config else {
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+        return Ok(());
+    };
+    cfg.validate()?;
+    std::fs::create_dir_all(data_dir)?;
+    let normalized = RemoteLlmConfig {
+        base_url: cfg.base_url.trim_end_matches('/').to_owned(),
+        api_key: cfg.api_key.clone(),
+        model: cfg.model.clone(),
+    };
+    let payload = serde_json::to_vec_pretty(&normalized)
+        .map_err(|e| Error::new(500, format!("Falha ao serializar remote-llm.json: {e}")))?;
+    let tmp = data_dir.join(format!(".{REMOTE_LLM_FILE}-{}.tmp", crate::id()));
+    std::fs::write(&tmp, payload)?;
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// Computes the `/health` URL from an OpenAI-compatible base URL (stripping trailing `/` and `/v1`).
+pub fn health_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let root = if trimmed.len() >= 3 && trimmed[trimmed.len() - 3..].eq_ignore_ascii_case("/v1") {
+        &trimmed[..trimmed.len() - 3]
+    } else {
+        trimmed
+    };
+    let root = root.trim_end_matches('/');
+    format!("{root}/health")
+}
+
+/// Probes `{root}/health` with a 5-second timeout and returns `{ ok, httpStatus, latencyMs, url, error }`.
+pub async fn check_remote_health(
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> Value {
+    let url = health_url(base_url);
+    if desktop_url(base_url).is_err() {
+        return serde_json::json!({
+            "ok": false,
+            "httpStatus": Value::Null,
+            "latencyMs": 0,
+            "url": url,
+            "error": "baseUrl inválida."
+        });
+    }
+    let started = Instant::now();
+    let mut request = client.get(&url).timeout(Duration::from_secs(5));
+    if let Some(key) = api_key.filter(|k| !k.is_empty()) {
+        request = request.bearer_auth(key);
+    }
+    match request.send().await {
+        Ok(resp) => {
+            let latency_ms = started.elapsed().as_millis() as u64;
+            let status = resp.status();
+            let http_status = status.as_u16();
+            let body = crate::bounded_http::json(resp, 64 * 1024).await.ok();
+            let body_ok = body
+                .as_ref()
+                .and_then(|v| v.get("ok"))
+                .and_then(|v| v.as_bool());
+            let ok = status.is_success() && body_ok != Some(false);
+            let error = if ok {
+                Value::Null
+            } else {
+                let msg = body
+                    .as_ref()
+                    .and_then(|v| {
+                        v["error"]
+                            .as_str()
+                            .or_else(|| v["error"]["message"].as_str())
+                            .or_else(|| v["message"].as_str())
+                            .or_else(|| v["status"].as_str())
+                    })
+                    .map(|s| crate::rules::clip(s.trim(), 200).to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("HTTP {http_status}"));
+                Value::String(msg)
+            };
+            serde_json::json!({
+                "ok": ok,
+                "httpStatus": http_status,
+                "latencyMs": latency_ms,
+                "url": url,
+                "error": error,
+            })
+        }
+        Err(err) => {
+            let latency_ms = started.elapsed().as_millis() as u64;
+            let msg = if err.is_timeout() {
+                "Tempo limite esgotado (5s) ao consultar /health."
+            } else {
+                "Falha de conexão com o túnel/servidor remoto."
+            };
+            serde_json::json!({
+                "ok": false,
+                "httpStatus": Value::Null,
+                "latencyMs": latency_ms,
+                "url": url,
+                "error": msg,
+            })
+        }
+    }
+}
+
 impl Providers {
+    /// Builds a single-provider `Providers` configured exclusively for the remote Colab LLM.
+    pub fn from_remote_llm(remote: &RemoteLlmConfig) -> Self {
+        Self {
+            list: vec![remote.to_provider()],
+            default: 0,
+            aliases: BTreeMap::new(),
+            fallbacks: BTreeMap::new(),
+            mobile: false,
+            discovered: None,
+            preflight_cache: PreflightCache::default(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// Returns a copy with the `"colab"` remote LLM provider overlaid or removed while
+    /// preserving the default provider index (e.g. for 9Router).
+    pub fn with_remote_llm(&self, remote: Option<&RemoteLlmConfig>) -> Self {
+        let default_id = self.list.get(self.default).map(|p| p.id.clone());
+        let mut next = self.clone();
+        next.list.retain(|p| p.id != REMOTE_LLM_PROVIDER_ID);
+        if let Some(cfg) = remote {
+            next.list.push(cfg.to_provider());
+        }
+        next.default = default_id
+            .and_then(|id| next.list.iter().position(|p| p.id == id))
+            .unwrap_or(0);
+        next
+    }
+
     /// Loads the provider list. `fallback_url` is the URL used when neither a file nor an URL variable
     /// exists (production keeps the historical local 9Router address).
     pub fn load(data_dir: &Path, fallback_url: Option<&str>) -> Result<Option<Self>> {
+        let remote = load_remote_llm(data_dir)?;
         let file = env("MC_PROVIDERS_FILE")
             .map(PathBuf::from)
             .or_else(|| Some(data_dir.join("providers.json")).filter(|p| p.exists()));
-        if let Some(file) = file {
+        let base = if let Some(file) = file {
             let text = std::fs::read_to_string(&file).map_err(|e| {
                 Error::new(
                     400,
@@ -827,37 +1150,43 @@ impl Providers {
             })?;
             let value: Value = serde_json::from_str(&text)
                 .map_err(|e| Error::new(400, format!("Invalid providers file: {e}")))?;
-            return Self::from_json(&value).map(Some);
-        }
-        let Some(url) = env("MC_UPSTREAM_URL")
+            Some(Self::from_json(&value)?)
+        } else if let Some(url) = env("MC_UPSTREAM_URL")
             .or_else(|| env("NINEROUTER_URL"))
             .or_else(|| fallback_url.map(str::to_owned))
-        else {
-            return Ok(None);
+        {
+            desktop_url(&url)?;
+            Some(Self {
+                list: vec![Provider {
+                    id: "default".into(),
+                    base_url: url.trim_end_matches('/').to_owned(),
+                    api_key: env("MC_UPSTREAM_API_KEY")
+                        .or_else(|| env("NINEROUTER_API_KEY"))
+                        .or_else(|| env("NINEROUTER_KEY"))
+                        .or_else(read_local_9router_key),
+                    models: Vec::new(),
+                    request_log: env("NINEROUTER_DB").map(PathBuf::from),
+                    reasoning_format: ReasoningFormat::Omit,
+                    context_window: 128000,
+                    max_output: 8192,
+                    max_concurrent: None,
+                }],
+                default: 0,
+                aliases: BTreeMap::new(),
+                fallbacks: BTreeMap::new(),
+                mobile: false,
+                discovered: None,
+                preflight_cache: PreflightCache::default(),
+            })
+        } else {
+            None
         };
-        desktop_url(&url)?;
-        Ok(Some(Self {
-            list: vec![Provider {
-                id: "default".into(),
-                base_url: url.trim_end_matches('/').to_owned(),
-                api_key: env("MC_UPSTREAM_API_KEY")
-                    .or_else(|| env("NINEROUTER_API_KEY"))
-                    .or_else(|| env("NINEROUTER_KEY"))
-                    .or_else(read_local_9router_key),
-                models: Vec::new(),
-                request_log: env("NINEROUTER_DB").map(PathBuf::from),
-                reasoning_format: ReasoningFormat::Omit,
-                context_window: 128000,
-                max_output: 8192,
-                max_concurrent: None,
-            }],
-            default: 0,
-            aliases: BTreeMap::new(),
-            fallbacks: BTreeMap::new(),
-            mobile: false,
-            discovered: None,
-            preflight_cache: PreflightCache::default(),
-        }))
+        match (base, remote) {
+            (Some(p), Some(r)) => Ok(Some(p.with_remote_llm(Some(&r)))),
+            (Some(p), None) => Ok(Some(p)),
+            (None, Some(r)) => Ok(Some(Self::from_remote_llm(&r))),
+            (None, None) => Ok(None),
+        }
     }
 
     pub fn from_json(value: &Value) -> Result<Self> {
@@ -1052,7 +1381,20 @@ impl Providers {
             .then(|| (provider.clone(), route.to_owned()))
     }
     pub fn model_ids(&self) -> Vec<String> {
-        self.list.iter().flat_map(|p| p.models.iter().cloned()).collect()
+        let mut ids = Vec::new();
+        for (index, p) in self.list.iter().enumerate() {
+            for m in &p.models {
+                ids.push(self.route_id(index, m));
+                if !self.mobile {
+                    let prefixed = format!("{}:{m}", p.id);
+                    if ids.last() != Some(&prefixed) {
+                        ids.push(prefixed);
+                    }
+                }
+            }
+        }
+        ids.extend(self.aliases.keys().cloned());
+        ids
     }
     pub async fn select(&self, route: &str) -> SelectedBackend {
         self.select_with_cache(route, None).await

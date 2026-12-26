@@ -16,7 +16,7 @@ test('Regressão: modelo OpenAI (gpt-6-2-sol / Gpt-sol-6.2) removido dos presets
 
   const legacyServerPayload = {
     presets: [
-      { id: 'deepseek-v41-flash', groupRoute: 'Deepseek', selectable: true, routes: [{ id: 'Deepseek' }] },
+      { id: 'gemini-helium', groupRoute: 'antigravity:gemini-helium', selectable: true, routes: [{ id: 'antigravity:gemini-helium' }] },
       {
         id: 'gpt-6-2-sol',
         groupRoute: 'Gpt-sol-6.2',

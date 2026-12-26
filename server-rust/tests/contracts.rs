@@ -354,15 +354,15 @@ fn presets_filter_historical() {
 }
 #[test]
 fn configured_catalog_keeps_opencode_and_new_models_without_inventing_controls() {
-    let ids = vec!["oc/deepseek-v4-flash".into(), "custom:new-model".into(),
-        "oc/deepseek-v4.1-flash".into(), "oc/space-bunny-free".into()];
+    let ids = vec!["oc/custom-model-1".into(), "custom:new-model".into(),
+        "colab:gemma-4-31b".into(), "oc/space-bunny-free".into(), "oc/deepseek-v4.1-flash".into()];
     let catalog = presets::public(&ids, &json!({}));
     let generic = catalog.iter().find(|p| p["id"] == "generic").unwrap();
     assert_eq!(generic["selectable"], true);
     assert_eq!(generic["routes"].as_array().unwrap().len(), 2);
-    assert!(catalog.iter().any(|p| p["id"] == "deepseek-v41-flash"
-        && p["routes"].as_array().unwrap().iter().any(|r| r["id"] == "oc/deepseek-v4.1-flash")));
-    for route in ["oc/deepseek-v4-flash", "custom:new-model"] {
+    assert!(catalog.iter().any(|p| p["id"] == "gemma-4"
+        && p["routes"].as_array().unwrap().iter().any(|r| r["id"] == "colab:gemma-4-31b")));
+    for route in ["oc/custom-model-1", "custom:new-model"] {
         let resolved = presets::resolve_available(&json!({"presetId":"generic","routeId":route,"effort":"high"}), None, &ids).unwrap();
         assert_eq!(resolved["routeId"], route);
         assert!(resolved["effort"].is_null());
@@ -371,7 +371,7 @@ fn configured_catalog_keeps_opencode_and_new_models_without_inventing_controls()
             assert!(request.body.get(field).is_none(), "{field}");
         }
     }
-    for route in ["unconfigured/model", "oc/space-bunny-free", ""] {
+    for route in ["unconfigured/model", "oc/space-bunny-free", "oc/deepseek-v4.1-flash", ""] {
         assert!(presets::resolve_available(&json!({"routeId":route}), None, &ids).is_err());
     }
 }
@@ -388,9 +388,9 @@ fn android_without_cloud_provider_does_not_advertise_fake_remote_routes() {
 #[test]
 fn new_presets_routes_thinking_and_unlisted_routes() {
     for (route, id) in [
-        ("nvidia/moonshotai/kimi-k3", "kimi-k3"),
-        ("oc/muse-spark-1.3-contributor-free", "muse-spark-13"),
-        ("oc/step-5-preview-free", "step-5-preview"),
+        ("antigravity:gemini-helium", "gemini-helium"),
+        ("gemini-helium", "gemini-helium"),
+        ("colab:gemma-4-31b", "gemma-4"),
     ] {
         assert_eq!(presets::for_route(route)["id"], id);
     }
@@ -408,37 +408,27 @@ fn new_presets_routes_thinking_and_unlisted_routes() {
         )
         .is_err()
     );
-    // shared 9Router aliases are not presets
-    for alias in ["Kimi", "SpaceBunny", "Step5-preview"] {
+    // retired aliases are not presets
+    for alias in ["Kimi", "SpaceBunny", "Step5-preview", "Muse", "Nemotron"] {
         assert_eq!(presets::for_route(alias)["id"], "generic");
     }
-    assert_eq!(presets::for_route("Muse")["id"], "muse-spark-13");
-    assert_eq!(presets::for_route("Nemotron")["id"], "nemotron-35");
-    for (preset, route) in [
-        ("kimi-k3", "nvidia/moonshotai/kimi-k3"),
-        ("muse-spark-13", "oc/muse-spark-1.3-contributor-free"),
-        ("step-5-preview", "oc/step-5-preview-free"),
+    assert_eq!(presets::for_route("antigravity:gemini-helium")["id"], "gemini-helium");
+    assert_eq!(presets::for_route("colab:gemma-4-31b")["id"], "gemma-4");
+    for (asked, expected) in [
+        ("max", "low"),
+        ("none", "low"),
+        ("low", "low"),
+        ("medium", "medium"),
+        ("high", "high"),
     ] {
-        for (asked, expected) in [
-            ("max", "high"),
-            ("none", "high"),
-            ("low", "low"),
-            ("medium", "medium"),
-            ("high", "high"),
-        ] {
-            let p = presets::request(
-                &json!({"presetId":preset,"routeId":route,"effort":asked,"temperature":0.7}),
-                vec![],
-                &json!({}),
-            );
-            assert_eq!(p.body["reasoning_effort"], expected, "{preset}: {asked}");
-            if preset == "muse-spark-13" {
-                assert_eq!(p.body["temperature"], 0.7);
-            } else {
-                assert!(p.body.get("temperature").is_none());
-            }
-            assert!(p.body["max_tokens"].as_u64().unwrap() >= 16384);
-        }
+        let p = presets::request(
+            &json!({"presetId":"gemini-helium","routeId":"antigravity:gemini-helium","effort":asked,"temperature":0.7}),
+            vec![],
+            &json!({}),
+        );
+        assert_eq!(p.body["reasoning_effort"], expected, "gemini-helium: {asked}");
+        assert!(p.body.get("temperature").is_none());
+        assert!(p.body["max_tokens"].as_u64().unwrap() >= 16384);
     }
     // temperature only applies to "temperature" sampling presets (the generic one); null does not become 0
     let generic = presets::request(
@@ -456,12 +446,11 @@ fn new_presets_routes_thinking_and_unlisted_routes() {
         &json!({}),
     );
     assert!(generic.body.get("temperature").is_none());
-    // known direct routes appear even outside /models, only when the provider answered
-    let listed = vec!["cbai/deepseek-v4.1-flash".to_string(), "Muse".to_string()];
+    let listed = vec!["antigravity:gemini-helium".to_string(), "colab:gemma-4-31b".to_string(), "Muse".to_string()];
     let pub_list = presets::public(&listed, &json!({}));
     assert!(pub_list.iter().all(|p| p["id"] != "muse-spark-13"));
-    let kimi = pub_list.iter().find(|p| p["id"] == "kimi-k3").unwrap();
-    assert_eq!(kimi["available"], false);
+    assert_eq!(pub_list.iter().find(|p| p["id"] == "gemini-helium").unwrap()["available"], true);
+    assert_eq!(pub_list.iter().find(|p| p["id"] == "gemma-4").unwrap()["available"], true);
     assert!(
         presets::public(&[], &json!({}))
             .iter()
@@ -469,14 +458,14 @@ fn new_presets_routes_thinking_and_unlisted_routes() {
     );
     assert!(
         presets::resolve(
-            &json!({"routeId":"oc/step-5-preview-free","presetId":"step-5-preview"}),
+            &json!({"routeId":"antigravity:gemini-helium","presetId":"gemini-helium"}),
             None
         )
         .is_ok()
     );
     assert!(
         presets::resolve(
-            &json!({"routeId":"cbai/deepseek-v4.1-flash","presetId":"kimi-k3"}),
+            &json!({"routeId":"colab:gemma-4-31b","presetId":"gemini-helium"}),
             None
         )
         .is_err()
@@ -489,9 +478,9 @@ async fn retired_space_bunny_conversations_still_open_and_generate_with_the_defa
         presets::migrate("space-bunny", "oc/space-bunny-free", &json!(null));
     assert_eq!(
         (route.as_str(), preset.as_str()),
-        ("cbai/deepseek-v4.1-flash", "deepseek-v41-flash")
+        ("antigravity:gemini-helium", "gemini-helium")
     );
-    assert_eq!(effort, "high");
+    assert_eq!(effort, "low");
     // an old conversation stored in the database stays readable and generates with the current default preset; the record is not changed
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
@@ -499,15 +488,15 @@ async fn retired_space_bunny_conversations_still_open_and_generate_with_the_defa
         .call(Request::CreateConversation(json!({"name":"Antiga","persona":"Alex","routeId":"oc/space-bunny-free","presetId":"space-bunny","effort":null,"temperature":0.9,"prompt":"Lia é uma ladra."})))
         .await
         .unwrap();
-    assert_eq!(c["presetId"], "deepseek-v41-flash");
-    assert_eq!(c["routeId"], "cbai/deepseek-v4.1-flash");
-    assert_eq!(c["effort"], "high");
+    assert_eq!(c["presetId"], "gemini-helium");
+    assert_eq!(c["routeId"], "antigravity:gemini-helium");
+    assert_eq!(c["effort"], "low");
     let cid = c["id"].as_str().unwrap();
     let read = store
         .call(Request::GetConversation(cid.into()))
         .await
         .unwrap();
-    assert_eq!(read["presetId"], "deepseek-v41-flash");
+    assert_eq!(read["presetId"], "gemini-helium");
     let ctx = store
         .call(Request::Context(
             json!({"convId":cid,"pendingUserText":"Oi"}),
@@ -515,29 +504,25 @@ async fn retired_space_bunny_conversations_still_open_and_generate_with_the_defa
         .await
         .unwrap();
     let plan = presets::request(&ctx["conv"], vec![], &json!({}));
-    assert_eq!(plan.body["model"], "cbai/deepseek-v4.1-flash");
-    assert_eq!(plan.body["reasoning_effort"], "high");
-    // a SpaceBunny route under the generic preset also falls back to the default; current presets do not change
+    assert_eq!(plan.body["model"], "antigravity:gemini-helium");
+    assert_eq!(plan.body["reasoning_effort"], "low");
+    // retired routes fall back to the default; active presets do not change
     assert_eq!(
         presets::migrate("generic", "oc/space-bunny-free", &json!(null)).1,
-        "deepseek-v41-flash"
+        "gemini-helium"
     );
     assert_eq!(
-        presets::migrate("claude-sonnet-5-5", "cc/claude-sonnet-5-5", &json!("low")),
+        presets::migrate("gemini-helium", "antigravity:gemini-helium", &json!("medium")),
         (
-            "cc/claude-sonnet-5-5".to_string(),
-            "claude-sonnet-5-5".to_string(),
-            json!("low")
+            "antigravity:gemini-helium".to_string(),
+            "gemini-helium".to_string(),
+            json!("medium")
         )
     );
-    // Gemini keeps its route and effort
-    let g = presets::migrate(
-        "gemini-4-hydrogen",
-        "ag/gemini-4-hydrogen-high",
-        &json!("high"),
-    );
-    assert_eq!(g.0, "ag/gemini-4-hydrogen-high");
-    assert_eq!(g.2, "high");
+    let g = presets::migrate("gemma-4", "colab:gemma-4-31b", &json!("high"));
+    assert_eq!(g.0, "colab:gemma-4-31b");
+    assert_eq!(g.1, "gemma-4");
+    assert!(g.2.is_null());
 }
 #[test]
 fn adapter_shapes() {
@@ -549,13 +534,13 @@ fn adapter_shapes() {
         ("deepseek_thinking", "thinking"),
     ] {
         let p = presets::request(
-            &json!({"presetId":"claude-sonnet-5-5","routeId":"cc/claude-sonnet-5-5","effort":"max","temperature":1.9}),
+            &json!({"presetId":"gemini-helium","routeId":"antigravity:gemini-helium","effort":"max","temperature":1.9}),
             vec![],
-            &json!({"routes":{"cc/claude-sonnet-5-5":{"shape":shape}}}),
+            &json!({"routes":{"antigravity:gemini-helium":{"shape":shape}}}),
         );
         assert!(!p.body[key].is_null());
         assert!(p.body.get("temperature").is_none());
-        assert_eq!(p.controls["requestedEffort"], "medium");
+        assert_eq!(p.controls["requestedEffort"], "low");
     }
 }
 #[test]
@@ -885,54 +870,40 @@ fn free_card_and_compound_names() {
 }
 #[test]
 fn adapters_preserve_defaults_sampling_and_sonnet_low_option() {
-    for (preset, route, effort, max) in [
-        (
-            "deepseek-v41-flash",
-            "cbai/deepseek-v4.1-flash",
-            "high",
-            16384,
-        ),
-        ("claude-sonnet-5-5", "cc/claude-sonnet-5-5", "medium", 32768),
-        ("claude-opus-5-5", "cc/claude-opus-5-5", "low", 32768),
-    ] {
-        for asked in ["max", "high", "low", "medium", "xhigh"] {
-            let p = presets::request(
-                &json!({"presetId":preset,"routeId":route,"effort":asked,"temperature":0.8}),
-                vec![json!({"role":"user","content":"Oi"})],
-                &json!({}),
-            );
-            let expected = match (preset, asked) {
-                ("deepseek-v41-flash", "low" | "medium" | "high")
-                | ("claude-sonnet-5-5", "low" | "medium") => asked,
-                _ => effort,
-            };
-            assert_eq!(p.body["reasoning_effort"], expected, "{preset}: {asked}");
-            assert_eq!(p.body["max_tokens"], max);
-            if preset == "deepseek-v41-flash" {
-                assert_eq!(p.body["temperature"], 0.8);
-            } else {
-                assert!(p.body.get("temperature").is_none());
-            }
-            assert_eq!(p.controls["confirmation"], "not_validated");
-        }
-        let defaults = presets::request(
-            &json!({"presetId":preset,"routeId":route}),
-            vec![],
+    for asked in ["max", "high", "low", "medium", "xhigh"] {
+        let p = presets::request(
+            &json!({"presetId":"gemini-helium","routeId":"antigravity:gemini-helium","effort":asked,"temperature":0.8}),
+            vec![json!({"role":"user","content":"Oi"})],
             &json!({}),
         );
-        assert_eq!(defaults.body["reasoning_effort"], effort);
+        let expected = match asked {
+            "low" | "medium" | "high" => asked,
+            _ => "low",
+        };
+        assert_eq!(p.body["reasoning_effort"], expected, "gemini-helium: {asked}");
+        assert_eq!(p.body["max_tokens"], 16384);
+        assert!(p.body.get("temperature").is_none());
+        assert_eq!(p.controls["confirmation"], "not_validated");
     }
-    // Gemini: effort matching the route
+    let defaults = presets::request(
+        &json!({"presetId":"gemini-helium","routeId":"antigravity:gemini-helium"}),
+        vec![],
+        &json!({}),
+    );
+    assert_eq!(defaults.body["reasoning_effort"], "low");
+
+    // Gemma 4: temperature sampling, no effort
     let g = presets::request(
-        &json!({"presetId":"gemini-4-hydrogen","routeId":"ag/gemini-4-hydrogen-low","effort":"high","temperature":0.8}),
+        &json!({"presetId":"gemma-4","routeId":"colab:gemma-4-31b","effort":"high","temperature":0.8}),
         vec![json!({"role":"user","content":"Oi"})],
         &json!({}),
     );
-    assert_eq!(g.body["model"], "ag/gemini-4-hydrogen-low");
-    assert_eq!(g.body["reasoning_effort"], "low");
-    assert!(g.body.get("temperature").is_none());
-    assert_eq!(g.body["max_tokens"], 16384);
-    assert_eq!(g.controls["requestedEffort"], "low");
+    assert_eq!(g.body["model"], "colab:gemma-4-31b");
+    assert!(g.body.get("reasoning_effort").is_none());
+    assert_eq!(g.body["temperature"], 0.8);
+    assert_eq!(g.body["max_tokens"], 4096);
+    assert!(g.controls["requestedEffort"].is_null());
+
     let p = presets::request(
         &json!({"presetId":"generic","routeId":"legacy/model","temperature":0.7}),
         vec![],

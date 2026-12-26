@@ -7,6 +7,23 @@ implemented features.
 
 ## Released
 
+### ModularChat 4.3.8: Gemini Helium Token Optimization, Antigravity CLI Backend, Colab Gemma 4 Launcher & Model Catalog Cleanup — 2026-12-25
+
+- **Gemini Helium token optimization (`server-rust/src/antigravity.rs`, `server-rust/src/generation.rs`, `server-rust/src/context.rs`, `server-rust/src/style_policy.rs`, `server-rust/src/core-prompt.example.txt`)**:
+  - **ACP delta context**: on a reused `agy acp` session only changed context is sent (new memories, timeline/relations/threads, scene/time and `[Lembrete: ...]` are omitted when unchanged), tracked by `SessionContextState` (delivered line hashes capped at 512, scene/time/knowledge/NPC-set/style hashes) persisted with `#[serde(default)]` so existing session files keep loading.
+  - **Closed-world knowledge compaction**: the per-character `NÃO sabe e não pode agir sobre ...` lists and the redundant user `persona` line collapse into a single one-line closed-world rule.
+  - **Rolling session window**: a session rotates after `window_pairs + 8` ACP turns instead of growing without bound; `repair` mode never reuses the main session.
+  - **Workspace isolation**: `agy acp` runs in `%LOCALAPPDATA%\ModularChat\antigravity-workspace` (override: `MC_ANTIGRAVITY_WORKSPACE_DIR`) with an empty `.git` boundary, so it can no longer walk up into a parent repository and load its rule files.
+  - **Style repair isolation**: on Antigravity, repair only runs for hard violations (server cap, wrong language, size or extreme ratio miss), in a disposable session; the accepted text is recorded back into the main session (`record_accepted_repair`) instead of invalidating it.
+  - **Token calibration**: Antigravity turns no longer record `RecordUsage`, so cumulative agent prompt tokens stop poisoning `token_calibration`.
+  - **Stable `system_hash` and shorter prompt**: `style_policy::turn_instruction_stable` removes the per-turn NPC count from the system prompt (the per-turn limit stays in the `[Lembrete]` tail); the POV matrix (~1,950 → ~1,030 chars), `token_hint` and the duplicated metagaming/absence rules were condensed without losing any tested directive.
+  - **`low` effort exposed and default** for Gemini Helium (`efforts: low/medium/high`, `defaultEffort: low`, `PRESET_VERSION` 14); `mergeWithDefaults` in `client/src/api.js` now also refreshes a stale cached `defaultEffort`, and the ChatView fallback switch uses `low`.
+- **Antigravity CLI backend & launcher (`server-rust/src/antigravity.rs`, `server-rust/src/config.rs`, `server-rust/src/main.rs`, `start-server.ps1`, `start-server.bat`)**: Gemini Helium (`antigravity:gemini-helium`) runs through the isolated `agy acp` profile with Google login/logout options in the launcher; the server starts without a providers file when the CLI is available.
+- **Remote Colab LLM (Gemma 4 31B) (`scripts/colab-gemma4.py`, `scripts/start-colab-gemma4.ps1`, `start-gemma4.bat`, `.env.example`, `client/src/components/SettingsDrawer.jsx`)**: launcher with keep-alive, status, stop and account switch, plus remote-LLM settings. The launcher no longer hardcodes personal paths: the secrets file defaults to `<data dir>\colab-llm-secrets.json` and the Colab CLI is resolved from `MC_COLAB_EXE` or `PATH`.
+- **Model catalog cleanup (`server-rust/src/presets.json`, `server-rust/src/presets.rs`, `client/src/default-presets.js`)**: retired presets and routes (DeepSeek, Claude, Gemini Argon/Hydrogen, GLM) migrate old conversations to the default Helium preset while keeping a valid effort override.
+- **Housekeeping**: Python bytecode caches are Git-ignored; example gateway URLs in docs and tests use `example.workers.dev`.
+- **Automated regression tests**: new `server-rust/tests/antigravity_helium_cli.rs` (delta dedup, closed-world compaction, `.git` boundary, `RecordUsage` skip, isolated repair session, post-restart `session/resume`), `system_prompt_hash_stays_stable_across_npc_count_and_pov_matrix_is_compact` in `server-rust/tests/context_contracts.rs`, `tests/regression-helium-token-optimizations.test.js`, `server-rust/tests/remote_llm_colab.rs` and the Colab launcher tests. Obsolete tests tied to the old `30 pairs / 128k` context defaults and to retired routes were removed (`tests/api.test.js`, `tests/provenance-runtime.test.js` and ten Rust cases), and mock-HTTP fixtures now start with `MC_ANTIGRAVITY_DISABLED=1` so they never spawn a real `agy.exe`.
+
 ### ModularChat 4.3.7: Local Wi-Fi Stability, Stay-in-Chat Recovery, OpenAI Preset Removal & Colab Gateway Worker — 2026-12-13
 
 - **Local Wi-Fi connection stability & hysteresis (`client/src/server-connection.js`, `client/src/api.js`)**:

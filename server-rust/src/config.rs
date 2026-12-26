@@ -100,14 +100,16 @@ impl Config {
         let providers =
             if std::env::var("MC_RUST_UPSTREAM_ENABLED").map_or(production, |v| v == "1") {
                 let fallback = production.then_some("http://127.0.0.1:20128/v1");
-                Some(std::sync::Arc::new(
-                    crate::providers::Providers::load(&data_dir, fallback)?.ok_or_else(|| {
-                        Error::new(
+                match crate::providers::Providers::load(&data_dir, fallback)? {
+                    Some(p) => Some(std::sync::Arc::new(p)),
+                    None if crate::antigravity::resolve_binary().is_some() => None,
+                    None => {
+                        return Err(Error::new(
                             400,
                             "Configure a provider (providers.json or MC_UPSTREAM_URL) to enable generation.",
-                        )
-                    })?,
-                ))
+                        ));
+                    }
+                }
             } else {
                 None
             };

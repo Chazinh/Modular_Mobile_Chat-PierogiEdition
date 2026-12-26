@@ -115,6 +115,7 @@ test('multi-servidor MC_PROVIDERS_FILE serializa servidor A (maxConcurrent=1) se
       MC_LOCAL_MODELS_ENABLED: '0',
       MC_MAX_GENERATIONS: '4',
       MC_REVIEW: '0',
+      ...(process.env.MC_ANTIGRAVITY_BIN ? {} : { MC_ANTIGRAVITY_DISABLED: process.env.MC_ANTIGRAVITY_DISABLED ?? '1' }),
     },
   });
   let log = '';
@@ -202,7 +203,7 @@ test('resposta SSE vazia (200 OK sem delta) faz 1 POST, retorna empty e libera p
   const cRes = await fetch(`${runtime.base}/api/chats`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Empty stream test', routeId: 'cbai/deepseek-v4.1-flash', presetId: 'deepseek-v41-flash' }),
+    body: JSON.stringify({ name: 'Empty stream test', routeId: 'gemma-4-31b', presetId: 'gemma-4' }),
   });
   assert.equal(cRes.status, 201);
   const c = await cRes.json();

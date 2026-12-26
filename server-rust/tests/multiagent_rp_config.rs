@@ -112,36 +112,67 @@ fn test_multiagent_and_natural_tone_in_system_prompt() {
 
 #[test]
 fn test_nemotron_and_muse_spark_presets_available_in_catalog() {
-    let nemotron = presets::by_id("nemotron-35");
-    assert_eq!(nemotron["id"], "nemotron-35");
-    assert_eq!(nemotron["selectable"], true);
-    assert_eq!(nemotron["groupRoute"], "Nemotron");
-    assert_eq!(presets::for_route("Nemotron")["id"], "nemotron-35");
-
-    let muse = presets::by_id("muse-spark-13");
-    assert_eq!(muse["id"], "muse-spark-13");
-    assert_eq!(muse["selectable"], true);
-    assert_eq!(muse["groupRoute"], "Muse");
-    assert_eq!(presets::for_route("Muse")["id"], "muse-spark-13");
-
-    let minimax = presets::by_id("minimax-m31");
-    assert_eq!(minimax["id"], "minimax-m31");
-    assert_eq!(minimax["selectable"], true);
-    assert_eq!(minimax["groupRoute"], "MiniMaxM3.1");
-    assert_eq!(presets::for_route("MiniMaxM3.1")["id"], "minimax-m31");
-    assert_eq!(presets::for_route("openrouter/minimax/minimax-m3.1-flash:free")["id"], "minimax-m31");
+    let helium = presets::by_id("gemini-helium");
+    assert_eq!(helium["id"], "gemini-helium");
+    assert_eq!(helium["selectable"], true);
+    assert_eq!(helium["groupRoute"], "antigravity:gemini-helium");
+    assert_eq!(helium["thinkingCanDisable"], true);
+    assert_eq!(helium["efforts"], json!(["low", "medium", "high"]));
+    assert_eq!(helium["defaultEffort"], "low");
+    assert_eq!(presets::for_route("antigravity:gemini-helium")["id"], "gemini-helium");
 
     let gemma = presets::by_id("gemma-4");
     assert_eq!(gemma["id"], "gemma-4");
     assert_eq!(gemma["selectable"], true);
-    assert_eq!(gemma["groupRoute"], "Gemma4");
+    assert_eq!(gemma["groupRoute"], "colab:gemma-4-31b");
+    assert_eq!(gemma["label"], "Gemma 4 31B (Colab)");
+    assert_eq!(presets::for_route("colab:gemma-4-31b")["id"], "gemma-4");
+    assert_eq!(presets::for_route("gemma-4-31b")["id"], "gemma-4");
     assert_eq!(presets::for_route("Gemma4")["id"], "gemma-4");
     assert_eq!(presets::for_route("openrouter/google/gemma-4-31b-it:free")["id"], "gemma-4");
     assert_eq!(presets::for_route("google/gemma-4-31b-it")["id"], "gemma-4");
     assert_ne!(presets::for_route("embeddinggemma-300m")["id"], "gemma-4");
 
-    // Test public listing with routes discovered or active
-    let routes = vec!["Nemotron".to_string(), "Muse".to_string(), "MiniMaxM3.1".to_string(), "Gemma4".to_string()];
+    // Public listing exposes only Gemini Helium and Gemma 4 while retired/hidden presets stay excluded
+    let routes = vec![
+        "antigravity:gemini-helium".to_string(),
+        "Nemotron".to_string(),
+        "Muse".to_string(),
+        "MiniMaxM3.1".to_string(),
+        "Deepseek".to_string(),
+        "Opus".to_string(),
+        "Sonnet".to_string(),
+        "Argon".to_string(),
+        "Hydrogen".to_string(),
+        "GLM".to_string(),
+        "colab:gemma-4-31b".to_string(),
+        "Gemma4".to_string(),
+    ];
     let public_catalog = presets::public(&routes, &json!({}));
-    assert!(public_catalog.iter().all(|p| !["nemotron-35", "muse-spark-13", "minimax-m31", "gemma-4"].contains(&p["id"].as_str().unwrap())));
+    assert!(
+        public_catalog.iter().all(|p| ![
+            "nemotron-35",
+            "muse-spark-13",
+            "minimax-m31",
+            "deepseek-v41-flash",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "gemini-4-argon-medium",
+            "gemini-4-hydrogen",
+            "glm-52"
+        ]
+        .contains(&p["id"].as_str().unwrap()))
+    );
+    let public_helium = public_catalog
+        .iter()
+        .find(|p| p["id"] == "gemini-helium")
+        .expect("gemini-helium must be visible in presets::public");
+    assert_eq!(public_helium["available"], true);
+    assert_eq!(public_helium["routes"][0]["id"], "antigravity:gemini-helium");
+    let public_gemma = public_catalog
+        .iter()
+        .find(|p| p["id"] == "gemma-4")
+        .expect("gemma-4 must be visible in presets::public");
+    assert_eq!(public_gemma["available"], true);
+    assert_eq!(public_gemma["routes"][0]["id"], "colab:gemma-4-31b");
 }

@@ -12,6 +12,7 @@ export async function startRust({ dataDir, upstream, routerDb, localUrl, maxGene
     MC_RUST_UPSTREAM_ENABLED:'1',NINEROUTER_URL:upstream,NINEROUTER_API_KEY:'sk-test-key',NINEROUTER_DB:routerDb || path.join(dataDir,'absent-router.db'),
     MC_LOCAL_MODELS_ENABLED:'0',MC_TEST_LOCAL_URL:localUrl || '',LOCAL_CHAT_PORT:'20591',LOCAL_EMBED_PORT:'20592',MC_MAX_GENERATIONS:String(maxGenerations),
     MC_REVIEW:review?'1':'0',
+    ...(process.env.MC_ANTIGRAVITY_BIN ? {} : { MC_ANTIGRAVITY_DISABLED: process.env.MC_ANTIGRAVITY_DISABLED ?? '1' }),
   };
   if (upstreamMaxConcurrent !== undefined) {
     env.MC_UPSTREAM_MAX_CONCURRENT = String(upstreamMaxConcurrent);

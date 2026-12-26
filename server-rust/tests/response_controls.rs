@@ -43,33 +43,31 @@ fn repair_keeps_rules_current_scene_and_draft_without_replaying_the_entire_histo
 
 #[test]
 fn api_budget_follows_characters_and_preserves_effort() {
-    // (preset, route, requested effort, effective effort, reserve). On Gemini each level is its own route:
-    // without an explicit request the route's level applies (effortByRoute), and the reserve is that level's.
     for (id, route, effort, effective, reserve) in [
         (
-            "gemini-4-hydrogen",
-            "ag/gemini-4-hydrogen-low",
+            "gemini-helium",
+            "antigravity:gemini-helium",
             None,
             "low",
             2048,
         ),
         (
-            "claude-sonnet-5-5",
-            "cc/claude-sonnet-5-5",
+            "gemini-helium",
+            "antigravity:gemini-helium",
             Some("low"),
             "low",
             2048,
         ),
         (
-            "claude-sonnet-5-5",
-            "cc/claude-sonnet-5-5",
+            "gemini-helium",
+            "antigravity:gemini-helium",
             Some("medium"),
             "medium",
             4096,
         ),
         (
-            "deepseek-v41-flash",
-            "cbai/deepseek-v4.1-flash",
+            "gemini-helium",
+            "antigravity:gemini-helium",
             Some("high"),
             "high",
             8192,
@@ -91,9 +89,9 @@ fn api_budget_follows_characters_and_preserves_effort() {
         assert_eq!(long["minCharacters"], 6800);
     }
     let mut p = presets::request(
-        &json!({"presetId":"claude-sonnet-5-5","routeId":"cc/claude-sonnet-5-5","effort":"low"}),
+        &json!({"presetId":"gemini-helium","routeId":"antigravity:gemini-helium","effort":"medium"}),
         vec![],
-        &json!({"routes":{"cc/claude-sonnet-5-5":{"maxOutput":128}}}),
+        &json!({"routes":{"antigravity:gemini-helium":{"maxOutput":128}}}),
     );
     let length = presets::apply_length(&mut p, &json!({"botChars":600}));
     assert_eq!(p.body["max_tokens"], 128);

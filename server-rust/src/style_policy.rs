@@ -249,6 +249,45 @@ pub fn turn_instruction_for(settings: &Value, speaker_count: Option<usize>) -> S
     turn_instruction_with_limit(settings, effective_limit)
 }
 
+/// Stable system-prefix variant independent of per-turn NPC count, so stateful ACP sessions
+/// keep a constant `system_hash` across scene transitions while `tail` carries the exact turn cap.
+pub fn turn_instruction_stable(settings: &Value) -> String {
+    let configured = settings["monologueChars"].as_u64().unwrap_or(300) as usize;
+    let speech = if configured == 0 {
+        "Falas sem limite individual, respeitando o teto total.".to_owned()
+    } else {
+        format!(
+            "Limite base de {configured} unidades UTF-16 de falas seguidas do mesmo personagem (ampliado automaticamente em cenas com um único interlocutor conforme o lembrete do turno); não divida um monólogo em várias linhas para contornar o limite."
+        )
+    };
+    let pacing = turn_pacing_instruction(settings);
+    let balance_rule = turn_balance_instruction(settings);
+    format!("{speech} {pacing} {balance_rule}")
+}
+
+fn turn_pacing_instruction(settings: &Value) -> &'static str {
+    match settings["turnPacing"].as_str() {
+        Some("balanced") => {
+            "Ritmo equilibrado: desenvolva a reação atual e no máximo um acontecimento novo; devolva a vez antes de encadear outra etapa da cena."
+        }
+        Some("free") => {
+            "Ritmo livre: desenvolva a cena conforme necessário, sempre parando antes de uma escolha ou ação do usuário."
+        }
+        _ => {
+            "Ritmo interativo: só reage quem tem motivo para reagir à entrada atual; apartes e interações cruzadas breves entre personagens são bem-vindos quando surgirem naturalmente, sem que todos comentem a mesma coisa nem encadeiem acontecimentos excessivos antes da resposta do usuário. Termine numa pausa natural, sem forçar uma pergunta nem resumir a cena, e devolva a vez."
+        }
+    }
+}
+
+fn turn_balance_instruction(settings: &Value) -> &'static str {
+    let dialogue_pct = settings["dialoguePct"].as_u64().unwrap_or(65);
+    if rules::target_mode(settings) || dialogue_pct >= 50 {
+        "Cumpra a proporção configurada entre falas e narração sem preencher com narração redundante; preserve a agência do usuário."
+    } else {
+        "Reduza o texto antes de aumentar falas só para cumprir a proporção; preserve a agência do usuário."
+    }
+}
+
 fn turn_instruction_with_limit(settings: &Value, effective_limit: usize) -> String {
     let configured = settings["monologueChars"].as_u64().unwrap_or(300) as usize;
     let speech = if effective_limit == 0 {
@@ -262,23 +301,8 @@ fn turn_instruction_with_limit(settings: &Value, effective_limit: usize) -> Stri
             "No máximo {effective_limit} unidades UTF-16 de falas seguidas do mesmo personagem, contando todos os trechos mesmo separados por ações ou quebras de parágrafo. Não divida um monólogo em várias linhas para contornar o limite; reduza a fala e devolva espaço ao usuário."
         )
     };
-    let pacing = match settings["turnPacing"].as_str() {
-        Some("balanced") => {
-            "Ritmo equilibrado: desenvolva a reação atual e no máximo um acontecimento novo; devolva a vez antes de encadear outra etapa da cena."
-        }
-        Some("free") => {
-            "Ritmo livre: desenvolva a cena conforme necessário, sempre parando antes de uma escolha ou ação do usuário."
-        }
-        _ => {
-            "Ritmo interativo: só reage quem tem motivo para reagir à entrada atual; apartes e interações cruzadas breves entre personagens são bem-vindos quando surgirem naturalmente, sem que todos comentem a mesma coisa nem encadeiem acontecimentos excessivos antes da resposta do usuário. Termine numa pausa natural, sem forçar uma pergunta nem resumir a cena, e devolva a vez."
-        }
-    };
-    let dialogue_pct = settings["dialoguePct"].as_u64().unwrap_or(65);
-    let balance_rule = if rules::target_mode(settings) || dialogue_pct >= 50 {
-        "Cumpra a proporção configurada entre falas e narração sem preencher com narração redundante; preserve a agência do usuário."
-    } else {
-        "Reduza o texto antes de aumentar falas só para cumprir a proporção; preserve a agência do usuário."
-    };
+    let pacing = turn_pacing_instruction(settings);
+    let balance_rule = turn_balance_instruction(settings);
     format!("{speech} {pacing} {balance_rule}")
 }
 

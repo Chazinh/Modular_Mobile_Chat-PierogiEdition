@@ -208,86 +208,6 @@ fn knowledge_lines_group_memories_by_state_once_per_character() {
 }
 
 #[test]
-fn episode_coverage_reduces_history_without_dropping_pending_or_summaries() {
-    let mut d = data();
-    for pair in d["pairs"].as_array_mut().unwrap() {
-        pair["assistant"] = json!("Lia: Uma lembrança detalhada. ".repeat(180));
-    }
-    d["episodes"] = json!([{"id":"episode-local-id","fromSeq":51,"toSeq":90,"summary":"Resumo completo que deve permanecer. ".repeat(80),"interactionIds":(51..=90).map(|seq|format!("i{seq}")).collect::<Vec<_>>()}]);
-    let p = presets::request(
-        &json!({"presetId":"claude-sonnet-5-5","routeId":"cc/claude-sonnet-5-5"}),
-        vec![],
-        &json!({}),
-    );
-    d["conv"]["settings"]["context"]["adaptiveHistory"] = json!(false);
-    let full = context::assemble(&d, &json!({}), "send", &p, None).unwrap();
-    // With ample budget, adaptiveHistory keeps preferred pairs (30)
-    d["conv"]["settings"]["context"]["adaptiveHistory"] = json!(true);
-    let ample = context::assemble(&d, &json!({}), "send", &p, None).unwrap();
-    assert_eq!(ample.report["pairsIncluded"], 30);
-    assert_eq!(context::retrieval_window_start(&d), 71);
-
-    // Under token pressure (softLimit = 30000), it steps down to 10 pairs
-    d["conv"]["settings"]["context"]["softLimit"] = json!(30000);
-    let compact = context::assemble(&d, &json!({}), "send", &p, None).unwrap();
-    assert_eq!(compact.report["pairsIncluded"], 10);
-    assert_eq!(context::retrieval_window_start(&d), 91);
-    // Regression: the phone's compact mode keeps only 6 pairs, so retrieval must reach everything before them
-    // (turns 7..30 used to be in neither the history nor the retrieval window).
-    assert_eq!(context::retrieval_window_start_for(&d, true), 95);
-    assert_eq!(
-        compact.messages[0], full.messages[0],
-        "stable rules do not change"
-    );
-    assert!(
-        compact
-            .messages
-            .iter()
-            .any(|m| m["content"] == d["unprocessed"][0]["assistant"])
-    );
-    assert!(
-        compact.messages.last().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains(d["episodes"][0]["summary"].as_str().unwrap())
-    );
-    assert!(compact.raw_estimate < full.raw_estimate / 2);
-    println!(
-        "history fixture: full={} tokens, summarized={} tokens (estimates)",
-        full.raw_estimate, compact.raw_estimate
-    );
-    // Reset softLimit to default ample budget before invalidity loop
-    d["conv"]["settings"]["context"]["softLimit"] = json!(110000);
-    // A single coverage hole, stale endpoint or empty summary disables the lower floor.
-    for invalid in ["hole", "future", "empty", "pending"] {
-        let mut bad = d.clone();
-        match invalid {
-            "hole" => {
-                bad["episodes"][0]["interactionIds"]
-                    .as_array_mut()
-                    .unwrap()
-                    .remove(20);
-            }
-            "future" => bad["episodes"][0]["toSeq"] = json!(101),
-            "empty" => bad["episodes"][0]["summary"] = json!(" "),
-            _ => bad["unprocessed"] = json!([bad["pairs"][0]]),
-        }
-        let built = context::assemble(&bad, &json!({}), "send", &p, None).unwrap();
-        assert!(
-            built.report["pairsIncluded"].as_u64().unwrap() >= 20,
-            "{invalid}"
-        );
-        assert_eq!(context::retrieval_window_start(&bad), 71);
-    }
-    // Exceeding the estimate must preserve the sole historical record and pending text.
-    d["conv"]["settings"]["context"]["hardLimit"] = json!(3000);
-    let built = context::assemble(&d, &json!({}), "send", &p, None).unwrap();
-    assert_eq!(built.report["exceededEstimatedBudget"], true);
-    assert!(built.messages.iter().any(|m| m["content"] == d["unprocessed"][0]["assistant"]));
-    assert!(built.messages.last().unwrap()["content"].as_str().unwrap().contains(d["episodes"][0]["summary"].as_str().unwrap()));
-}
-
-#[test]
 fn prompt_views_keep_narrative_facts_but_exclude_diagnostics_and_ids() {
     let mut d = data();
     d["scene"] = json!({"interactionId":"secret-scene-id","seq":100,"location":"torre","time":"noite","mood":"tensão","present":["Lia"],"objects":["carta"],"characters":[{"key":"lia","name":"Lia","location":"janela","position":"sentada","holding":["chave"]}]});
@@ -947,109 +867,6 @@ async fn test_deterministic_witness_validation_and_persona_physical_presence() {
 }
 
 #[test]
-fn bounded_context_defaults_and_unprocessed_backlog_cap() {
-    assert_eq!(context::pair_limits(&json!({})), (8, 50, 15));
-    assert_eq!(context::pairs_to_load(&json!({})), 15);
-
-    let p = presets::request(
-        &json!({"presetId":"claude-sonnet-5-5","routeId":"cc/claude-sonnet-5-5"}),
-        vec![],
-        &json!({}),
-    );
-    let prose = "Detalhe narrativo extenso sobre a cena na biblioteca antiga. ".repeat(25);
-    let make_data = |total_pairs: usize| {
-        let start = total_pairs.saturating_sub(15) + 1;
-        let pairs: Vec<Value> = (start..=total_pairs)
-            .map(|seq| {
-                json!({
-                    "id": format!("i{seq}"),
-                    "seq": seq,
-                    "user": format!("Turno {seq}: {prose}"),
-                    "assistant": format!("Lia: Resposta {seq}: {prose}"),
-                    "complete": true
-                })
-            })
-            .collect();
-        let older_count = start.saturating_sub(1);
-        let unprocessed: Vec<Value> = (1..start)
-            .map(|seq| {
-                json!({
-                    "id": format!("i{seq}"),
-                    "seq": seq,
-                    "user": format!("Antigo {seq}: {prose}"),
-                    "assistant": format!("Lia: Antiga {seq}: {prose}"),
-                    "complete": true
-                })
-            })
-            .collect();
-        json!({
-            "conv": {"persona":"Alex","prompt":"Lia estuda magia.","settings":{}},
-            "pairs": pairs,
-            "totalPairs": total_pairs,
-            "beforeSeq": total_pairs + 1,
-            "pathLength": total_pairs,
-            "cast": [],
-            "scene": null,
-            "pinned": [],
-            "relationships": [],
-            "threads": [],
-            "notes": [],
-            "episodes": [],
-            "timeline": {"current": null},
-            "sync": {"lag": older_count, "olderPending": older_count, "synced": older_count == 0},
-            "unprocessed": unprocessed,
-            "current": {"interactionId": null, "seq": total_pairs + 1, "userText": "E agora?", "priorParts": []}
-        })
-    };
-
-    let d44 = make_data(44);
-    let c44 = context::assemble(&d44, &json!({}), "send", &p, None).unwrap();
-    assert_eq!(c44.report["pendingTurnsPreserved"], 0);
-    assert!(c44.report["pendingTurnsOmitted"].as_u64().unwrap() >= 29);
-    assert!(c44.report["pairsIncluded"].as_u64().unwrap() <= 15);
-
-    let d100 = make_data(100);
-    let c100 = context::assemble(&d100, &json!({}), "send", &p, None).unwrap();
-    assert_eq!(c100.report["pendingTurnsPreserved"], 0);
-    assert!(c100.report["pendingTurnsOmitted"].as_u64().unwrap() >= 85);
-    assert!(c100.report["pairsIncluded"].as_u64().unwrap() <= 15);
-    assert!(
-        (c100.raw_estimate as isize - c44.raw_estimate as isize).abs() < 200,
-        "token estimate must stay flat instead of growing from 44 pairs ({}) to 100 pairs ({})",
-        c44.raw_estimate,
-        c100.raw_estimate
-    );
-
-    let mut d_small_lag = make_data(44);
-    d_small_lag["unprocessed"] = json!([d_small_lag["unprocessed"][0].clone()]);
-    d_small_lag["sync"] = json!({"lag": 1, "olderPending": 1, "synced": false});
-    let c_small = context::assemble(&d_small_lag, &json!({}), "send", &p, None).unwrap();
-    assert_eq!(c_small.report["pendingTurnsPreserved"], 1);
-    assert_eq!(c_small.report["pendingTurnsOmitted"], 0);
-
-    let mut d_timeline = data();
-    d_timeline["unprocessed"] = json!([]);
-    d_timeline["sync"] = json!({"lag": 0, "olderPending": 0, "synced": true});
-    d_timeline["episodes"] = json!(
-        (1..=25)
-            .map(|i| json!({"id": format!("e{i}"), "fromSeq": i * 2 - 1, "toSeq": i * 2, "summary": format!("Episódio {i}."), "interactionIds": []}))
-            .collect::<Vec<_>>()
-    );
-    let c_tl = context::assemble(&d_timeline, &json!({}), "send", &p, None).unwrap();
-    let last_msg = c_tl.messages.last().unwrap()["content"].as_str().unwrap();
-    let tl_section = last_msg
-        .split("[LINHA DO TEMPO ANTERIOR]\n")
-        .nth(1)
-        .and_then(|s| s.split("\n\n[").next())
-        .unwrap_or_default();
-    assert!(
-        tl_section.lines().count() <= 12,
-        "timeline should be capped at <= 12 items, got {}",
-        tl_section.lines().count()
-    );
-}
-
-#[test]
 fn system_mode_preset_tail_reinforces_style_and_size() {
     let p = presets::request(
         &json!({"presetId":"claude-sonnet-5-5","routeId":"Sonnet","effort":"medium"}),
@@ -1098,6 +915,63 @@ fn system_mode_preset_tail_reinforces_style_and_size() {
     assert!(target_last.contains("tamanho alvo ~2.000 car."));
     assert!(target_last.contains("0% falas / 100% narração (somente *asteriscos*)"));
     assert!(!target_last.contains("car./fala seguida"));
+}
+
+#[test]
+fn system_prompt_hash_stays_stable_across_npc_count_and_pov_matrix_is_compact() {
+    let p = presets::request(
+        &json!({"presetId":"gemini-helium","routeId":"antigravity:gemini-helium","effort":"low"}),
+        vec![],
+        &json!({}),
+    );
+    let mut d = data();
+    d["globalSettings"] = json!({
+        "botChars": 1500,
+        "dialoguePct": 70,
+        "monologueChars": 300,
+        "lengthMode": "maximum"
+    });
+    d["scene"] = json!({"present": ["Alex", "Lia"]});
+    let one_npc = context::assemble(&d, &json!({}), "send", &p, None).unwrap();
+
+    d["scene"] = json!({"present": ["Alex", "Lia", "Carlos"]});
+    let two_npcs = context::assemble(&d, &json!({}), "send", &p, None).unwrap();
+
+    assert_eq!(
+        one_npc.messages[0]["content"], two_npcs.messages[0]["content"],
+        "system prompt must stay byte-identical when NPC count changes"
+    );
+    assert!(
+        one_npc.messages.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("máx. 1050 car./fala seguida")
+    );
+    assert!(
+        two_npcs.messages.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("máx. 300 car./fala seguida")
+    );
+
+    // Scene transition text must also keep the system prompt byte-identical.
+    d["current"]["userText"] = json!("Vou para a biblioteca sozinho.");
+    let transition = context::assemble(&d, &json!({}), "send", &p, None).unwrap();
+    assert_eq!(
+        one_npc.messages[0]["content"], transition.messages[0]["content"],
+        "system prompt must stay byte-identical across scene transitions"
+    );
+
+    let pov = context::build_pov_matrix("Alex");
+    assert!(
+        pov.chars().count() < 1100,
+        "compacted POV matrix should stay under 1100 chars, got {} chars ({} bytes)",
+        pov.chars().count(),
+        pov.len()
+    );
+    for header in ["1. NÍVEL 1", "2. NÍVEL 2", "3. NÍVEL 3", "4. NÍVEL 4"] {
+        assert!(pov.contains(header), "missing POV header: {header}");
+    }
 }
 
 

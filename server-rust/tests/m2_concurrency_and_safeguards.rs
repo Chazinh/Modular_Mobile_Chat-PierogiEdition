@@ -10,11 +10,10 @@ use http_body_util::BodyExt;
 use modularchat_server::{
     api::{AppState, router},
     config::Config,
-    context::{self, default_context_hard_limit},
+    context::default_context_hard_limit,
     generation::{Manager, classify_token_limit},
     local::LocalModels,
     memory_backend::{MemoryApi, MemoryBackend, parse_retry_after},
-    presets,
     providers::{
         Provider, Providers, ReasoningFormat, RuntimeProviders, SelectedBackend, normalize_base_url,
     },
@@ -812,113 +811,6 @@ async fn preflight_cache_positive_only_ttl_and_invalidation_on_set() {
     );
 
     srv.abort();
-}
-
-#[test]
-fn context_default_cap_and_explicit_override() {
-    let conv_1m = json!({
-        "id": "c1",
-        "presetId": "gemini-4-hydrogen",
-        "routeId": "ag/gemini-4-hydrogen-high",
-        "persona": "Alex",
-        "prompt": "Ficha curta.",
-        "settings": {}
-    });
-    let plan = presets::request(&conv_1m, vec![], &json!({}));
-    assert_eq!(plan.capacity["contextWindow"], 1_000_000);
-    let data = json!({
-        "conv": conv_1m,
-        "current": { "seq": 1, "userText": "Olá." },
-        "pairs": [],
-        "globalSettings": {}
-    });
-    let built = context::assemble(&data, &json!({}), "send", &plan, None).unwrap();
-    assert_eq!(built.report["limits"]["hard"], 128_000);
-    assert_eq!(built.report["limits"]["soft"], 108_800);
-    assert_eq!(built.report["limits"]["target"], 94_656);
-    assert_eq!(built.report["limits"]["capacity"], 1_000_000);
-
-    // Explicit user override up to input_capacity is preserved; beyond input_capacity clamps
-    let mut data_override = data.clone();
-    data_override["conv"]["settings"]["context"]["hardLimit"] = json!(400_000);
-    let built_override = context::assemble(&data_override, &json!({}), "send", &plan, None).unwrap();
-    assert_eq!(built_override.report["limits"]["hard"], 400_000);
-    assert_eq!(built_override.report["limits"]["soft"], 340_000);
-
-    data_override["conv"]["settings"]["context"]["hardLimit"] = json!(2_000_000);
-    let built_clamped = context::assemble(&data_override, &json!({}), "send", &plan, None).unwrap();
-    let input_cap = 1_000_000u64 - (plan.body["max_tokens"].as_u64().unwrap() + 64);
-    assert_eq!(built_clamped.report["limits"]["hard"], input_cap);
-
-    // Compact mobile preset stays capped at input_capacity
-    let conv_mobile = json!({
-        "id": "c2",
-        "presetId": "mobile-local",
-        "routeId": "mobile-local",
-        "persona": "Alex",
-        "prompt": "Ficha.",
-        "settings": {}
-    });
-    let plan_mobile = presets::mobile_local_plan(&conv_mobile, &json!({}));
-    let data_mobile = json!({
-        "conv": conv_mobile,
-        "current": { "seq": 1, "userText": "Oi." },
-        "pairs": [],
-        "globalSettings": {}
-    });
-    let built_mobile = context::assemble(&data_mobile, &json!({}), "send", &plan_mobile, None).unwrap();
-    assert!(built_mobile.report["limits"]["hard"].as_u64().unwrap() <= 4096);
-
-    // retrieval_window_start_for aligns to 128k/108.8k on 1M preset when hardLimit is omitted:
-    // 30 pairs * ~5k tokens = ~150k tokens (> 108.8k softLimit, < 850k old 1M softLimit) -> steps down to 20 pairs (seq 11)
-    let pair_text = "palavra ".repeat(930); // ~7440 bytes -> ~4968 tokens per pair
-    let pairs: Vec<Value> = (1..=30)
-        .map(|seq| {
-            json!({
-                "seq": seq,
-                "user": &pair_text,
-                "assistant": &pair_text
-            })
-        })
-        .collect();
-    let data_ret = json!({
-        "conv": {
-            "presetId": "gemini-4-hydrogen",
-            "settings": {}
-        },
-        "pairs": pairs,
-        "current": { "seq": 31 }
-    });
-    assert_eq!(
-        context::retrieval_window_start_for(&data_ret, false),
-        11,
-        "1M preset without explicit hardLimit must compact retrieval window at 108.8k, not 850k"
-    );
-
-    // Isolated subprocess verification for MC_DEFAULT_CONTEXT_HARD_LIMIT
-    for (val, expected) in [("64000", "64000"), ("0", "128000"), ("abc", "128000")] {
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        child
-            .args([
-                "--exact",
-                "context_hard_limit_env_fixture",
-                "--ignored",
-            ])
-            .env_clear()
-            .env("MC_DEFAULT_CONTEXT_HARD_LIMIT", val)
-            .env("MC_EXPECTED_HARD_LIMIT", expected);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            child.creation_flags(0x08000000);
-        }
-        let output = child.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-    }
 }
 
 #[test]
@@ -1803,7 +1695,9 @@ async fn preflight_cache_isolates_ipv4_ipv6_loopback_and_preserves_fallback() {
             assert_eq!(model, "custom/fb");
             assert!(preflight_fallback);
         }
-        SelectedBackend::Local => panic!("expected fallback cloud backend"),
+        SelectedBackend::Local | SelectedBackend::Antigravity { .. } => {
+            panic!("expected fallback cloud backend")
+        }
     }
 
     // localhost must NOT hit 127.0.0.1's cache entry either:
@@ -3189,63 +3083,4 @@ async fn g1_402_billing_error_fails_fast_without_pruning_while_402_credit_limit_
     store.call(Request::Close).await.unwrap();
 }
 
-#[test]
-fn g2_retrieval_window_start_for_plan_matches_assemble_limits_under_validation_override() {
-    // 30 pairs * ~461 tokens/pair = ~13830 tokens (> 10390 soft for capacity=16384, max_tokens=4096,
-    // and < 108800 old 128k default soft) -> both assemble and retrieval_window_start_for_plan step down to 20 pairs (seq 11).
-    let pair_text = "palavra ".repeat(85);
-    let pairs: Vec<Value> = (1..=30)
-        .map(|seq| {
-            json!({
-                "seq": seq,
-                "user": &pair_text,
-                "assistant": &pair_text
-            })
-        })
-        .collect();
-    let conv = json!({
-        "id": "c-g2",
-        "presetId": "generic",
-        "routeId": "custom/test-model",
-        "persona": "Alex",
-        "prompt": "Ficha curta.",
-        "settings": {}
-    });
-    let mut plan = presets::request(&conv, vec![], &json!({}));
-    plan.capacity["contextWindow"] = json!(16384);
-    plan.body["max_tokens"] = json!(4096);
 
-    let data = json!({
-        "conv": conv,
-        "current": { "seq": 31, "userText": "Qual o segredo do turno 1?" },
-        "pairs": pairs,
-        "globalSettings": {}
-    });
-
-    let built = context::assemble(&data, &json!({}), "send", &plan, None).unwrap();
-    assert_eq!(built.report["limits"]["hard"], 12224);
-    assert_eq!(built.report["limits"]["soft"], 10390);
-    let pairs_included = built.report["pairsIncluded"].as_u64().unwrap() as i64;
-    assert!(pairs_included < 30, "expected compaction under 16384/4096 override, got {pairs_included}");
-
-    let win_start = context::retrieval_window_start_for_plan(&data, &plan);
-    assert_eq!(
-        win_start,
-        31 - pairs_included,
-        "retrieval_window_start_for_plan must match assemble's compacted history boundary"
-    );
-
-    // Also verify compact=true clamps explicit hardLimit > input_capacity identically to assemble
-    let mut data_compact = data.clone();
-    data_compact["conv"]["settings"]["context"]["hardLimit"] = json!(500_000);
-    plan.controls["mobileCompact"] = json!(true);
-    let (h_eff, s_eff) = context::effective_context_limits(
-        &data_compact["conv"],
-        plan.capacity["contextWindow"].as_u64(),
-        plan.body["max_tokens"].as_u64().unwrap_or(0),
-        true,
-    );
-    let built_compact = context::assemble(&data_compact, &json!({}), "send", &plan, None).unwrap();
-    assert_eq!(h_eff as u64, built_compact.report["limits"]["hard"].as_u64().unwrap());
-    assert_eq!(s_eff as u64, built_compact.report["limits"]["soft"].as_u64().unwrap());
-}

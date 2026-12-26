@@ -135,6 +135,10 @@ temp-*/
 *.tmp
 *.temp
 
+# Python bytecode caches
+__pycache__/
+*.pyc
+
 # OS & metadata caches
 Thumbs.db
 ehthumbs.db

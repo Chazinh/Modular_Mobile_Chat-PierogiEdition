@@ -688,7 +688,7 @@ async fn generation_finishes(
     let conv = state
         .store
         .call(Request::CreateConversation(
-            json!({"routeId":route,"presetId":"glm-52","name":"Lote3R fixture","settings":{"context":{"hardLimit":1}}}),
+            json!({"routeId":route,"presetId":"generic","name":"Lote3R fixture","settings":{"context":{"hardLimit":1}}}),
         ))
         .await
         .unwrap();
@@ -718,20 +718,20 @@ async fn generation_post_error_and_partial_stream_never_send_to_fallback() {
         let native = tempfile::tempdir().unwrap();
         let state = state(dir.path(), native.path()).await;
         let mut value = config(&primary.url);
-        value["aliases"] = json!({"cbai/glm-5.2":{"provider":"phone","model":MODEL}});
+        value["aliases"] = json!({"custom/remote-route":{"provider":"phone","model":MODEL}});
         value["providers"].as_array_mut().unwrap().push(provider(
             "backup",
             &backup.url,
             "fixture-backup-key",
         ));
-        value["fallbacks"] = json!({"cbai/glm-5.2":{"provider":"backup","model":MODEL}});
+        value["fallbacks"] = json!({"custom/remote-route":{"provider":"backup","model":MODEL}});
         assert_eq!(
             call(&state, "PUT", "/api/local/providers", Some(value))
                 .await
                 .0,
             200
         );
-        let generation = generation_finishes(&state, "cbai/glm-5.2").await;
+        let generation = generation_finishes(&state, "custom/remote-route").await;
         assert_eq!(primary.posts(), 1);
         assert_eq!(backup.posts(), 0);
         assert_eq!(generation.ack["context"]["exceededEstimatedBudget"], true);
@@ -776,14 +776,14 @@ async fn generation_post_error_and_partial_stream_never_send_to_fallback() {
         );
         assert_eq!(
             generation.ack["context"]["routing"]["requestedRoute"],
-            "cbai/glm-5.2"
+            "custom/remote-route"
         );
         let meta = state
             .store
             .call(Request::GetMeta(generation.conv.clone()))
             .await
             .unwrap();
-        assert_eq!(meta["routeId"], "cbai/glm-5.2");
+        assert_eq!(meta["routeId"], "custom/remote-route");
         state.shutdown().await;
     }
 }
@@ -793,8 +793,12 @@ async fn mobile_without_provider_requires_explicit_local_model_without_mutating_
     let dir = tempfile::tempdir().unwrap();
     let native = tempfile::tempdir().unwrap();
     let state = state(dir.path(), native.path()).await;
-    for route in ["cbai/glm-5.2", "oc/deepseek-v4.1-flash-free", "mobile-api:missing:model"] {
-        let conv = state.store.call(Request::CreateConversation(json!({"routeId":route,"presetId":"glm-52","name":"Remote model fixture"}))).await.unwrap();
+    for (route, preset) in [
+        ("antigravity:gemini-helium", "gemini-helium"),
+        ("colab:gemma-4-31b", "gemma-4"),
+        ("mobile-api:missing:model", "mobile-api"),
+    ] {
+        let conv = state.store.call(Request::CreateConversation(json!({"routeId":route,"presetId":preset,"name":"Remote model fixture"}))).await.unwrap();
         let request: TurnRequest = serde_json::from_value(json!({"convId":conv["id"],"mode":"send","content":"Mensagem preservada.","opId":modularchat_server::id()})).unwrap();
         let error = match state.generation.start(request).await { Err(e) => e, Ok(_) => panic!("Remote route ran with local model") };
         assert_eq!(error.status,409);

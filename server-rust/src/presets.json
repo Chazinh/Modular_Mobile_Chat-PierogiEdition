@@ -1,359 +1,44 @@
 [
   {
-    "id": "deepseek-v41-flash",
-    "groupRoute": "Deepseek",
+    "id": "gemini-helium",
+    "groupRoute": "antigravity:gemini-helium",
     "thinkingCanDisable": true,
+    "thinkingDefault": true,
     "selectable": true,
-    "label": "DeepSeek V4.1 Flash",
-    "family": "deepseek",
+    "label": "Gemini Helium",
+    "family": "gemini",
     "match": [
-      "deepseek-v4\\.1-flash",
-      "^deepseek$"
+      "^antigravity:gemini-?(?:4-)?helium(?:[^0-9]|$)",
+      "gemini-?(?:4-)?helium(?:[^0-9]|$)",
+      "(^|[/:])helium($|-)"
     ],
     "preferredRoutes": [
-      "cbai/deepseek-v4.1-flash",
-      "Deepseek",
-      "oc/deepseek-v4.1-flash-free",
-      "nvidia/deepseek-ai/deepseek-v4.1-flash"
+      "antigravity:gemini-helium"
     ],
     "efforts": [
       "low",
       "medium",
       "high"
-    ],
-    "defaultEffort": "high",
-    "thinking": "enabled",
-    "sampling": "temperature",
-    "providerReserve": 16384,
-    "contextWindow": 1000000,
-    "maxOutput": 32768,
-    "capacitySource": "assumed",
-    "systemMode": "user_prefix"
-  },
-  {
-    "id": "claude-opus-5-5",
-    "groupRoute": "Opus",
-    "selectable": true,
-    "label": "Claude Opus 5.5",
-    "family": "claude",
-    "match": [
-      "claude-opus-5-5",
-      "^opus$"
-    ],
-    "exclude": [
-      "claude-opus-5-5-\\d"
-    ],
-    "preferredRoutes": [
-      "Opus",
-      "cc/claude-opus-5-5"
-    ],
-    "efforts": [
-      "low"
-    ],
-    "defaultEffort": "low",
-    "thinking": "adaptive",
-    "sampling": "default",
-    "providerReserve": 32768,
-    "contextWindow": 1000000,
-    "maxOutput": 128000,
-    "capacitySource": "assumed"
-  },
-  {
-    "id": "claude-sonnet-5-5",
-    "groupRoute": "Sonnet",
-    "thinkingCanDisable": true,
-    "thinkingOffType": "between_tools",
-    "selectable": true,
-    "label": "Claude Sonnet 5.5",
-    "family": "claude",
-    "match": [
-      "claude-sonnet-5-5",
-      "^sonnet$"
-    ],
-    "preferredRoutes": [
-      "Sonnet",
-      "cc/claude-sonnet-5-5"
-    ],
-    "efforts": [
-      "low",
-      "medium"
-    ],
-    "defaultEffort": "medium",
-    "thinking": "adaptive",
-    "sampling": "default",
-    "providerReserve": 32768,
-    "contextWindow": 1000000,
-    "maxOutput": 64000,
-    "capacitySource": "assumed"
-  },
-  {
-    "id": "gemini-4-argon-medium",
-    "groupRoute": "Argon",
-    "thinkingCanDisable": true,
-    "selectable": true,
-    "label": "Argon",
-    "family": "gemini",
-    "match": [
-      "gemini-4-argon(?:[^0-9]|$)",
-      "(^|/)argon($|-)",
-      "^argon$"
-    ],
-    "preferredRoutes": [
-      "Argon",
-      "ag/gemini-4-argon-medium"
-    ],
-    "unlistedRoutes": [
-      "ag/gemini-4-argon-medium"
-    ],
-    "efforts": [
-      "low"
     ],
     "defaultEffort": "low",
     "thinking": "level",
     "sampling": "default",
     "providerReserve": 16384,
     "contextWindow": 1000000,
-    "maxOutput": 262144,
-    "capacitySource": "documented"
-  },
-  {
-    "id": "gemini-4-hydrogen",
-    "groupRoute": "Hydrogen",
-    "thinkingCanDisable": true,
-    "selectable": true,
-    "label": "Hydrogen",
-    "family": "gemini",
-    "match": [
-      "gemini-4-hydrogen(?:[^0-9]|$)",
-      "(^|/)hydrogen($|-)",
-      "^hydrogen$"
-    ],
-    "preferredRoutes": [
-      "Hydrogen",
-      "ag/gemini-4-hydrogen-high",
-      "ag/gemini-4-hydrogen-low"
-    ],
-    "unlistedRoutes": [
-      "ag/gemini-4-hydrogen-high",
-      "ag/gemini-4-hydrogen-low"
-    ],
-    "efforts": [
-      "low",
-      "high"
-    ],
-    "defaultEffort": "high",
-    "effortByRoute": {
-      "ag/gemini-4-hydrogen-low": "low",
-      "ag/gemini-4-hydrogen-high": "high"
-    },
-    "thinking": "level",
-    "sampling": "default",
-    "providerReserve": 16384,
-    "contextWindow": 1000000,
-    "maxOutput": 66000,
-    "capacitySource": "assumed"
-  },
-  {
-    "id": "kimi-k3",
-    "label": "Kimi K3",
-    "selectable": false,
-    "family": "kimi",
-    "match": [
-      "kimi-k3(?:[^0-9]|$)"
-    ],
-    "preferredRoutes": [
-      "nvidia/moonshotai/kimi-k3"
-    ],
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ],
-    "defaultEffort": "high",
-    "thinking": "always",
-    "sampling": "default",
-    "providerReserve": 32768,
-    "contextWindow": 1048576,
-    "maxOutput": 131072,
-    "capacitySource": "documented"
-  },
-  {
-    "id": "muse-spark-13",
-    "groupRoute": "Muse",
-    "thinkingCanDisable": true,
-    "selectable": true,
-    "label": "Muse Spark",
-    "family": "muse",
-    "match": [
-      "muse-spark-1\\.3",
-      "muse-spark-open",
-      "muse-spark",
-      "^muse$"
-    ],
-    "preferredRoutes": [
-      "Muse",
-      "oc-router/meta/muse-spark-open",
-      "oc/muse-spark-1.3-contributor-free"
-    ],
-    "unlistedRoutes": [
-      "oc/muse-spark-1.3-contributor-free"
-    ],
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ],
-    "defaultEffort": "high",
-    "thinking": "enabled",
-    "sampling": "temperature",
-    "providerReserve": 16384,
-    "contextWindow": 1048576,
-    "maxOutput": 131072,
-    "capacitySource": "documented",
-    "systemMode": "user_prefix"
-  },
-  {
-    "id": "nemotron-35",
-    "groupRoute": "Nemotron",
-    "thinkingCanDisable": true,
-    "selectable": true,
-    "label": "Nemotron 3.5 Super",
-    "family": "nemotron",
-    "match": [
-      "nemotron-3\\.5(?:[^0-9]|$)",
-      "nemotron-3\\.5-super",
-      "^nemotron$"
-    ],
-    "preferredRoutes": [
-      "Nemotron",
-      "oc-router/nvidia/nemotron-3.5-super-v1:free",
-      "nvidia/nemotron-3.5-super-v1:free"
-    ],
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ],
-    "defaultEffort": "high",
-    "thinking": "enabled",
-    "sampling": "temperature",
-    "providerReserve": 16384,
-    "contextWindow": 131072,
     "maxOutput": 65536,
     "capacitySource": "documented",
-    "systemMode": "user_prefix"
-  },
-  {
-    "id": "step-5-preview",
-    "label": "Step 5 Preview",
-    "selectable": false,
-    "family": "step",
-    "match": [
-      "step-5-preview"
-    ],
-    "preferredRoutes": [
-      "oc/step-5-preview-free"
-    ],
-    "unlistedRoutes": [
-      "oc/step-5-preview-free"
-    ],
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ],
-    "defaultEffort": "high",
-    "thinking": "enabled",
-    "sampling": "default",
-    "providerReserve": 16384,
-    "contextWindow": 128000,
-    "maxOutput": 64000,
-    "capacitySource": "documented"
-  },
-  {
-    "id": "glm-52",
-    "groupRoute": "GLM",
-    "label": "GLM",
-    "selectable": true,
-    "family": "glm",
-    "match": [
-      "glm-5\\.[23](?:[^0-9]|$)",
-      "^glm$"
-    ],
-    "preferredRoutes": [
-      "GLM",
-      "openrouter/z-ai/glm-5.3-flash",
-      "openrouter/z-ai/glm-5.2",
-      "oc/glm-5.3-flash-free",
-      "cbai/glm-5.2"
-    ],
-    "unlistedRoutes": [
-      "openrouter/z-ai/glm-5.3-flash",
-      "openrouter/z-ai/glm-5.2",
-      "oc/glm-5.3-flash-free",
-      "cbai/glm-5.2"
-    ],
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ],
-    "defaultEffort": "high",
-    "thinkingCanDisable": true,
-    "thinkingDefault": false,
-    "thinking": "enabled",
-    "sampling": "temperature",
-    "providerReserve": 16384,
-    "contextWindow": 1000000,
-    "maxOutput": 131072,
-    "capacitySource": "documented",
-    "systemMode": "user_prefix",
-    "thinkingOffShape": "omit"
-  },
-  {
-    "id": "minimax-m31",
-    "groupRoute": "MiniMaxM3.1",
-    "label": "MiniMax M3.1",
-    "selectable": true,
-    "family": "minimax",
-    "match": [
-      "minimax-m3\\.1(?:[^0-9]|$)",
-      "minimax-m3\\.1-flash",
-      "^minimaxm3\\.1$",
-      "^minimax$"
-    ],
-    "preferredRoutes": [
-      "MiniMaxM3.1",
-      "openrouter/minimax/minimax-m3.1-flash",
-      "openrouter/minimax/minimax-01",
-      "openrouter/minimax/minimax-m3.1-flash:free",
-      "oc/minimax-m3.1-flash-free",
-      "minimax/minimax-m3.1-flash:free"
-    ],
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ],
-    "defaultEffort": "high",
-    "thinkingCanDisable": true,
-    "thinking": "enabled",
-    "sampling": "temperature",
-    "providerReserve": 16384,
-    "contextWindow": 1048576,
-    "maxOutput": 131072,
-    "capacitySource": "documented",
-    "thinkingOffShape": "omit"
+    "systemMode": "system"
   },
   {
     "id": "gemma-4",
-    "groupRoute": "Gemma4",
-    "label": "Gemma 4",
+    "groupRoute": "colab:gemma-4-31b",
+    "label": "Gemma 4 31B (Colab)",
     "selectable": true,
     "family": "gemma",
     "match": [
       "gemma-4(?:[^0-9]|$)",
       "gemma-4-31b",
+      "colab:gemma-4",
       "^gemma4$",
       "^gemma$"
     ],
@@ -361,6 +46,8 @@
       "embedding"
     ],
     "preferredRoutes": [
+      "colab:gemma-4-31b",
+      "gemma-4-31b",
       "Gemma4",
       "openrouter/google/gemma-4-31b-it:free",
       "google/gemma-4-31b-it:free",
@@ -368,19 +55,17 @@
       "openrouter/google/gemma-4-31b-it",
       "oc/gemma-4-31b-it-free"
     ],
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ],
-    "defaultEffort": "high",
-    "thinkingCanDisable": true,
-    "thinking": "enabled",
+    "efforts": [],
+    "defaultEffort": null,
+    "thinkingCanDisable": false,
+    "thinkingDefault": false,
+    "thinking": "none",
     "sampling": "temperature",
-    "providerReserve": 16384,
-    "contextWindow": 128000,
-    "maxOutput": 64000,
-    "capacitySource": "documented",
+    "providerReserve": 4096,
+    "contextWindow": 16384,
+    "maxOutput": 4096,
+    "capacitySource": "configured",
+    "systemMode": "system",
     "thinkingOffShape": "omit"
   },
   {
