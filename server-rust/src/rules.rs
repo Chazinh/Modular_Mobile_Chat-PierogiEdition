@@ -179,6 +179,10 @@ pub fn estimate_messages(messages: &[Value]) -> usize {
 }
 static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new("[a-z0-9]{3,}").unwrap());
 const STOP: &str = "de da do das dos e o a os as um uma uns umas em no na nos nas para por com sem que se ao aos como mais mas ou foi era ser tem tinha seu sua seus suas ele ela eles elas isso isto esse essa este esta lhe lhes me te nos vos ja nao sim muito pouco entre sobre ate apos";
+const RETRIEVAL_STOP: &str = "de da do das dos e o a os as um uma uns umas em no na nos nas para pra pro por pelo pela pelos pelas com sem que se ao aos como mais mas ou foi era ser estar esta estao tem tinha seu sua seus suas meu minha meus minhas ele ela eles elas voce voces tu eu isso isto esse essa este esta aquilo aquele aquela lhe lhes me te nos vos ja nao sim muito pouco entre sobre ate apos aqui ali la ca onde quando entao agora ainda oi ola ei ai ah oh hm ta to ne eh ir vi fe";
+pub fn is_retrieval_stop(word: &str) -> bool {
+    RETRIEVAL_STOP.split_whitespace().any(|w| w == word)
+}
 pub fn tokens(t: &str) -> HashSet<String> {
     WORDS
         .find_iter(&fold(t))
@@ -207,12 +211,26 @@ pub fn fts(t: &str, any: bool) -> String {
     static TERMS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[a-z0-9]{2,}").unwrap());
     let folded = fold(t);
     let mut seen = HashSet::new();
-    let terms: Vec<_> = TERMS
+    let all_terms: Vec<_> = TERMS
         .find_iter(&folded)
         .map(|m| m.as_str())
         .filter(|x| seen.insert(*x))
-        .take(if any { 64 } else { 24 })
         .collect();
+    let terms: Vec<_> = if any {
+        let meaningful: Vec<_> = all_terms
+            .iter()
+            .copied()
+            .filter(|x| !is_retrieval_stop(x))
+            .take(64)
+            .collect();
+        if meaningful.is_empty() {
+            all_terms.into_iter().take(64).collect()
+        } else {
+            meaningful
+        }
+    } else {
+        all_terms.into_iter().take(24).collect()
+    };
     terms
         .iter()
         .enumerate()

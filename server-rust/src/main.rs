@@ -131,6 +131,7 @@ async fn run() -> Result<()> {
     let config = Config::from_env()?;
     let app = AppState::new(config.clone()).await?;
     app.antigravity.warmup();
+    app.local.warmup();
     let pairing = app.auth.start().await;
     let listener = tokio::net::TcpListener::bind(config.address).await?;
     let ag_status = app.antigravity.status().await;

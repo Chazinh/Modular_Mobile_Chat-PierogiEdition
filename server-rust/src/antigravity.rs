@@ -221,6 +221,8 @@ struct SessionContextState {
     #[serde(default)]
     delivered_line_hashes: Vec<String>,
     #[serde(default)]
+    recent_recall_turns: HashMap<String, usize>,
+    #[serde(default)]
     last_scene_hash: Option<String>,
     #[serde(default)]
     last_time_hash: Option<String>,
@@ -233,6 +235,8 @@ struct SessionContextState {
     #[serde(default)]
     acp_turns: usize,
 }
+
+const RECENT_RECALL_WINDOW_TURNS: usize = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -532,10 +536,22 @@ fn prepare_acp_prompt_and_state(
     } else {
         HashSet::new()
     };
+    let prev_recall_turns: HashMap<String, usize> = if reused {
+        saved
+            .map(|s| s.context_state.recent_recall_turns.clone())
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+    let current_turn = state.acp_turns;
+    state
+        .recent_recall_turns
+        .retain(|_, t| current_turn.saturating_sub(*t) <= 6);
 
     let mut new_memory_lines: Vec<String> = Vec::new();
     let mut new_memory_indices: HashSet<u32> = HashSet::new();
     let mut all_memory_lines: Vec<String> = Vec::new();
+    let mut mem_hashes: Vec<(String, bool)> = Vec::new();
     if let Some((_, mem_body)) = memories_sec {
         for line in mem_body.lines().map(str::trim).filter(|l| !l.is_empty()) {
             all_memory_lines.push(line.to_owned());
@@ -543,14 +559,27 @@ fn prepare_acp_prompt_and_state(
                 Some((idx, rest)) => (Some(idx), rest),
                 None => (None, line),
             };
+            let is_pinned = norm.starts_with("(fixada, ");
             let h = sha256_hex(&format!("mem:{norm}"));
-            if !reused || !delivered_snapshot.contains(&h) {
+            let already_active = if !reused {
+                false
+            } else if is_pinned {
+                delivered_snapshot.contains(&h)
+            } else {
+                prev_recall_turns
+                    .get(&h)
+                    .is_some_and(|&t| current_turn.saturating_sub(t) <= RECENT_RECALL_WINDOW_TURNS)
+            };
+            if !already_active {
                 new_memory_lines.push(line.to_owned());
                 if let Some(idx) = idx_opt {
                     new_memory_indices.insert(idx);
                 }
             }
-            push_unique_hash(&mut state.delivered_line_hashes, h);
+            if is_pinned {
+                push_unique_hash(&mut state.delivered_line_hashes, h.clone());
+            }
+            mem_hashes.push((h, is_pinned));
         }
     }
 
@@ -560,30 +589,47 @@ fn prepare_acp_prompt_and_state(
         && prev_npc_set_hash.is_some()
         && prev_npc_set_hash.as_deref() != Some(npc_set_hash.as_str());
 
-    let (emit_knowledge_body, emit_memories_lines): (Option<String>, Option<Vec<String>>) =
-        if !reused {
-            let kb = (!compacted_knowledge_body.is_empty()).then_some(compacted_knowledge_body);
-            let ml = (!all_memory_lines.is_empty()).then_some(all_memory_lines);
-            (kb, ml)
-        } else if !new_memory_lines.is_empty() && !npc_set_changed {
-            let filtered_npc = filter_knowledge_to_indices(&compacted_npc_lines, &new_memory_indices);
-            let kb = if filtered_npc.is_empty() {
-                None
-            } else {
-                Some(format_compacted_knowledge_body(&filtered_npc))
-            };
-            (kb, Some(new_memory_lines))
-        } else if knowledge_hash.is_some() && knowledge_hash != prev_knowledge_hash {
-            let kb = (!compacted_knowledge_body.is_empty()).then_some(compacted_knowledge_body);
-            let ml = (!all_memory_lines.is_empty()).then_some(all_memory_lines);
-            (kb, ml)
-        } else if !new_memory_lines.is_empty() {
-            let kb = (!compacted_knowledge_body.is_empty()).then_some(compacted_knowledge_body);
-            let ml = (!all_memory_lines.is_empty()).then_some(all_memory_lines);
-            (kb, ml)
+    let (emit_knowledge_body, emit_memories_lines, emitted_all_memories): (
+        Option<String>,
+        Option<Vec<String>>,
+        bool,
+    ) = if !reused {
+        let kb = (!compacted_knowledge_body.is_empty()).then_some(compacted_knowledge_body);
+        let ml = (!all_memory_lines.is_empty()).then_some(all_memory_lines);
+        (kb, ml, true)
+    } else if !new_memory_lines.is_empty() && !npc_set_changed {
+        let filtered_npc = filter_knowledge_to_indices(&compacted_npc_lines, &new_memory_indices);
+        let kb = if filtered_npc.is_empty() {
+            None
         } else {
-            (None, None)
+            Some(format_compacted_knowledge_body(&filtered_npc))
         };
+        (kb, Some(new_memory_lines), false)
+    } else if knowledge_hash.is_some() && knowledge_hash != prev_knowledge_hash {
+        let kb = (!compacted_knowledge_body.is_empty()).then_some(compacted_knowledge_body);
+        let ml = (!all_memory_lines.is_empty()).then_some(all_memory_lines);
+        (kb, ml, true)
+    } else if !new_memory_lines.is_empty() {
+        let kb = (!compacted_knowledge_body.is_empty()).then_some(compacted_knowledge_body);
+        let ml = (!all_memory_lines.is_empty()).then_some(all_memory_lines);
+        (kb, ml, true)
+    } else {
+        (None, None, false)
+    };
+
+    if emit_memories_lines.is_some() {
+        for (h, is_pinned) in &mem_hashes {
+            if *is_pinned {
+                continue;
+            }
+            let was_recent = prev_recall_turns
+                .get(h)
+                .is_some_and(|&t| current_turn.saturating_sub(t) <= RECENT_RECALL_WINDOW_TURNS);
+            if emitted_all_memories || !was_recent {
+                state.recent_recall_turns.insert(h.clone(), current_turn);
+            }
+        }
+    }
 
     if knowledge_hash.is_some() {
         state.last_knowledge_hash = knowledge_hash;
@@ -621,10 +667,14 @@ fn prepare_acp_prompt_and_state(
             let mut kept = Vec::new();
             for para in body.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
                 let h = sha256_hex(&format!("raw:{para}"));
-                if !reused || !delivered_snapshot.contains(&h) {
+                let already_recent = reused
+                    && prev_recall_turns
+                        .get(&h)
+                        .is_some_and(|&t| current_turn.saturating_sub(t) <= RECENT_RECALL_WINDOW_TURNS);
+                if !already_recent {
                     kept.push(para.to_owned());
+                    state.recent_recall_turns.insert(h, current_turn);
                 }
-                push_unique_hash(&mut state.delivered_line_hashes, h);
             }
             if !kept.is_empty() {
                 out_sections.push(format!("{hdr}\n{}", kept.join("\n\n")));
@@ -2741,12 +2791,75 @@ Olha o medalhão!\n\n\
             json!({"role": "assistant", "content": "Lia: Oi!"}),
             json!({"role": "user", "content": turn3_user}),
         ]);
-        let (delta3, _s3) = prepare_acp_prompt_and_state(&p3, Some(&saved2), Some("send"));
+        let (delta3, mut s3) = prepare_acp_prompt_and_state(&p3, Some(&saved2), Some("send"));
         assert!(delta3.contains("O medalhão brilha."), "{delta3}");
         assert!(delta3.contains("Lia: sabe [M3]"), "{delta3}");
         assert!(!delta3.contains("A porta tem selo azul."), "{delta3}");
         assert!(!delta3.contains("Segredo do cofre."), "{delta3}");
         assert!(!delta3.contains("[M1]"), "{delta3}");
+
+        // Turn 8 (> RECENT_RECALL_WINDOW_TURNS after Turn 1): re-triggered dynamic memory and raw
+        // excerpt MUST be re-delivered while the pinned memory stays deduplicated session-wide.
+        s3.acp_turns = 7;
+        let saved_later = PersistedSession {
+            context_state: s3,
+            ..saved2
+        };
+        let turn8_user = "[CONTEXTO ATUAL DA HISTÓRIA — informação do narrador]\n\n\
+[CENA ANTERIOR — referência]\nLocal: Sala\nPresentes: Alex, Lia\n\n\
+[CONHECIMENTO POR PERSONAGEM — sem metagaming]\n\
+Lia: sabe [M1], [M2]\n\
+Alex: sabe [M1], [M2]\n\n\
+[MEMÓRIAS RELEVANTES]\n\
+[M1] (fixada, fact) Mundo: A porta tem selo azul.\n\
+[M2] (fact) Lia: Segredo do cofre.\n\n\
+[TRECHOS ORIGINAIS ANTIGOS CITADOS]\n\
+Vou te chamar de Arasy a partir de hoje.\n\
+[FIM DO CONTEXTO]\n\n\
+Ei Arasy, lembra do cofre?\n\n\
+[Lembrete: pt-BR; formato *ação* / Nome: fala; ESTILO E LIMITES OBRIGATÓRIOS: tamanho máximo até 1.500 car.; ~65% falas; tudo na mensagem acima já aconteceu]";
+        let p8 = extract_turn_parts(&[
+            json!({"role": "system", "content": sys}),
+            json!({"role": "user", "content": "Oi Lia!"}),
+            json!({"role": "assistant", "content": "Lia: Oi!"}),
+            json!({"role": "user", "content": turn8_user}),
+        ]);
+        let (delta8, mut s8) = prepare_acp_prompt_and_state(&p8, Some(&saved_later), Some("send"));
+        assert!(
+            delta8.contains("Segredo do cofre."),
+            "Dynamic memory re-triggered >3 turns later must be re-delivered: {delta8}"
+        );
+        assert!(
+            delta8.contains("Vou te chamar de Arasy a partir de hoje."),
+            "Raw excerpt triggered on Turn 8 must be delivered: {delta8}"
+        );
+        assert!(
+            !delta8.contains("A porta tem selo azul."),
+            "Pinned static memory must remain deduplicated across session: {delta8}"
+        );
+
+        // Turn 9 (consecutive turn): the raw excerpt delivered on Turn 8 is omitted to save tokens.
+        let saved8 = PersistedSession {
+            context_state: s8.clone(),
+            ..saved_later
+        };
+        let (delta9, _) = prepare_acp_prompt_and_state(&p8, Some(&saved8), Some("send"));
+        assert!(
+            !delta9.contains("Vou te chamar de Arasy a partir de hoje."),
+            "Raw excerpt from immediate previous turn should be deduplicated: {delta9}"
+        );
+
+        // Turn 13 (>3 turns after Turn 8): re-triggering the same raw excerpt re-delivers it.
+        s8.acp_turns = 12;
+        let saved12 = PersistedSession {
+            context_state: s8,
+            ..saved8
+        };
+        let (delta13, _) = prepare_acp_prompt_and_state(&p8, Some(&saved12), Some("send"));
+        assert!(
+            delta13.contains("Vou te chamar de Arasy a partir de hoje."),
+            "Raw excerpt re-triggered >3 turns later must be re-delivered: {delta13}"
+        );
     }
 
     #[test]

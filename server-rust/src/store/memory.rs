@@ -91,6 +91,49 @@ impl Database {
         for r in rows {
             out.entry(s(&r,"memory_id")).or_default().insert(s(&r,"entity_key"),json!({"key":r["entity_key"],"name":r["entity_name"],"state":r["state"],"via":r["via"],"belief":r["belief"]}));
         }
+        // Heal already-persisted non-SECRET memories that have 0 knowledge rows by attributing
+        // witnessed knowledge strictly to characters physically present in that turn's scene.
+        // Characters absent from that turn stay omitted (unaware), preserving anti-metagaming.
+        let persona_key = rules::key(&s(
+            &self.one("SELECT persona FROM conversations WHERE id=?", &[json!(c)])?,
+            "persona",
+        ));
+        for m in self.rows(
+            "SELECT m.id,m.subject,m.content,m.visibility,m.source_interaction_id,(SELECT s.present_json FROM scene_states s WHERE s.conv_id=m.conv_id AND s.interaction_id=m.source_interaction_id ORDER BY s.rowid DESC LIMIT 1) AS present_json FROM memories m WHERE m.conv_id=? AND m.status!='rejected' AND m.kind!='SECRET' AND m.source_interaction_id IS NOT NULL",
+            &[json!(c)],
+        )? {
+            let mid = s(&m, "id");
+            let iid = s(&m, "source_interaction_id");
+            if out.contains_key(&mid) || !eligible.seq.contains_key(&iid) || !m["present_json"].is_string() {
+                continue;
+            }
+            let vis = s(&m, "visibility");
+            let subj_k = rules::key(&s(&m, "subject"));
+            let cont_k = rules::key(&s(&m, "content"));
+            let present = parsed(&m, "present_json", json!([]));
+            let mut map = HashMap::new();
+            for p_val in present.as_array().into_iter().flatten() {
+                let Some(name) = p_val.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let k = rules::key(name);
+                if k.is_empty() {
+                    continue;
+                }
+                let direct_participant = (!persona_key.is_empty() && k == persona_key)
+                    || (!subj_k.is_empty() && subj_k.contains(&k))
+                    || cont_k.contains(&k);
+                if vis == "public" || direct_participant {
+                    map.insert(
+                        k.clone(),
+                        json!({"key":k,"name":name,"state":"knows","via":"witnessed","belief":Value::Null}),
+                    );
+                }
+            }
+            if !map.is_empty() {
+                out.insert(mid, map);
+            }
+        }
         Ok(out
             .into_iter()
             .map(|(id, rows)| (id, rows.into_values().collect()))
@@ -584,6 +627,7 @@ impl Database {
                     }
                 });
             let mut seen = HashSet::new();
+            let mut inserted_positive = 0usize;
             for k in &knows {
                 let name = s(k, "who");
                 let key = rules::key(&name);
@@ -593,8 +637,10 @@ impl Database {
                 let state = k["state"].as_str().unwrap_or("knows");
                 let via = k["via"].as_str().unwrap_or("witnessed");
                 let evidence = s(k, "evidence");
+                let mut effective_via = via;
                 if state != "unaware" {
                     let exact = evidence.len() >= 8 && source.contains(&evidence);
+                    let present_witness = present.contains(&key) && witnesses.contains(&key);
                     if via == "witnessed" {
                         if !witnesses.contains(&key)
                             && !(exact && rules::key(&evidence).contains(&key))
@@ -602,18 +648,25 @@ impl Database {
                             continue;
                         }
                     } else if !exact {
-                        continue;
+                        if present_witness
+                            && matches!(via, "heard" | "told" | "received" | "discovered")
+                        {
+                            effective_via = "witnessed";
+                        } else {
+                            continue;
+                        }
                     }
+                    inserted_positive += 1;
                 }
-                self.exec("INSERT INTO knowledge_events(id,conv_id,memory_id,entity_key,entity_name,state,via,belief,evidence,source_interaction_id,source_version_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",&[json!(id()),json!(c),json!(mid),json!(key),json!(name),json!(if ["knows","believes","unaware"].contains(&state){state}else{"knows"}),json!(via),k["belief"].clone(),json!(evidence),json!(iid),p["versionId"].clone(),json!(now())])?;
+                self.exec("INSERT INTO knowledge_events(id,conv_id,memory_id,entity_key,entity_name,state,via,belief,evidence,source_interaction_id,source_version_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",&[json!(id()),json!(c),json!(mid),json!(key),json!(name),json!(if ["knows","believes","unaware"].contains(&state){state}else{"knows"}),json!(effective_via),k["belief"].clone(),json!(evidence),json!(iid),p["versionId"].clone(),json!(now())])?;
             }
-            if visibility == "private" && kind != "SECRET" && knows.is_empty() {
+            if kind != "SECRET" && inserted_positive == 0 {
                 for key in &witnesses {
                     if !present.contains(key) {
                         continue;
                     }
                     let row = self.resolve_cast(&c, key)?;
-                    let name = row["name"].as_str().unwrap_or(key);
+                    let name = row["name"].as_str().filter(|s| !s.is_empty()).unwrap_or(key);
                     self.exec("INSERT INTO knowledge_events(id,conv_id,memory_id,entity_key,entity_name,state,via,source_interaction_id,source_version_id,created_at) VALUES(?,?,?,?,?,'knows','witnessed',?,?,?)",&[json!(id()),json!(c),json!(mid),json!(key),json!(name),json!(iid),p["versionId"].clone(),json!(now())])?;
                 }
             }

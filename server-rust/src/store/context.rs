@@ -363,17 +363,240 @@ impl Database {
         let owners = "WITH active AS MATERIALIZED(SELECT json_extract(value,'$.id') id,json_extract(value,'$.seq') seq FROM json_each(?1)),owners AS(SELECT 'memory' kind,m.id owner_id,coalesce(a.seq,0) seq,m.content text,m.subject,m.importance,m.confidence,m.visibility,m.kind memory_kind,m.source_interaction_id iid,0 start_offset,0 end_offset,NULL source_id,NULL role,0 from_seq FROM memories m LEFT JOIN active a ON a.id=m.source_interaction_id WHERE m.conv_id=?2 AND m.status!='rejected' AND m.review_state='ok' AND (m.source_interaction_id IS NULL OR a.id IS NOT NULL) AND coalesce(a.seq,0)<?3 AND NOT EXISTS(SELECT 1 FROM memory_replacements r JOIN memories replacement ON replacement.id=r.new_id LEFT JOIN active ra ON ra.id=replacement.source_interaction_id WHERE r.old_id=m.id AND replacement.status!='rejected' AND (replacement.source_interaction_id IS NULL OR ra.id IS NOT NULL)) UNION ALL SELECT 'episode',e.id,e.to_seq,e.summary,NULL,0,0,NULL,NULL,NULL,0,0,NULL,NULL,e.from_seq FROM episodes e WHERE e.conv_id=?2 AND e.to_seq<?3 AND e.to_seq<?4 AND NOT EXISTS(SELECT 1 FROM json_each(e.interaction_ids_json) j WHERE j.value NOT IN (SELECT id FROM active)) UNION ALL SELECT 'chunk',t.id,a.seq,t.text,NULL,0,0,NULL,NULL,a.id,t.start_offset,t.end_offset,t.owner_id,CASE WHEN t.kind='user' THEN 'user' ELSE 'assistant' END,0 FROM text_chunks t JOIN active a ON a.id=CASE WHEN t.kind='user' THEN t.owner_id ELSE (SELECT p.interaction_id FROM parts p JOIN versions v ON v.id=p.selected_version_id WHERE v.id=t.owner_id AND p.deleted_at IS NULL AND v.status!='generating') END WHERE t.conv_id=?2 AND a.seq<?3)".to_string();
         let query = s(p, "queryText");
         let qt = rules::tokens(&query);
-        let entities = p["entityKeys"].as_array().cloned().unwrap_or_default();
+        let explicit_entities = p.get("entityKeys").is_some();
+        let mut entities = p["entityKeys"].as_array().cloned().unwrap_or_default();
+        if !explicit_entities && !query.trim().is_empty() {
+            let q_padded = format!(" {} ", rules::fact_key(&query));
+            let mut seen_ent = HashSet::new();
+            for ch in self.rows(
+                "SELECT name_key,aliases_json FROM characters WHERE conv_id=? AND active=1",
+                &[json!(c)],
+            )? {
+                let nk = s(&ch, "name_key");
+                let nk_norm = rules::fact_key(&nk);
+                let mut matched =
+                    nk_norm.len() >= 2 && q_padded.contains(&format!(" {nk_norm} "));
+                for alias in parsed(&ch, "aliases_json", json!([]))
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    let ak = rules::fact_key(alias);
+                    if ak.len() >= 2 && q_padded.contains(&format!(" {ak} ")) {
+                        matched = true;
+                        if seen_ent.insert(ak.clone()) {
+                            entities.push(json!(ak));
+                        }
+                    }
+                }
+                if matched && !nk.is_empty() && seen_ent.insert(nk.clone()) {
+                    entities.push(json!(nk));
+                }
+            }
+        }
         let match_query = rules::fts(&query, true);
         let mut lexical = HashMap::new();
         let mut metadata = HashMap::new();
         if !match_query.is_empty() {
             for r in self.rows(&format!("{owners} SELECT o.*,bm25(search_fts) rank FROM search_fts f JOIN owners o ON o.kind=f.kind AND o.owner_id=f.owner_id WHERE search_fts MATCH ?5 AND f.conv_id=?2 ORDER BY rank LIMIT 2000"),&[json!(ids),json!(c),json!(start),json!(before),json!(match_query)])? {let key=format!("{}:{}",s(&r,"kind"),s(&r,"owner_id"));let score=1.0/(1.0+lexical.len() as f64*0.015);lexical.insert(key.clone(),score);metadata.insert(key,r);}
         }
+        let content_qt: Vec<String> = qt
+            .iter()
+            .filter(|t| !rules::is_retrieval_stop(t))
+            .cloned()
+            .collect();
+        if metadata.len() >= 2000 && !content_qt.is_empty() {
+            let mut present_in_meta = HashSet::new();
+            for row in metadata.values() {
+                let toks = rules::tokens(&format!("{} {}", s(row, "subject"), s(row, "text")));
+                for tok in &content_qt {
+                    if toks.contains(tok) {
+                        present_in_meta.insert(tok.clone());
+                    }
+                }
+            }
+            for tok in content_qt.iter().filter(|t| !present_in_meta.contains(*t)).take(12) {
+                let single = format!("\"{tok}\"");
+                for r in self.rows(&format!("{owners} SELECT o.*,bm25(search_fts) rank FROM search_fts f JOIN owners o ON o.kind=f.kind AND o.owner_id=f.owner_id WHERE search_fts MATCH ?5 AND f.conv_id=?2 ORDER BY rank LIMIT 24"),&[json!(ids),json!(c),json!(start),json!(before),json!(single)])? {
+                    let key = format!("{}:{}", s(&r, "kind"), s(&r, "owner_id"));
+                    lexical.entry(key.clone()).or_insert(0.98);
+                    metadata.entry(key).or_insert(r);
+                }
+            }
+        }
         // Entity hits must survive an absent embedding model or no lexical term overlap.
         for entity in &entities {
             if let Some(entity) = entity.as_str().filter(|s| !s.is_empty()) {
                 for r in self.rows(&format!("{owners} SELECT * FROM owners WHERE kind='memory' AND lower(coalesce(subject,'')||' '||text) LIKE ?5 LIMIT 256"),&[json!(ids),json!(c),json!(start),json!(before),json!(format!("%{entity}%"))])?{metadata.entry(format!("memory:{}",s(&r,"owner_id"))).or_insert(r);}
+            }
+        }
+        let mut anchor_by_key: HashMap<String, (String, f64)> = HashMap::new();
+        let mut synthetic_memories: Vec<Value> = Vec::new();
+        if eligible.seq.len() >= 8 && !explicit_entities && !content_qt.is_empty() {
+            let mut row_tokens: HashMap<String, HashSet<String>> =
+                HashMap::with_capacity(metadata.len());
+            let mut df: HashMap<String, usize> = HashMap::new();
+            for (key, row) in &metadata {
+                let toks = rules::tokens(&format!("{} {}", s(row, "subject"), s(row, "text")));
+                for tok in &content_qt {
+                    if toks.contains(tok) {
+                        *df.entry(tok.clone()).or_default() += 1;
+                    }
+                }
+                row_tokens.insert(key.clone(), toks);
+            }
+            let max_anchor_df = (eligible.seq.len() / 5).clamp(3, 12);
+            let anchor_tokens: HashSet<String> = content_qt
+                .iter()
+                .filter(|t| df.get(*t).copied().unwrap_or(0) <= max_anchor_df)
+                .cloned()
+                .collect();
+            let mut memory_matched_anchors: HashSet<String> = HashSet::new();
+            for (key, toks) in &row_tokens {
+                let mut spec = 0.0f64;
+                let mut rarest: Option<(usize, &str)> = None;
+                let mut matched_list: Vec<&str> = Vec::new();
+                for tok in &anchor_tokens {
+                    let freq = df.get(tok).copied().unwrap_or(0);
+                    if freq >= 1 && toks.contains(tok) {
+                        spec += 1.0 / (freq as f64);
+                        matched_list.push(tok.as_str());
+                        if rarest.is_none_or(|(best_df, _)| freq < best_df) {
+                            rarest = Some((freq, tok.as_str()));
+                        }
+                    }
+                }
+                if let Some((_, rarest_tok)) = rarest {
+                    anchor_by_key.insert(key.clone(), (rarest_tok.to_owned(), spec));
+                    lexical
+                        .entry(key.clone())
+                        .and_modify(|v| *v = v.max(0.98))
+                        .or_insert(0.98);
+                    if key.starts_with("memory:") {
+                        for tok in matched_list {
+                            memory_matched_anchors.insert(tok.to_owned());
+                        }
+                    }
+                }
+            }
+            let unmatched_anchors: Vec<String> = anchor_tokens
+                .iter()
+                .filter(|t| !memory_matched_anchors.contains(*t))
+                .take(8)
+                .cloned()
+                .collect();
+            if !unmatched_anchors.is_empty() {
+                let mut seen_syn = HashSet::new();
+                let mut per_tok: HashMap<String, usize> = HashMap::new();
+                let scene_knowledge = |iid: &str| -> Result<Vec<Value>> {
+                    if iid.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    let sc = self.one(
+                        "SELECT present_json FROM scene_states WHERE conv_id=? AND interaction_id=? ORDER BY rowid DESC LIMIT 1",
+                        &[json!(c), json!(iid)],
+                    )?;
+                    if sc.is_null() {
+                        return Ok(Vec::new());
+                    }
+                    Ok(parsed(&sc, "present_json", json!([]))
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|name| {
+                            json!({"key":rules::key(name),"name":name,"state":"knows","via":"witnessed","belief":Value::Null})
+                        })
+                        .collect())
+                };
+                for r in self.rows(
+                    "SELECT id,a_name,b_name,description,source_interaction_id FROM relationships WHERE conv_id=? AND (validity IS NULL OR validity='ok') ORDER BY created_at DESC",
+                    &[json!(c)],
+                )? {
+                    if synthetic_memories.len() >= 4 {
+                        break;
+                    }
+                    let iid = s(&r, "source_interaction_id");
+                    let seq = if iid.is_empty() {
+                        0
+                    } else if let Some(&s_seq) = eligible.seq.get(&iid) {
+                        if s_seq >= start {
+                            continue;
+                        }
+                        s_seq
+                    } else {
+                        continue;
+                    };
+                    let text = format!(
+                        "{} e {}: {}",
+                        s(&r, "a_name"),
+                        s(&r, "b_name"),
+                        s(&r, "description")
+                    );
+                    let toks = rules::tokens(&text);
+                    if let Some(tok) = unmatched_anchors.iter().find(|t| toks.contains(*t)) {
+                        let cnt = per_tok.entry(tok.clone()).or_default();
+                        if *cnt >= 2 {
+                            continue;
+                        }
+                        let syn_id = format!("rel:{}", s(&r, "id"));
+                        if !seen_syn.insert(syn_id.clone()) {
+                            continue;
+                        }
+                        *cnt += 1;
+                        let kn = scene_knowledge(&iid)?;
+                        anchor_by_key.insert(format!("memory:{syn_id}"), (tok.clone(), 1.0));
+                        synthetic_memories.push(json!({
+                            "type":"memory","id":syn_id,"kind":"RELATIONSHIP","subject":r["a_name"],
+                            "content":text,"text":text,"importance":0.75,"confidence":0.9,"visibility":"public",
+                            "sourceInteractionId":if iid.is_empty(){Value::Null}else{json!(iid)},
+                            "interactionId":if iid.is_empty(){Value::Null}else{json!(iid)},
+                            "sourceSeq":seq,"seq":seq,"sourceId":Value::Null,"role":Value::Null,
+                            "start":0,"end":0,"fromSeq":0,"toSeq":seq,"score":0.92,
+                            "parts":{"sem":0.98,"lexical":0.98,"dense":0.0,"ent":0.0},
+                            "eligible":true,"knowledge":kn
+                        }));
+                    }
+                }
+                for note in self.rows(
+                    "SELECT interaction_id,seq,summary FROM interaction_notes WHERE conv_id=? AND seq<? ORDER BY seq DESC",
+                    &[json!(c), json!(start)],
+                )? {
+                    if synthetic_memories.len() >= 4 {
+                        break;
+                    }
+                    let iid = s(&note, "interaction_id");
+                    if !eligible.seq.contains_key(&iid) {
+                        continue;
+                    }
+                    let summary = s(&note, "summary");
+                    let toks = rules::tokens(&summary);
+                    if let Some(tok) = unmatched_anchors.iter().find(|t| toks.contains(*t)) {
+                        let cnt = per_tok.entry(tok.clone()).or_default();
+                        if *cnt >= 2 {
+                            continue;
+                        }
+                        let syn_id = format!("note:{iid}");
+                        if !seen_syn.insert(syn_id.clone()) {
+                            continue;
+                        }
+                        *cnt += 1;
+                        let kn = scene_knowledge(&iid)?;
+                        let seq = n(&note, "seq");
+                        anchor_by_key.insert(format!("memory:{syn_id}"), (tok.clone(), 1.0));
+                        synthetic_memories.push(json!({
+                            "type":"memory","id":syn_id,"kind":"EVENT","subject":Value::Null,
+                            "content":summary,"text":summary,"importance":0.7,"confidence":0.85,"visibility":"public",
+                            "sourceInteractionId":iid,"interactionId":iid,"sourceSeq":seq,"seq":seq,
+                            "sourceId":Value::Null,"role":Value::Null,"start":0,"end":0,"fromSeq":0,"toSeq":seq,
+                            "score":0.90,"parts":{"sem":0.98,"lexical":0.98,"dense":0.0,"ent":0.0},
+                            "eligible":true,"knowledge":kn
+                        }));
+                    }
+                }
             }
         }
         let vector = p["queryVec"].as_array().map(|a| {
@@ -442,7 +665,7 @@ impl Database {
                         best.push(candidate);
                     }
                 }
-                trim_candidates(&mut best);
+                trim_candidates(&mut best, &anchor_by_key);
                 if page.len() < 256 {
                     break;
                 }
@@ -455,7 +678,8 @@ impl Database {
                 best.push(candidate);
             }
         }
-        trim_candidates(&mut best);
+        best.extend(synthetic_memories);
+        trim_candidates(&mut best, &anchor_by_key);
         best.sort_by(|a, b| {
             b["score"]
                 .as_f64()
@@ -463,39 +687,186 @@ impl Database {
                 .total_cmp(&a["score"].as_f64().unwrap_or(0.0))
         });
         let knowledge = self.knowledge_at(&c, &eligible)?;
+        let limit = p["limit"].as_u64().unwrap_or(24).clamp(1, 64) as usize;
+
+        let mut mem_pool: Vec<Value> = Vec::new();
+        let mut ep_pool: Vec<Value> = Vec::new();
+        let mut raw_pool: Vec<Value> = Vec::new();
+        for candidate in best {
+            match candidate["type"].as_str() {
+                Some("memory") => mem_pool.push(candidate),
+                Some("raw") => raw_pool.push(candidate),
+                _ => ep_pool.push(candidate),
+            }
+        }
+
         let mut candidates = Vec::new();
+        let mut picked_mem_ids = HashSet::new();
+        if !anchor_by_key.is_empty() {
+            let mut anchor_mems: Vec<(usize, String, f64, f64)> = mem_pool
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, m)| {
+                    anchor_by_key
+                        .get(&anchor_key(m))
+                        .map(|(tok, spec)| (idx, tok.clone(), *spec, m["score"].as_f64().unwrap_or(0.0)))
+                })
+                .collect();
+            anchor_mems.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| b.3.total_cmp(&a.3)));
+            let mut covered_toks = HashSet::new();
+            let mut chosen_indices = Vec::new();
+            for (idx, tok, _, _) in &anchor_mems {
+                if chosen_indices.len() >= 4.min(limit) {
+                    break;
+                }
+                if covered_toks.insert(tok.clone()) {
+                    chosen_indices.push(*idx);
+                }
+            }
+            for (idx, _, _, _) in &anchor_mems {
+                if chosen_indices.len() >= 4.min(limit) {
+                    break;
+                }
+                if !chosen_indices.contains(idx) {
+                    chosen_indices.push(*idx);
+                }
+            }
+            for idx in chosen_indices {
+                let mut candidate = mem_pool[idx].clone();
+                let mid = s(&candidate, "id");
+                if picked_mem_ids.insert(mid.clone()) {
+                    if candidate["knowledge"].as_array().is_none_or(Vec::is_empty) {
+                        candidate["knowledge"] = json!(knowledge.get(&mid).cloned().unwrap_or_default());
+                    }
+                    candidates.push(candidate);
+                }
+            }
+        }
+        for mut candidate in mem_pool {
+            if candidates.len() >= limit {
+                break;
+            }
+            let mid = s(&candidate, "id");
+            if picked_mem_ids.insert(mid.clone()) {
+                if candidate["knowledge"].as_array().is_none_or(Vec::is_empty) {
+                    candidate["knowledge"] = json!(knowledge.get(&mid).cloned().unwrap_or_default());
+                }
+                candidates.push(candidate);
+            }
+        }
+        for ep in ep_pool.into_iter().take(4) {
+            candidates.push(ep);
+        }
+
         let mut raw = Vec::new();
         let mut counts = HashMap::<String, usize>::new();
-        let (mut memories, mut episodes) = (0, 0);
-        let limit = p["limit"].as_u64().unwrap_or(24).clamp(1, 64) as usize;
-        for mut candidate in best {
-            let kind = s(&candidate, "type");
-            if kind == "raw" {
-                let count = counts.entry(s(&candidate, "interactionId")).or_default();
-                if raw.len() < 4 && *count < 2 {
-                    *count += 1;
-                    raw.push(candidate);
+        let mut picked_raw_ids = HashSet::new();
+        if !anchor_by_key.is_empty() {
+            let mut anchor_raws: Vec<(usize, String, f64, f64)> = raw_pool
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, r)| {
+                    anchor_by_key
+                        .get(&anchor_key(r))
+                        .map(|(tok, spec)| (idx, tok.clone(), *spec, r["score"].as_f64().unwrap_or(0.0)))
+                })
+                .collect();
+            anchor_raws.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| b.3.total_cmp(&a.3)));
+            let mut covered_toks = HashSet::new();
+            let mut covered_iids = HashSet::new();
+            let mut chosen_raw_idx = Vec::new();
+            for (idx, tok, _, _) in &anchor_raws {
+                if chosen_raw_idx.len() >= 2 {
+                    break;
                 }
+                let iid = s(&raw_pool[*idx], "interactionId");
+                if covered_toks.insert(tok.clone()) && covered_iids.insert(iid) {
+                    chosen_raw_idx.push(*idx);
+                }
+            }
+            for (idx, _, _, _) in &anchor_raws {
+                if chosen_raw_idx.len() >= 2 {
+                    break;
+                }
+                let iid = s(&raw_pool[*idx], "interactionId");
+                if !chosen_raw_idx.contains(idx) && covered_iids.insert(iid) {
+                    chosen_raw_idx.push(*idx);
+                }
+            }
+            for idx in chosen_raw_idx {
+                if raw.len() >= 4 {
+                    break;
+                }
+                let hit = raw_pool[idx].clone();
+                let hit_id = s(&hit, "id");
+                let iid = s(&hit, "interactionId");
+                let hit_role = s(&hit, "role");
+                let seq = n(&hit, "seq");
+                if !picked_raw_ids.insert(hit_id) {
+                    continue;
+                }
+                let companion = if raw.len() + 1 < 4 && !iid.is_empty() && seq < start {
+                    let opp_role = if hit_role == "user" { "assistant" } else { "user" };
+                    let row = if opp_role == "user" {
+                        self.one(
+                            "SELECT id,owner_id,start_offset,end_offset,text FROM text_chunks WHERE conv_id=? AND kind='user' AND owner_id=? ORDER BY start_offset LIMIT 1",
+                            &[json!(c), json!(iid)],
+                        )?
+                    } else {
+                        self.one(
+                            "SELECT t.id,t.owner_id,t.start_offset,t.end_offset,t.text FROM text_chunks t JOIN parts p ON p.selected_version_id=t.owner_id JOIN versions v ON v.id=p.selected_version_id WHERE t.conv_id=? AND t.kind='asst' AND p.interaction_id=? AND p.deleted_at IS NULL AND v.status!='generating' ORDER BY p.idx,t.start_offset LIMIT 1",
+                            &[json!(c), json!(iid)],
+                        )?
+                    };
+                    if !row.is_null() && picked_raw_ids.insert(s(&row, "id")) {
+                        let raw_text = s(&row, "text");
+                        let clipped = rules::clip(&raw_text, 900).to_owned();
+                        let start_off = n(&row, "start_offset");
+                        let end_off = start_off + rules::utf16_len(&clipped) as i64;
+                        let hit_score = hit["score"].as_f64().unwrap_or(0.5);
+                        Some(json!({
+                            "type":"raw","id":row["id"],"kind":Value::Null,"subject":Value::Null,
+                            "content":clipped,"text":clipped,"importance":0,"confidence":0,"visibility":Value::Null,
+                            "sourceInteractionId":iid,"interactionId":iid,"sourceSeq":seq,"seq":seq,
+                            "sourceId":row["owner_id"],"role":opp_role,"start":start_off,"end":end_off,
+                            "fromSeq":0,"toSeq":seq,"score":hit_score * 0.99,
+                            "parts":{"sem":0.95,"lexical":0.95,"dense":0.0,"ent":0.0},"eligible":true,"knowledge":[]
+                        }))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(comp) = companion {
+                    if hit_role == "user" {
+                        raw.push(hit);
+                        raw.push(comp);
+                    } else {
+                        raw.push(comp);
+                        raw.push(hit);
+                    }
+                    *counts.entry(iid).or_default() += 2;
+                } else {
+                    raw.push(hit);
+                    *counts.entry(iid).or_default() += 1;
+                }
+            }
+        }
+        for candidate in raw_pool {
+            if raw.len() >= 4 {
+                break;
+            }
+            let cid = s(&candidate, "id");
+            if picked_raw_ids.contains(&cid) {
                 continue;
             }
-            if kind == "memory" {
-                if memories >= limit {
-                    continue;
-                }
-                memories += 1;
-                candidate["knowledge"] = json!(
-                    knowledge
-                        .get(&s(&candidate, "id"))
-                        .cloned()
-                        .unwrap_or_default()
-                );
-            } else {
-                if episodes >= 4 {
-                    continue;
-                }
-                episodes += 1;
+            let count = counts.entry(s(&candidate, "interactionId")).or_default();
+            if *count < 2 {
+                picked_raw_ids.insert(cid);
+                *count += 1;
+                raw.push(candidate);
             }
-            candidates.push(candidate);
         }
         Ok(
             json!({"privateMemories":candidates.iter().filter(|m|m["visibility"]=="private").take(14).cloned().collect::<Vec<_>>(),"candidates":candidates,"raw":raw,"method":if hybrid{"hybrid"}else{"lexical"},"embeddingModel":p["embeddingModel"]}),
@@ -562,7 +933,12 @@ pub fn memory_score(sem: f64, overlap: f64, entity: f64, importance: f64, age: i
         + 0.1 * importance
         + 0.05 / (1.0 + (age.max(0) as f64) / 60.0)
 }
-fn trim_candidates(best: &mut Vec<Value>) {
+fn anchor_key(candidate: &Value) -> String {
+    let t = s(candidate, "type");
+    let kind = if t == "raw" { "chunk" } else { t.as_str() };
+    format!("{kind}:{}", s(candidate, "id"))
+}
+fn trim_candidates(best: &mut Vec<Value>, anchors: &HashMap<String, (String, f64)>) {
     best.sort_by(|a, b| {
         b["score"]
             .as_f64()
@@ -571,6 +947,9 @@ fn trim_candidates(best: &mut Vec<Value>) {
     });
     let mut counts = HashMap::new();
     best.retain(|m| {
+        if anchors.contains_key(&anchor_key(m)) {
+            return true;
+        }
         let count = counts.entry(s(m, "type")).or_insert(0);
         *count += 1;
         *count <= if m["type"] == "raw" { 32 } else { 64 }

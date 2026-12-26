@@ -643,7 +643,8 @@ pub fn assemble(
         .filter(|m| unique_id(m, &mut pinned_ids))
         .take(12)
         .collect::<Vec<_>>();
-    let (mut quota, mut secondary, mut timeline_mode, mut level) = (8usize, true, 0usize, 0usize);
+    let (mut quota, mut secondary, mut timeline_mode, mut level, mut raw_cap) =
+        (8usize, true, 0usize, 0usize, usize::MAX);
     let mut compression = Vec::<String>::new();
     loop {
         let take = ladder[level].min(available.len());
@@ -897,11 +898,10 @@ pub fn assemble(
                     .join("\n")
             ));
         }
-        let raw = if secondary {
-            raw_excerpts(array(&retrieval["raw"]), selected, &uncovered, window)
-        } else {
-            Vec::new()
-        };
+        let mut raw = raw_excerpts(array(&retrieval["raw"]), selected, &uncovered, window);
+        if raw.len() > raw_cap {
+            raw.truncate(raw_cap);
+        }
         if !raw.is_empty() {
             live.push(format!(
                 "[TRECHOS ORIGINAIS ANTIGOS CITADOS]\n{}",
@@ -1003,6 +1003,11 @@ pub fn assemble(
             compression.push("linha do tempo condensada".into());
             continue;
         }
+        if total > target && total <= soft && timeline_mode == 1 {
+            timeline_mode = 2;
+            compression.push("linha do tempo reduzida".into());
+            continue;
+        }
         if total > soft && level + 1 < ladder.len() && ladder[level + 1].min(available.len()) < take
         {
             level += 1;
@@ -1020,14 +1025,15 @@ pub fn assemble(
             }
             continue;
         }
-        if total > target {
-            if timeline_mode == 1 {
+        if total > soft {
+            if timeline_mode < 2 {
                 timeline_mode = 2;
                 compression.push("linha do tempo reduzida".into());
                 continue;
             }
             if secondary {
                 secondary = false;
+                raw_cap = 2;
                 compression.push("informações secundárias removidas".into());
                 continue;
             }
@@ -1044,6 +1050,10 @@ pub fn assemble(
             if quota > 3 {
                 quota = 3;
                 compression.push("recuperação reduzida para 3 memórias".into());
+                continue;
+            }
+            if raw_cap > 0 && !raw.is_empty() && total > hard {
+                raw_cap = 0;
                 continue;
             }
         }

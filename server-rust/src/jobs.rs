@@ -1192,7 +1192,7 @@ fn compact_excerpt(text: &str, limit: usize) -> String {
 }
 fn compact_extraction_prompt(persona: &str) -> String {
     format!(
-        "Extraia memória narrativa em português do fragmento integral. Responda somente JSON conforme o schema, com todos os campos obrigatórios e listas vazias quando ausentes. No máximo 5 fatos essenciais. Não invente acontecimentos, relações ou conhecimento. A persona {persona} é controlada pelo usuário. Em relationships, forneça objetos com a, b e description para vínculos estabelecidos/alterados. Em open_threads/resolved_threads, liste pendências narrativas curtas. Preserve autor original de citações/imitações: attribution.quote deve ser trecho exato e originalSpeaker/sourceId devem corresponder à proveniência fornecida; comentários fora das aspas são separados. Resuma apenas fatos ocorridos; cenas, personagens, segredos, relações e pendências devem ser suportados pelo texto. Não exponha segredos a quem não sabe."
+        "Extraia memória narrativa em português do fragmento integral. Responda somente JSON conforme o schema, com todos os campos obrigatórios e listas vazias quando ausentes. No máximo 5 fatos essenciais. Preserve literalmente apelidos, codinomes e títulos dados a personagens (registrando quem deu, significado/contexto em facts e o apelido em cast.aliases). Não invente acontecimentos, relações ou conhecimento. A persona {persona} é controlada pelo usuário. Em relationships, forneça objetos com a, b e description para vínculos estabelecidos/alterados. Em open_threads/resolved_threads, liste pendências narrativas curtas. Preserve autor original de citações/imitações: attribution.quote deve ser trecho exato e originalSpeaker/sourceId devem corresponder à proveniência fornecida; comentários fora das aspas são separados. Resuma apenas fatos ocorridos; cenas, personagens, segredos, relações e pendências devem ser suportados pelo texto. Não exponha segredos a quem não sabe."
     )
 }
 
@@ -1311,10 +1311,31 @@ pub fn sanitize_extraction(raw: &Value) -> Result<Value> {
         .take(10)
     {
         if let Some(name) = crate::cast::name(&s(c, "name")) {
-            out["cast"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({"name":name,"description":clean(&c["description"],300)}));
+            let name_key = rules::key(&name);
+            let mut seen_aliases = HashSet::new();
+            let aliases: Vec<String> = c["aliases"]
+                .as_array()
+                .or_else(|| c["apelidos"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|a| crate::cast::clean(&a.replace(['*', '_', '"', '“', '”', '`'], ""), 40))
+                .filter(|a| {
+                    let k = rules::key(a);
+                    rules::utf16_len(a) >= 2
+                        && k != name_key
+                        && !"ele ela eles elas voce eu nos ninguem todos alguem narrador usuario user personagem"
+                            .split_whitespace()
+                            .any(|p| p == k)
+                        && seen_aliases.insert(k)
+                })
+                .take(6)
+                .collect();
+            let mut entry = json!({"name":name,"description":clean(&c["description"],300)});
+            if !aliases.is_empty() {
+                entry["aliases"] = json!(aliases);
+            }
+            out["cast"].as_array_mut().unwrap().push(entry);
         }
     }
     let scene_val = if raw["scene"].is_object() {

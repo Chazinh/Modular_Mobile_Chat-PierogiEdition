@@ -130,6 +130,7 @@ async fn mobile_fixture(dir: &std::path::Path, idle: Duration) -> LocalModels {
         chat_timeout: Duration::from_secs(5),
         mobile: Some(mobile),
         embed_digest: embed_file.digest.clone(),
+        cached_fp: Arc::default(),
     }
 }
 #[tokio::test]

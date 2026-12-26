@@ -86,6 +86,7 @@ pub struct LocalModels {
     chat_timeout: Duration,
     mobile: Option<Arc<Mobile>>,
     embed_digest: Arc<DigestCache>,
+    cached_fp: Arc<std::sync::Mutex<Option<String>>>,
 }
 /// Keeps the mobile inference permit through the complete SSE stream and any style repair.
 pub(crate) struct ChatSession {
@@ -498,6 +499,7 @@ impl LocalModels {
                 chat_timeout: Duration::from_secs(600),
                 mobile,
                 embed_digest,
+                cached_fp: Arc::default(),
             });
         }
         let base_profile = PathBuf::from(
@@ -671,6 +673,7 @@ impl LocalModels {
             client,
             mobile: None,
             embed_digest,
+            cached_fp: Arc::default(),
             chat_timeout: Duration::from_secs(
                 std::env::var("LOCAL_CHAT_TIMEOUT_S")
                     .ok()
@@ -765,10 +768,17 @@ impl LocalModels {
             .as_deref()
             == Some(EMBED.sha256)
     }
-    pub async fn fingerprint(&self) -> String {
-        if self.pinned_embedding().await {
-            return embedding_fingerprint(EMBED.sha256);
+    pub fn warmup(&self) {
+        if self.is_mobile() || self.mock.is_some() || !self.embed_available() {
+            return;
         }
+        let this = self.clone();
+        tokio::spawn(async move {
+            let _ = this.fingerprint().await;
+            let _ = this.embed.ensure().await;
+        });
+    }
+    fn metadata_fingerprint(&self) -> String {
         let metadata = self.embed.model.metadata().ok();
         let size = metadata.as_ref().map(|m| m.len());
         let mtime = metadata
@@ -778,6 +788,26 @@ impl LocalModels {
         rules::hash(
             &json!({"file":self.embed.model,"size":size,"mtime":mtime,"format":2}).to_string(),
         )
+    }
+    /// Non-blocking fingerprint lookup: returns the cached full fingerprint when available,
+    /// falling back to cheap file metadata so a cold SHA-256 never stalls lexical retrieval.
+    pub fn fast_fingerprint(&self) -> String {
+        if let Some(fp) = self.cached_fp.lock().unwrap().clone() {
+            return fp;
+        }
+        if !self.mock.is_some() && self.embed_digest.matches(&self.embed.model, EMBED.sha256) {
+            return embedding_fingerprint(EMBED.sha256);
+        }
+        self.metadata_fingerprint()
+    }
+    pub async fn fingerprint(&self) -> String {
+        let fp = if self.pinned_embedding().await {
+            embedding_fingerprint(EMBED.sha256)
+        } else {
+            self.metadata_fingerprint()
+        };
+        *self.cached_fp.lock().unwrap() = Some(fp.clone());
+        fp
     }
     async fn post(
         &self,
@@ -1026,6 +1056,7 @@ mod lifecycle_tests {
                     chat_timeout: Duration::from_secs(2),
                     mobile: None,
                     embed_digest: Arc::default(),
+                    cached_fp: Arc::default(),
                 };
                 let result = local
                     .post(
@@ -1084,6 +1115,7 @@ mod lifecycle_tests {
                 chat_timeout: Duration::from_secs(2),
                 mobile: None,
                 embed_digest: Arc::default(),
+                cached_fp: Arc::default(),
             };
             let result = local.mobile_budget(&messages, requested, minimum).await;
             server.abort();

@@ -7,6 +7,27 @@ implemented features.
 
 ## Released
 
+### ModularChat 4.3.9: Long-Term Keyword & Nickname Memory Recall Fix, Witness Knowledge Healing & Decoupled Embedding Startup — 2026-12-26
+
+- **Long-term keyword & nickname trigger scanner (`server-rust/src/rules.rs`, `server-rust/src/store/context.rs`)**:
+  - Filtered Portuguese stopwords out of automatic FTS5 `OR` retrieval queries (`rules::fts(..., true)`) so everyday function words no longer match thousands of rows and crowd out rare keywords or nicknames.
+  - Auto-resolved `entityKeys` from active `characters` (`name_key` and `aliases_json`) when callers do not pass explicit `entityKeys`, linking nicknames to their canonical characters.
+  - Added rare-term anchor detection (by document frequency in the conversation corpus) with priority slots in `candidates` and `raw`, a fallback scan over episode-hidden `interaction_notes` and historical `relationships` when no atomic memory matches, and paired-turn context (`user` + `assistant` chunks of the same old interaction) so unextracted nicknames still recover who they refer to.
+- **Witness knowledge persistence & read-time healing (`server-rust/src/store/memory.rs`)**:
+  - Accepted physically present witnesses in `apply_extraction` even when `via` (`heard`/`told`/`received`/`discovered`) has non-verbatim `evidence`, and expanded the 0-knowledge fallback to cover non-`SECRET` public facts (`CHARACTER_FACT`, `PREFERENCE`, `LOCATION`).
+  - Added read-time healing in `knowledge_at` for already-persisted non-`SECRET` memories with 0 knowledge rows using `scene_states.present_json` of their source turn, restoring knowledge for characters who were present while keeping absent characters `unaware` (zero metagaming).
+- **32k context budget preservation (`server-rust/src/context.rs`)**:
+  - Stopped the `target < total <= soft` deadband (`23.6k–27.2k`) from wiping `[TRECHOS ORIGINAIS ANTIGOS CITADOS]` (`raw`) and slashing retrieved memories from 8 to 3 while keeping all 15 recent pairs; `secondary` and `quota` now only reduce after `total > soft` at the floor of the history ladder, preserving at least 2 top raw excerpts unless `total > hard`.
+- **Helium ACP re-triggered recall (`server-rust/src/antigravity.rs`)**:
+  - Kept pinned memories deduplicated session-wide, while dynamic retrieved memories and `[TRECHOS ORIGINAIS ANTIGOS CITADOS]` now use a 3-turn rolling window (`recent_recall_turns`) so long-term facts re-triggered by keywords later in a persistent ACP session are re-delivered cleanly.
+- **Decoupled embedding timeout & background warmup (`server-rust/src/generation.rs`, `server-rust/src/local.rs`, `server-rust/src/main.rs`)**:
+  - Separated the optional embedding call (6 s timeout + non-blocking `fast_fingerprint()`) from `Request::Retrieve` + `context::assemble` (dedicated 12 s timeout), preventing cold `embeddinggemma-300M` startup or vault flush from cancelling lexical long-term retrieval and falling back to `retrievalMethod: "none"`.
+  - Added non-blocking desktop `LocalModels::warmup()` on startup so `embeddinggemma-300M` is ready before the first turn.
+- **Nickname/alias extraction (`server-rust/src/extraction-schema.json`, `server-rust/src/extraction-prompt.txt`, `server-rust/src/jobs.rs`)**:
+  - Added optional `cast[].aliases` to the extraction schema and sanitizer, and instructed extraction prompts to preserve coined nicknames, codewords, and titles verbatim with their origin context.
+- **Automated regression tests (`server-rust/tests/regression_long_term_nickname_recall.rs`, `server-rust/src/antigravity.rs`)**:
+  - Added end-to-end Rust tests covering 90-message nickname recall in a crowded corpus with present/absent epistemic isolation and legacy 0-knowledge healing, unextracted nickname paired-turn recall inside the `target..soft` budget deadband, lexical fallback under hanging embeddings, and ACP re-delivery after >3 turns.
+
 ### ModularChat 4.3.8: Gemini Helium Token Optimization, Antigravity CLI Backend, Colab Gemma 4 Launcher & Model Catalog Cleanup — 2026-12-25
 
 - **Gemini Helium token optimization (`server-rust/src/antigravity.rs`, `server-rust/src/generation.rs`, `server-rust/src/context.rs`, `server-rust/src/style_policy.rs`, `server-rust/src/core-prompt.example.txt`)**:

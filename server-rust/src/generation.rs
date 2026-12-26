@@ -573,24 +573,50 @@ impl Manager {
         backend: crate::providers::SelectedBackend,
     ) {
         let query = s(&data["current"], "userText");
-        let enrich = async {
-            let vector = if !matches!(backend, crate::providers::SelectedBackend::Local)
-                && self.local.embed_available()
-            {
-                tokio::time::timeout(Duration::from_secs(4), self.local.embed_text(&query, true))
-                    .await
-                    .ok()
-                    .and_then(std::result::Result::ok)
-            } else {
-                None
+        let (vector, emb_model) = if !matches!(backend, crate::providers::SelectedBackend::Local)
+            && self.local.embed_available()
+        {
+            let emb_fut = async {
+                let fp = self.local.fingerprint().await;
+                let vec = self.local.embed_text(&query, true).await.ok();
+                (vec, fp)
             };
-            let retrieval=self.store.call(Request::Retrieve(json!({"convId":g.conv,"queryText":query,"queryVec":vector,"embeddingModel":self.local.fingerprint().await,"beforeSeq":data["beforeSeq"],"windowStartSeq":context::retrieval_window_start_for_plan(&data, &plan),"limit":24}))).await?;
-            context::assemble(&data, &retrieval, &g.mode, &plan, calibration)
+            tokio::select! {
+                biased;
+                _ = g.cancelled() => (None, String::new()),
+                res = tokio::time::timeout(Duration::from_secs(6), emb_fut) => {
+                    match res {
+                        Ok((vec, fp)) => (vec, fp),
+                        Err(_) => (None, self.local.fast_fingerprint()),
+                    }
+                }
+            }
+        } else {
+            (None, self.local.fast_fingerprint())
         };
-        let enriched = tokio::select! {
-            biased;
-            _ = g.cancelled() => None,
-            v = tokio::time::timeout(Duration::from_secs(6), enrich) => Some(v),
+        let enriched = if g.is_cancelled() {
+            None
+        } else {
+            let retrieve_fut = async {
+                let retrieval = self
+                    .store
+                    .call(Request::Retrieve(json!({
+                        "convId": g.conv,
+                        "queryText": query,
+                        "queryVec": vector,
+                        "embeddingModel": emb_model,
+                        "beforeSeq": data["beforeSeq"],
+                        "windowStartSeq": context::retrieval_window_start_for_plan(&data, &plan),
+                        "limit": 24
+                    })))
+                    .await?;
+                context::assemble(&data, &retrieval, &g.mode, &plan, calibration)
+            };
+            tokio::select! {
+                biased;
+                _ = g.cancelled() => None,
+                v = tokio::time::timeout(Duration::from_secs(12), retrieve_fut) => Some(v),
+            }
         };
         if let Some(Ok(Ok(full))) = enriched {
             ctx = full;
