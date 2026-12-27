@@ -1173,7 +1173,7 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
             <button
               onClick={() => onSend(value)}
               disabled={!value.trim() || busy || offline || value.length > maxChars}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accentPurple text-white transition-[transform,opacity] active:scale-90 disabled:opacity-30 mb-0.5"
+              className="relative before:absolute before:-inset-1 before:content-[''] inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accentPurple text-white transition-[transform,opacity] active:scale-90 disabled:opacity-30 mb-0.5"
               aria-label={tr("Enviar")}
             >
               <SendHorizontal size={20} />

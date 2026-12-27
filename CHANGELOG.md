@@ -7,6 +7,12 @@ implemented features.
 
 ## Released
 
+### ModularChat 4.3.10: Larger Send Button Touch Target — 2026-12-27
+
+- **Send button hitbox (`client/src/components/ChatView.jsx`)**:
+  - Enlarged the composer send button touch target from 36×36 px to 44×44 px (~22%) with an invisible `before:-inset-1` pseudo-element, so taps near the button no longer fall through and close the chat. The visual size of the button is unchanged.
+  - UI-only change, not device-tested; no automated UI test infrastructure exists in the client.
+
 ### ModularChat 4.3.9: Long-Term Keyword & Nickname Memory Recall Fix, Witness Knowledge Healing & Decoupled Embedding Startup — 2026-12-26
 
 - **Long-term keyword & nickname trigger scanner (`server-rust/src/rules.rs`, `server-rust/src/store/context.rs`)**:
