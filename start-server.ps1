@@ -28,6 +28,55 @@ if ($Sandbox -and $Production) { throw 'Choose either -Production or -Sandbox.' 
 if ($Lan -and $Loopback) { throw 'Choose either -Lan or -Loopback.' }
 if ($ResetSandbox -and -not $Sandbox) { throw '-ResetSandbox requires -Sandbox; the main vault is never discarded.' }
 
+function Find-MsvcDevCmd {
+  param(
+    [string[]]$VsRoots = @()
+  )
+  $existingLinker = Get-Command 'link.exe' -ErrorAction SilentlyContinue
+  if ($existingLinker -and $existingLinker.Source -match '\\VC\\Tools\\MSVC\\') { return $null }
+
+  $roots = [System.Collections.Generic.List[string]]::new()
+  if ($VsRoots.Count -gt 0) {
+    foreach ($r in $VsRoots) { if ($r) { $roots.Add($r) } }
+  } else {
+    $vswhere = if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe' } else { $null }
+    if ($vswhere -and (Test-Path -LiteralPath $vswhere)) {
+      try {
+        foreach ($line in (& $vswhere -all -products * -property installationPath 2>$null)) {
+          $p = "$line".Trim()
+          if ($p -and -not $roots.Contains($p)) { $roots.Add($p) }
+        }
+      } catch { }
+    }
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+      if (-not $pf) { continue }
+      $vsBase = Join-Path $pf 'Microsoft Visual Studio'
+      if (Test-Path -LiteralPath $vsBase) {
+        foreach ($dir in (Get-ChildItem -LiteralPath $vsBase -Directory -ErrorAction SilentlyContinue)) {
+          foreach ($ed in (Get-ChildItem -LiteralPath $dir.FullName -Directory -ErrorAction SilentlyContinue)) {
+            if (-not $roots.Contains($ed.FullName)) { $roots.Add($ed.FullName) }
+          }
+        }
+      }
+    }
+  }
+
+  foreach ($root in $roots) {
+    $vsDevCmd = Join-Path $root 'Common7\Tools\VsDevCmd.bat'
+    $msvcDir = Join-Path $root 'VC\Tools\MSVC'
+    if (-not (Test-Path -LiteralPath $vsDevCmd) -or -not (Test-Path -LiteralPath $msvcDir)) { continue }
+    $versions = Get-ChildItem -LiteralPath $msvcDir -Directory -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -match '^\d+\.\d+' } |
+      Sort-Object { try { [version]$_.Name } catch { [version]'0.0' } } -Descending
+    foreach ($ver in $versions) {
+      if (Test-Path -LiteralPath (Join-Path $ver.FullName 'bin\Hostx64\x64\link.exe')) {
+        return [pscustomobject]@{ VsDevCmd = $vsDevCmd; Version = $ver.Name }
+      }
+    }
+  }
+  return $null
+}
+
 function Test-ServerBuildStale([string]$BuildPath, [string]$ProjectRoot) {
   if (-not (Test-Path -LiteralPath $BuildPath)) { return $true }
   $buildTime = (Get-Item -LiteralPath $BuildPath).LastWriteTimeUtc
@@ -197,8 +246,16 @@ if ($Exe) { $server = (Resolve-Path -LiteralPath $Exe).Path } else {
     Write-Host "Server binary missing or older than Rust sources. Building server in release mode..."
     Push-Location $PSScriptRoot
     try {
-      & cargo build --release --manifest-path (Join-Path $PSScriptRoot 'server-rust\Cargo.toml')
-      if ($LASTEXITCODE -ne 0) { throw "Cargo build failed with exit code $LASTEXITCODE" }
+      $manifestPath = Join-Path $PSScriptRoot 'server-rust\Cargo.toml'
+      $msvc = Find-MsvcDevCmd
+      if ($msvc) {
+        Write-Host "Using MSVC toolset $($msvc.Version) via VsDevCmd.bat..."
+        $buildProc = Start-Process -FilePath 'cmd.exe' -ArgumentList "/d /c `"`"$($msvc.VsDevCmd)`" -arch=x64 -host_arch=x64 -vcvars_ver=$($msvc.Version) >nul && cargo build --release --manifest-path `"$manifestPath`"`"" -NoNewWindow -Wait -PassThru
+        if ($buildProc.ExitCode -ne 0) { throw "Cargo build failed with exit code $($buildProc.ExitCode)" }
+      } else {
+        & cargo build --release --manifest-path $manifestPath
+        if ($LASTEXITCODE -ne 0) { throw "Cargo build failed with exit code $LASTEXITCODE" }
+      }
     } finally {
       Pop-Location
     }

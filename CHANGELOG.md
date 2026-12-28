@@ -7,6 +7,14 @@ implemented features.
 
 ## Released
 
+### ModularChat 4.3.11: Automatic MSVC Toolset Fallback in Windows Server Launcher — 2026-12-27
+
+- **Windows MSVC toolset auto-detection (`start-server.ps1`)**:
+  - Added `Find-MsvcDevCmd` so `start-server.ps1` detects when MSVC's `link.exe` is not on `PATH` (ignoring non-MSVC `link.exe` binaries such as Git's) and scans installed Visual Studio `VC\Tools\MSVC` directories in descending version order, skipping incomplete stub folders (e.g. `14.51.36231` containing only `Auxiliary`) to select the newest complete toolset with `bin\Hostx64\x64\link.exe`.
+  - Runs `cargo build --release` inside `VsDevCmd.bat -arch=x64 -host_arch=x64 -vcvars_ver=<version>` when a fallback toolset is resolved, preventing `linker link.exe not found` build failures on launcher startup (including option `[3]`).
+- **Automated regression tests (`tests/start-server-msvc.ps1`, `tests/start-server-msvc.test.js`)**:
+  - Added PowerShell/Node regression tests verifying stub-folder skipping, Git `link.exe` false-positive immunity, no-op when MSVC `link.exe` is already on `PATH`, and `$null` fallback when no complete toolset is installed.
+
 ### ModularChat 4.3.10: Larger Send Button Touch Target — 2026-12-27
 
 - **Send button hitbox (`client/src/components/ChatView.jsx`)**:
