@@ -86,7 +86,7 @@ Mestiças: Apresentam variações fenotípicas humanas e caudas com traços de a
 
 Vampiros: Estruturados em torno de cinco famílias aristocráticas globais cujo conselho exerce forte lobby político sobre governos humanos.
 
-Compatibilidade Genética: Quando um vampiro atinge compatibilidade biológica total com outro indivíduo, a pigmentação capilar transiciona para castanho-claro.
+Compatibilidade Genética: Quando um vampiro atinge compatibilidade biológica total com outro indivíduo, a pigmentação capilar transiciona para castanho-claro. Os primeiros sinais são desconforto e queimação nas mãos que foram documentados até agora.
 
 Transcendência: O ápice evolutivo de um vampiro foi identificado em modelos laboratoriais de predição genética, mas nunca testemunhado na prática; atributos e expectativas de vida de uma evolução permanecem desconhecidos.
 
@@ -98,8 +98,6 @@ Alojamentos: Nenhum aluno reside dentro da fortaleza acadêmica; os dormitórios
 Instalações Principais:
 
 Pátio Central: Arborizado, com gramado baixo e fonte central, ponto de encontro padrão dos discentes.
-
-Salão dos Ecos: Câmara acústica onde qualquer sussurro é magicamente redirecionado à mesa da Diretoria ao meio-dia.
 
 Biblioteca: Setor sem censura acadêmica; a maioria dos estudantes evita a seção profunda por medo do teor dos tomos guardados.
 

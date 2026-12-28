@@ -432,9 +432,10 @@ export const api = {
   selectVersion: (chatId, messageId, versionId) => request('POST', `/api/chats/${chatId}/messages/${messageId}/versions/${versionId}/select`),
   activateBranch: (chatId, interactionId) => request('POST', `/api/chats/${chatId}/branches/activate`, { interactionId }),
   resolveFlag: (chatId, flagId, action) => request('POST', `/api/chats/${chatId}/flags/${flagId}/resolve`, { action }),
-  stopGeneration: (chatId, genId) => {
+  stopGeneration: (chatId, genId = 'active', body = undefined) => {
     const pending = api.getPending(chatId);
-    return request('POST', `/api/chats/${chatId}/generations/${genId}/stop`, undefined, { origin: originTarget(pending) });
+    const targetId = encodeURIComponent(genId || 'active');
+    return request('POST', `/api/chats/${chatId}/generations/${targetId}/stop`, body, { origin: originTarget(pending) });
   },
   async queryOperation(chatId, pending = api.getPending(chatId)) {
     if (!originTarget(pending)) throw new ApiError('O envio pendente não registra a origem; preserve-o para revisão.', 409, { code: 'UNKNOWN_ORIGIN' });

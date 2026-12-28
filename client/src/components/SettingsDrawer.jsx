@@ -7,6 +7,7 @@ import { DEFAULT_PRESETS } from '../default-presets.js';
 import { notifyProviderCatalog } from '../provider-catalog.js';
 import { useLayer } from '../nav.js';
 import { Avatar, fileToAvatar } from '../ui.jsx';
+import { clampPreferredPairs, createDebouncedSaver } from '../ui-helpers.js';
 import { VerdictDot } from './ChatView.jsx';
 import StyleForm from './StyleForm.jsx';
 import PersonaManager from './PersonaManager.jsx';
@@ -55,11 +56,27 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
   const [page, setPage] = useState(null); // null | model | name | persona | prompt | history | context | style
   const [gs, setGs] = useState(() => api.peekGlobalSettings()); // global settings (summary on the "Style and limits" row)
   const [temp, setTemp] = useState(chat.temperature ?? 0.8);
+  const [pairs, setPairs] = useState(() => chat.settings?.context?.preferredPairs ?? 15);
   const [error, setError] = useState('');
   const [thinkingSaving, setThinkingSaving] = useState(false);
   const [personaOpen, setPersonaOpen] = useState(false);
   const fileRef = useRef(null);
-  const tempTimer = useRef(null);
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  const saveRef = useRef(null);
+  const tempSaverRef = useRef(null);
+  if (!tempSaverRef.current) {
+    tempSaverRef.current = createDebouncedSaver((value) => {
+      saveRef.current?.({ temperature: value });
+    }, 400);
+  }
+  const pairsSaverRef = useRef(null);
+  if (!pairsSaverRef.current) {
+    pairsSaverRef.current = createDebouncedSaver((value) => {
+      const c = chatRef.current;
+      saveRef.current?.({ settings: { context: { ...(c.settings?.context || {}), preferredPairs: value } } });
+    }, 400);
+  }
   const rootRef = useRef(null);
   const panelRef = useRef(null);
   const scrimRef = useRef(null);
@@ -91,10 +108,17 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
     motionRef.current?.stagger?.release();
   }, [page]);
 
-  const close = () => (motionRef.current ? motionRef.current.close() : onClose());
+  const close = () => {
+    flushPendingSaves();
+    if (motionRef.current) motionRef.current.close();
+    else onClose();
+  };
   usePanelDrag(rootRef, motionRef, { axis: 'x', enabled: !personaOpen });
 
-  useLayer(page !== null, () => setPage(null));
+  useLayer(page !== null, () => {
+    flushPendingSaves();
+    setPage(null);
+  });
 
   const effectivePresets = presets?.presets?.length ? presets : mergeWithDefaults(publicPresets(presets)) || publicPresets(DEFAULT_PRESETS);
   const preset = effectivePresets?.presets?.find((p) => p.id === chat.presetId)
@@ -105,7 +129,7 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
   async function save(patch) {
     setError('');
     try {
-      const updated = await api.updateChat(chat.id, patch);
+      const updated = await api.updateChat(chatRef.current.id, patch);
       onSaved(updated);
       return updated;
     } catch (e) {
@@ -113,12 +137,37 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
       return null;
     }
   }
+  saveRef.current = save;
+
+  function flushPairs() {
+    pairsSaverRef.current.flush();
+  }
+
+  function flushPendingSaves() {
+    pairsSaverRef.current.flush();
+    tempSaverRef.current.flush();
+  }
 
   function changeTemp(v) {
     setTemp(v);
-    clearTimeout(tempTimer.current);
-    tempTimer.current = setTimeout(() => save({ temperature: v }), 400);
+    tempSaverRef.current.schedule(v);
   }
+
+  function changePairs(v) {
+    const next = clampPreferredPairs(v);
+    setPairs(next);
+    pairsSaverRef.current.schedule(next);
+  }
+
+  useEffect(() => {
+    if (!pairsSaverRef.current.isDirty()) setPairs(chat.settings?.context?.preferredPairs ?? 15);
+  }, [chat.id, chat.settings?.context?.preferredPairs]);
+
+  useEffect(() => {
+    if (!tempSaverRef.current.isDirty()) setTemp(chat.temperature ?? 0.8);
+  }, [chat.id, chat.temperature]);
+
+  useEffect(() => () => flushPendingSaves(), []);
 
   async function clearHistory() {
     if (!await confirm(tr("Apagar TODO o histórico desta conversa? Fica na lixeira por 30 dias e a memória derivada é invalidada."))) return;
@@ -160,7 +209,7 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
     api.globalSettingsCached().then((r) => setGs(r.settings)).catch(() => {});
   }, []);
 
-  const ctxPairs = chat.settings?.context?.preferredPairs ?? 15;
+  const ctxPairs = pairs;
 
   return (
     <div ref={rootRef} className="mc-drawer">
@@ -231,7 +280,7 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
         )}
         {page === 'prompt' && <PromptPage chat={chat} onBack={() => setPage(null)} onSaved={onSaved} onClosePage={() => setPage(null)} />}
         {page === 'context' && (
-          <SubPage title={tr("Contexto enviado ao modelo")} onBack={() => setPage(null)}>
+          <SubPage title={tr("Contexto enviado ao modelo")} onBack={() => { flushPairs(); setPage(null); }}>
             <div className="mc-bubble mx-[10px] space-y-3 rounded-[26px] px-4 py-4 text-sm text-textMuted">
               <p>{tr("\n                A conversa inteira fica guardada no servidor de origem (PC ou aparelho). A cada resposta o modelo recebe: regras, personalização, persona, cena atual, quem sabe o quê, threads, até 8 memórias relevantes e os últimos ")}<b className="text-white">{ctxPairs}</b>{tr(" pares completos (~{0} msgs).\n              ", [ctxPairs * 2])}</p>
               <label className="block">
@@ -241,7 +290,7 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
                 </span>
                 <input
                   type="range" min="8" max="50" step="1" value={ctxPairs}
-                  onChange={(e) => save({ settings: { context: { ...(chat.settings?.context || {}), preferredPairs: Number(e.target.value) } } })}
+                  onChange={(e) => changePairs(e.target.value)}
                   className="w-full accent-[#7c3aed]"
                 />
               </label>

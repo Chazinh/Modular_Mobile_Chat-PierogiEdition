@@ -637,8 +637,15 @@ impl Runner {
             };
             let prompt = if backend.compact() {
                 format!(
-                    "PERSONA: {}\nCONTEXTO PARCIAL (não são fontes de citações):\nCENA: {}\nFATOS: {}\nHISTÓRICO: {}\n{}\nTEXTO DO TURNO (fragmento integral):\n{text}",
+                    "PERSONA: {}\nCONTEXTO PARCIAL (não são fontes de citações):\nELENCO: {}\nCENA: {}\nFATOS: {}\nHISTÓRICO: {}\n{}\nTEXTO DO TURNO (fragmento integral):\n{text}",
                     input["conv"]["persona"],
+                    compact_excerpt(
+                        &crate::memory_prompt::cast_summary(
+                            &input["cast"],
+                            &s(&input["conv"], "persona")
+                        ),
+                        300
+                    ),
                     compact_excerpt(&scene.to_string(), 300),
                     compact_excerpt(&related.to_string(), 300),
                     tail(&s(&input, "previous"), 400),
@@ -1192,7 +1199,7 @@ fn compact_excerpt(text: &str, limit: usize) -> String {
 }
 fn compact_extraction_prompt(persona: &str) -> String {
     format!(
-        "Extraia memória narrativa em português do fragmento integral. Responda somente JSON conforme o schema, com todos os campos obrigatórios e listas vazias quando ausentes. No máximo 5 fatos essenciais. Preserve literalmente apelidos, codinomes e títulos dados a personagens (registrando quem deu, significado/contexto em facts e o apelido em cast.aliases). Não invente acontecimentos, relações ou conhecimento. A persona {persona} é controlada pelo usuário. Em relationships, forneça objetos com a, b e description para vínculos estabelecidos/alterados. Em open_threads/resolved_threads, liste pendências narrativas curtas. Preserve autor original de citações/imitações: attribution.quote deve ser trecho exato e originalSpeaker/sourceId devem corresponder à proveniência fornecida; comentários fora das aspas são separados. Resuma apenas fatos ocorridos; cenas, personagens, segredos, relações e pendências devem ser suportados pelo texto. Não exponha segredos a quem não sabe."
+        "Extraia memória narrativa em português do fragmento integral. Responda somente JSON conforme o schema, com todos os campos obrigatórios e listas vazias quando ausentes. No máximo 5 fatos essenciais. Em cast, inclua SOMENTE personagens NOVOS introduzidos neste turno ou já existentes em ELENCO apenas quando ganharem novo apelido/codinome/título (envie description=\"\" nesse caso); NUNCA altere papel, gênero ou parentesco já definidos em ELENCO. Preserve literalmente apelidos, codinomes e títulos dados a personagens (registrando quem deu, significado/contexto em facts e o apelido em cast.aliases). Não invente acontecimentos, relações ou conhecimento; vocativos afetivos (\"meu filho\", \"irmão\", \"tia\") não criam parentesco real. A persona {persona} é controlada pelo usuário. Em relationships, forneça objetos com a, b e description para vínculos estabelecidos/alterados sem contradizer parentescos existentes. Em open_threads/resolved_threads, liste pendências narrativas curtas. Preserve autor original de citações/imitações: attribution.quote deve ser trecho exato e originalSpeaker/sourceId devem corresponder à proveniência fornecida; comentários fora das aspas são separados. Resuma apenas fatos ocorridos; cenas, personagens, segredos, relações e pendências devem ser suportados pelo texto. Não exponha segredos a quem não sabe."
     )
 }
 

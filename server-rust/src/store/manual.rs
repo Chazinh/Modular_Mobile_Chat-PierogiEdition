@@ -145,15 +145,46 @@ impl Database {
                 .filter(|k| ["main", "npc", "user"].contains(k))
                 .unwrap_or(old["kind"].as_str().unwrap_or("npc"))
         };
-        let description =
-            if n(&old, "confirmed") != 0 && p["source"].as_str().is_some_and(|s| s != "manual") {
-                s(&old, "description")
+        let incoming_source = p["source"].as_str().unwrap_or("manual");
+        let is_manual_edit = p["id"].is_string() || incoming_source == "manual";
+        let old_desc = s(&old, "description");
+        let new_desc = p["description"].as_str().unwrap_or_default().trim();
+        let same_intro_turn = !old.is_null()
+            && !p["firstInteractionId"].is_null()
+            && old["first_interaction_id"] == p["firstInteractionId"];
+        let description = if is_manual_edit {
+            p["description"]
+                .as_str()
+                .unwrap_or(old_desc.as_str())
+                .to_owned()
+        } else if n(&old, "confirmed") != 0 {
+            old_desc
+        } else if incoming_source == "card" {
+            if !new_desc.is_empty() {
+                new_desc.to_owned()
             } else {
-                p["description"]
-                    .as_str()
-                    .unwrap_or(old["description"].as_str().unwrap_or_default())
-                    .to_owned()
-            };
+                old_desc
+            }
+        } else if old.is_null()
+            || old_desc.trim().is_empty()
+            || (same_intro_turn && !new_desc.is_empty())
+        {
+            new_desc.to_owned()
+        } else {
+            old_desc
+        };
+        let effective_source = if old.is_null() {
+            incoming_source.to_owned()
+        } else if incoming_source == "card"
+            && old["source"] == "narrative"
+            && n(&old, "confirmed") == 0
+        {
+            "card".to_owned()
+        } else if is_manual_edit && old["kind"] == "user" {
+            "manual".to_owned()
+        } else {
+            old["source"].as_str().unwrap_or(incoming_source).to_owned()
+        };
         let mut aliases = parsed(&old, "aliases_json", json!([]))
             .as_array()
             .cloned()
@@ -183,8 +214,8 @@ impl Database {
         {
             return Err(Error::new(422, "Avatar grande demais."));
         }
-        self.exec("INSERT INTO characters(id,conv_id,name,name_key,aliases_json,description,kind,avatar,source,confirmed,active,first_interaction_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,name_key=excluded.name_key,aliases_json=excluded.aliases_json,description=excluded.description,kind=excluded.kind,avatar=excluded.avatar,confirmed=excluded.confirmed,active=excluded.active,updated_at=excluded.updated_at",&[
-            json!(cid),json!(c),json!(if !old.is_null()&&!p["id"].is_string(){s(&old,"name")}else{name.to_owned()}),json!(if !old.is_null()&&!p["id"].is_string(){s(&old,"name_key")}else{key}),json!(json!(aliases).to_string()),json!(rules::clip(&description,600)),json!(kind),avatar.clone(),json!(p["source"].as_str().unwrap_or("manual")),json!(p["confirmed"].as_bool().unwrap_or(n(&old,"confirmed")!=0)),json!(p["active"].as_bool().unwrap_or(old.is_null()||n(&old,"active")!=0)),p["firstInteractionId"].clone(),json!(old["created_at"].as_str().unwrap_or(&now())),json!(now())])?;
+        self.exec("INSERT INTO characters(id,conv_id,name,name_key,aliases_json,description,kind,avatar,source,confirmed,active,first_interaction_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,name_key=excluded.name_key,aliases_json=excluded.aliases_json,description=excluded.description,kind=excluded.kind,avatar=excluded.avatar,source=excluded.source,confirmed=excluded.confirmed,active=excluded.active,first_interaction_id=COALESCE(characters.first_interaction_id,excluded.first_interaction_id),updated_at=excluded.updated_at",&[
+            json!(cid),json!(c),json!(if !old.is_null()&&!p["id"].is_string(){s(&old,"name")}else{name.to_owned()}),json!(if !old.is_null()&&!p["id"].is_string(){s(&old,"name_key")}else{key}),json!(json!(aliases).to_string()),json!(rules::clip(&description,600)),json!(kind),avatar.clone(),json!(effective_source),json!(p["confirmed"].as_bool().unwrap_or(n(&old,"confirmed")!=0)),json!(p["active"].as_bool().unwrap_or(old.is_null()||n(&old,"active")!=0)),p["firstInteractionId"].clone(),json!(old["created_at"].as_str().unwrap_or(&now())),json!(now())])?;
         Ok(cast_view(&self.one(
             "SELECT * FROM characters WHERE id=?",
             &[json!(cid)],

@@ -141,7 +141,11 @@ impl Database {
         let mut current = if pending {
             json!({"interactionId":null,"seq":cutoff,"userText":p["pendingUserText"],"priorParts":[]})
         } else if let Some(pair) = current_id.as_ref().and_then(|id| by_id.get(id)) {
-            let mut parts = pair["parts"].as_array().cloned().unwrap_or_default();
+            let mut parts = if p["overrideUserText"].is_string() {
+                Vec::new()
+            } else {
+                pair["parts"].as_array().cloned().unwrap_or_default()
+            };
             if p["dropLastPart"] == true {
                 parts.pop();
             }

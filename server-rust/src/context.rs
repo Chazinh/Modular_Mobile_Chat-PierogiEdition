@@ -865,6 +865,31 @@ pub fn assemble(
                     .join("\n")
             ));
         }
+        let cast_entries: Vec<String> = array(&data["cast"])
+            .iter()
+            .filter(|c| {
+                c["active"] != false
+                    && c["kind"] != "user"
+                    && rules::key(&s(c, "name")) != persona_key
+                    && !s(c, "description").trim().is_empty()
+                    && (c["source"] != "card" || c["confirmed"] == true)
+            })
+            .take(if secondary { 16 } else { 8 })
+            .map(|c| {
+                let aliases = text_list(&c["aliases"]);
+                if aliases.is_empty() {
+                    format!("- {}: {}", s(c, "name"), s(c, "description"))
+                } else {
+                    format!("- {} ({}): {}", s(c, "name"), aliases, s(c, "description"))
+                }
+            })
+            .collect();
+        if !cast_entries.is_empty() {
+            live.push(format!(
+                "[ELENCO CONHECIDO — identidades e papéis estabelecidos]\n{}",
+                cast_entries.join("\n")
+            ));
+        }
         let rels = array(&data["relationships"]);
         if !rels.is_empty() {
             live.push(format!(

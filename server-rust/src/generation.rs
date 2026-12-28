@@ -11,7 +11,7 @@ use crate::{
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
@@ -217,6 +217,7 @@ pub struct Manager {
     pub jobs: Arc<Notify>,
     pub locks: Locks,
     active: Arc<Mutex<HashMap<String, Arc<Generation>>>>,
+    cancelled_ops: Arc<Mutex<VecDeque<(String, String)>>>,
     start_gate: Arc<Mutex<()>>,
     shutting_down: watch::Sender<bool>,
     _shutting_down_keepalive: watch::Receiver<bool>,
@@ -258,6 +259,7 @@ impl Manager {
             jobs,
             locks: Locks::default(),
             active: Arc::default(),
+            cancelled_ops: Arc::default(),
             start_gate: Arc::default(),
             shutting_down,
             _shutting_down_keepalive,
@@ -310,6 +312,22 @@ impl Manager {
         }
         Ok(())
     }
+    async fn mark_op_cancelled(&self, conv: &str, op_id: &str) {
+        let mut ops = self.cancelled_ops.lock().await;
+        if !ops.iter().any(|(c, o)| c == conv && o == op_id) {
+            if ops.len() >= 64 {
+                ops.pop_front();
+            }
+            ops.push_back((conv.to_owned(), op_id.to_owned()));
+        }
+    }
+    async fn is_op_cancelled(&self, conv: &str, op_id: Option<&str>) -> bool {
+        let Some(op) = op_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let ops = self.cancelled_ops.lock().await;
+        ops.iter().any(|(c, o)| c == conv && o == op)
+    }
     pub async fn start(&self, mut req: TurnRequest) -> Result<(Arc<Generation>, bool)> {
         let _gate = self.start_gate.lock().await;
         if *self.shutting_down.borrow() {
@@ -317,6 +335,12 @@ impl Manager {
         }
         let conv_lock = self.locks.get(&req.conv_id).await;
         let _conv_guard = conv_lock.lock().await;
+        if self
+            .is_op_cancelled(&req.conv_id, req.op_id.as_deref())
+            .await
+        {
+            return Err(Error::new(499, "Geração cancelada.").extra("code", "GENERATION_CANCELLED"));
+        }
         if let Some(op) = req.op_id.as_ref().filter(|s| !s.is_empty()) {
             let old = self
                 .store
@@ -519,6 +543,12 @@ impl Manager {
         req.request = json!({"controls":plan.controls,"capacity":plan.capacity,"length":length,"presetVersion":presets::PRESET_VERSION,"systemMode":plan.system_mode});
         if *self.shutting_down.borrow() {
             return Err(Error::new(503, "Servidor em encerramento."));
+        }
+        if self
+            .is_op_cancelled(&req.conv_id, req.op_id.as_deref())
+            .await
+        {
+            return Err(Error::new(499, "Geração cancelada.").extra("code", "GENERATION_CANCELLED"));
         }
         let begin = self.store.call(Request::BeginTurn(req)).await?;
         // No SetContext here: `run` always stores the (possibly enriched) report moments later, and nothing reads
@@ -1019,9 +1049,22 @@ impl Manager {
             }
             Ok::<(), Error>(())
         };
+        let is_antigravity_backend =
+            matches!(backend, crate::providers::SelectedBackend::Antigravity { .. });
         let result = if g.is_cancelled() {
             drop(consume);
             Ok(())
+        } else if is_antigravity_backend {
+            // Let Antigravity stream_turn observe cancel_rx so it sends session/cancel and
+            // clears stale ACP session state; enforce a 2s safety deadline after cancel.
+            tokio::select! {
+                biased;
+                v = consume => v,
+                _ = async {
+                    g.cancelled().await;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                } => Ok(()),
+            }
         } else {
             tokio::select! {
                 biased;
@@ -1076,8 +1119,13 @@ impl Manager {
         let pct = global_settings["dialoguePct"]
             .as_f64()
             .unwrap_or(65.0);
-        let before = style_policy::assess_settings(&visible, size, pct, &global_settings);
-        let mut style_report = json!({"attempted":false,"before":before,"after":before});
+        let (before, mut style_report) = if stopped {
+            (Value::Null, json!({"attempted":false}))
+        } else {
+            let b = style_policy::assess_settings(&visible, size, pct, &global_settings);
+            let r = json!({"attempted":false,"before":b,"after":b});
+            (b, r)
+        };
         let server_capped = capped && !matches!(finish.as_deref(), Some("length" | "max_tokens"));
         let needs_style_repair =
             if matches!(backend, crate::providers::SelectedBackend::Antigravity { .. }) {
@@ -1231,8 +1279,7 @@ impl Manager {
             }
         }
         let usage = json!({"input":measured["prompt_tokens"].as_u64().unwrap_or(ctx.report["tokens"]["total"].as_u64().unwrap_or(0)),"output":measured["completion_tokens"].as_u64().unwrap_or(rules::estimate(&visible) as u64),
-            "reasoning":measured.pointer("/completion_tokens_details/reasoning_tokens").cloned().unwrap_or(if reasoning>0{json!((reasoning as f64/3.6).ceil())}else{Value::Null}),
-            "method":{"input":if measured["prompt_tokens"].is_number(){"measured"}else{"estimated"},"output":if measured["completion_tokens"].is_number(){"measured"}else{"estimated"},"reasoning":if reasoning>0{"estimated"}else{"unknown"}},
+            "method":{"input":if measured["prompt_tokens"].is_number(){"measured"}else{"estimated"},"output":if measured["completion_tokens"].is_number(){"measured"}else{"estimated"}},
             "visibleEstimate":rules::estimate(&visible),"finish":finish,"reasoningHidden":reasoning>0||filter.hidden>0,"style":style_report,"length":plan.controls["length"]});
         if !matches!(backend, crate::providers::SelectedBackend::Antigravity { .. })
             && let Some(input) = measured["prompt_tokens"].as_u64()
@@ -1394,8 +1441,34 @@ impl Manager {
         let _ = g.wake.send(());
         capped
     }
-    pub async fn stop(&self, conv: &str, id: &str) -> Result<Value> {
-        let g = if let Some(g) = self.get(conv, Some(id)).await {
+    pub async fn stop(&self, conv: &str, id: &str, op_id: Option<&str>) -> Result<Value> {
+        if let Some(op) = op_id.map(str::trim).filter(|s| !s.is_empty()) {
+            self.mark_op_cancelled(conv, op).await;
+        }
+        let g = if id == "active" {
+            if let Some(g) = self.get(conv, None).await {
+                g
+            } else if let Some(op) = op_id.map(str::trim).filter(|s| !s.is_empty()) {
+                let old = self
+                    .store
+                    .call(Request::GenerationByOp {
+                        conv_id: conv.into(),
+                        op_id: op.into(),
+                    })
+                    .await?;
+                if let Some(gid) = old["generationId"].as_str().filter(|s| !s.is_empty()) {
+                    if let Some(g) = self.get(conv, Some(gid)).await {
+                        g
+                    } else {
+                        return Ok(json!({"ok":true,"already":true}));
+                    }
+                } else {
+                    return Ok(json!({"ok":true,"already":true}));
+                }
+            } else {
+                return Ok(json!({"ok":true,"already":true}));
+            }
+        } else if let Some(g) = self.get(conv, Some(id)).await {
             g
         } else {
             // A finalized generation is no longer retained by the supervisor. Stop
@@ -1444,7 +1517,7 @@ impl Manager {
         }
         drop(_start_guard);
         for g in jobs {
-            let _ = self.stop(&g.conv, &g.id).await;
+            let _ = self.stop(&g.conv, &g.id, None).await;
         }
     }
     pub async fn persisted(&self, conv: &str, id: &str) -> Result<Arc<Generation>> {

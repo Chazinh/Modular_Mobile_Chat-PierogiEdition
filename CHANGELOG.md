@@ -7,6 +7,29 @@ implemented features.
 
 ## Released
 
+### ModularChat 4.3.12: Cast Lifecycle & Kinship Lock, 6 GB VRAM Local Memory Model, Context Slider Debounce & Instant Stop/Edit — 2026-12-28
+
+- **Cast lifecycle cleanup on history clear & duplicate (`server-rust/src/store/repo.rs`, `server-rust/src/store/turns.rs`, `client/src/components/ChatView.jsx`)**:
+  - `Database::clear` now deletes derived narrative cast entries (`source='narrative' AND kind!='user'`) and re-syncs card cast via `reanalyze_cast`, preventing infinite cast accumulation when clearing chat history to start a clean conversation.
+  - `Database::duplicate` no longer copies old narrative cast into newly duplicated clean conversations, `Database::restore_batch` restores narrative cast names from active `character_states` when undoing from trash, `Database::delete_derived` prunes unconfirmed narrative cast orphaned by deleted/re-extracted turns, and `ChatView` refreshes `loadCast()` on `onHistoryCleared`.
+- **Character role & kinship drift lock (`server-rust/src/store/manual.rs`, `server-rust/src/store/memory.rs`, `server-rust/src/store/jobs.rs`, `server-rust/src/memory_prompt.rs`, `server-rust/src/jobs.rs`, `server-rust/src/extraction-prompt.txt`, `server-rust/src/context.rs`)**:
+  - `Database::save_cast` locks established non-empty character descriptions against silent narrative overwrites (merging only new `aliases`, while still permitting manual edits and card upgrades).
+  - Hardened dynamic relationship updates in `apply_extraction` with kinship signature preservation, gender/role conflict rejection (e.g., blocking `"mãe de X"` → `"irmão de Z"` flips), and source-text proximity grounding for third-party kinship claims.
+  - Injected `ELENCO CONHECIDO` and `RELAÇÕES ESTABELECIDAS` into desktop and compact extraction prompts, plus `[ELENCO CONHECIDO — identidades e papéis estabelecidos]` into live turn context.
+- **6 GB VRAM PC local memory model upgrade (`server-rust/src/local.rs`, `scripts/download-memory-models.py`, `client/src/huggingface.js`)**:
+  - Prioritized `DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q6_K.gguf` (3.32 GiB, uncensored Qwen3.5-4B base fitting 100% inside 6 GB VRAM with 16k `q8_0` KV cache) and `Qwen3.5-4B` Q6_K/Q5_K_M/Q4_K_M over `Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf` on desktop auto-detection.
+  - Added `--preset` (`deepseek-v4-4b-q6`, `qwen3.5-4b-q6`, `qwen3.5-4b-q5`, `qwen3.5-9b`), `--install-pc`, `--dest`, and `--skip-embed` with SHA-256 verification to `scripts/download-memory-models.py`, and exposed PC 6 GB VRAM entries in `CURATED_MODELS`.
+- **Context pairs slider debounce (`client/src/components/SettingsDrawer.jsx`, `client/src/ui-helpers.js`)**:
+  - Replaced un-debounced per-tick `PUT /api/chats/:id` writes on `Pares recentes preferidos` with local state + 400 ms `createDebouncedSaver` (flushing on back/close/unmount), eliminating UI stutter, back-to-back vault encryptions, and brief PC disconnects while adjusting context pairs.
+- **Edit user messages while generating & reliable edit-and-resend (`client/src/components/ChatView.jsx`, `server-rust/src/antigravity.rs`, `server-rust/src/generation.rs`, `server-rust/src/store/context.rs`)**:
+  - Allowed opening the message menu and editing/deleting sent user messages while `busy === true`, automatically interrupting the active generation before sending `{ mode: 'edit' }`.
+  - Excluded `"edit"` from `antigravity::can_reuse_session` so edited turns always close stale ACP sessions and seed a clean branch with the edited text; cleared old `priorParts` in `store/context.rs` when `overrideUserText` is set.
+- **Instant single-tap stop generation (`server-rust/src/generation.rs`, `server-rust/src/antigravity.rs`, `server-rust/src/api.rs`, `client/src/api.js`, `client/src/components/ChatView.jsx`)**:
+  - Stopped `Manager::run` from dropping Antigravity `stream_turn` before `session/cancel` and session cleanup run, added an RAII process drop guard and setup-phase cancellation checks, and lowered post-cancel ACP drain timeout from 3 s to 600 ms.
+  - Added `active` stop target + `opId` pre-begin cancellation ring (`GENERATION_CANCELLED` / HTTP 499) on the server, skipped style assessment on cancelled runs, removed the 6 s `StreamCard` revert timer, enlarged the Stop touch target, and forced immediate `finishRun` reconciliation after server stop confirmation.
+- **Automated regression tests (`server-rust/tests/regression_cast_lifecycle_and_role_lock.rs`, `server-rust/tests/regression_edit_and_stop_generation.rs`, `tests/regression-cast-clear-and-lock.test.js`, `tests/regression-slider-edit-and-stop.test.js`)**:
+  - Added Rust and Node regression tests covering cast cleanup on history clear, role/kinship locking, 6 GB VRAM model priority, ACP `session/cancel` delivery + edit session isolation, pre-begin `opId` cancellation, debounced pair slider coalescing/flushing, and edit/stop UI flows.
+
 ### ModularChat 4.3.11: Automatic MSVC Toolset Fallback in Windows Server Launcher — 2026-12-27
 
 - **Windows MSVC toolset auto-detection (`start-server.ps1`)**:

@@ -438,6 +438,10 @@ impl Database {
         ] {
             self.exec(&format!("DELETE FROM {table} WHERE {col}=?"), &[json!(i)])?;
         }
+        self.exec(
+            "DELETE FROM characters WHERE first_interaction_id=?1 AND source='narrative' AND confirmed=0 AND kind!='user' AND NOT EXISTS(SELECT 1 FROM character_states cs JOIN interactions ix ON ix.id=cs.interaction_id WHERE cs.conv_id=characters.conv_id AND cs.entity_key=characters.name_key AND cs.interaction_id!=?1 AND ix.deleted_at IS NULL)",
+            &[json!(i)],
+        )?;
         self.exec("UPDATE threads SET resolved_interaction_id=NULL,status='open' WHERE resolved_interaction_id=?",&[json!(i)])?;
         // Scoped to the interaction's conversation: unscoped, every descendant of an edited reply scanned the
         // episodes of every chat (O(descendants × all episodes) in one transaction).

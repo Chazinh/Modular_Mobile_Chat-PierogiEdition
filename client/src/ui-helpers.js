@@ -62,3 +62,42 @@ export const composerHoldsSent = (current, sent) => String(current ?? '').trim()
 // Areas marked with data-keep-keyboard (the chat history) may be touched and scrolled while typing
 // without closing the keyboard.
 export const keepsKeyboard = (target) => !!target?.closest?.('[data-keep-keyboard]');
+
+// User messages remain editable/copyable while the model is generating; editing/deleting interrupts
+// the active generation first instead of forcing the user to wait for the reply to finish.
+export const canOpenMessageMenu = (msg, busy) => !busy || msg?.role === 'user';
+
+export const clampPreferredPairs = (value) => Math.min(50, Math.max(8, Math.round(Number(value) || 15)));
+
+// Coalesces rapid slider drags into a single persisted write (or immediate flush on drawer close/back).
+export function createDebouncedSaver(onFlush, delayMs = 400, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let timer = null;
+  let dirty = false;
+  let latest;
+  return {
+    schedule(value) {
+      latest = value;
+      dirty = true;
+      if (timer !== null) clearTimer(timer);
+      timer = setTimer(() => {
+        timer = null;
+        if (!dirty) return;
+        dirty = false;
+        onFlush(latest);
+      }, delayMs);
+    },
+    flush() {
+      if (timer !== null) {
+        clearTimer(timer);
+        timer = null;
+      }
+      if (!dirty) return false;
+      dirty = false;
+      onFlush(latest);
+      return true;
+    },
+    isDirty() {
+      return dirty;
+    },
+  };
+}

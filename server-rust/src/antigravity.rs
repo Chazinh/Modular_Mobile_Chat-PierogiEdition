@@ -263,7 +263,11 @@ struct PersistedSessionFile {
 }
 
 fn can_reuse_session(saved: &PersistedSession, parts: &TurnParts, mode: Option<&str>) -> bool {
-    if mode.is_some_and(|m| m.eq_ignore_ascii_case("regenerate") || m.eq_ignore_ascii_case("repair")) {
+    if mode.is_some_and(|m| {
+        m.eq_ignore_ascii_case("edit")
+            || m.eq_ignore_ascii_case("regenerate")
+            || m.eq_ignore_ascii_case("repair")
+    }) {
         return false;
     }
     if saved.system_hash != parts.system_hash {
@@ -1512,6 +1516,36 @@ pub fn resolve_workspace_dir(_config: &Config) -> PathBuf {
         .join("antigravity-workspace")
 }
 
+#[cfg(not(target_os = "android"))]
+struct AcpProcessGuard<'a> {
+    slot: tokio::sync::MutexGuard<'a, Option<AcpProcess>>,
+    in_flight_rpc: bool,
+}
+
+#[cfg(not(target_os = "android"))]
+impl Drop for AcpProcessGuard<'_> {
+    fn drop(&mut self) {
+        if self.in_flight_rpc {
+            if let Some(mut proc) = self.slot.take() {
+                let _ = proc.child.start_kill();
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+async fn wait_cancelled(cancelled: &mut watch::Receiver<bool>) {
+    if *cancelled.borrow() {
+        return;
+    }
+    while cancelled.changed().await.is_ok() {
+        if *cancelled.borrow() {
+            return;
+        }
+    }
+    std::future::pending::<()>().await;
+}
+
 #[derive(Clone)]
 pub struct AntigravityClient(Arc<Inner>);
 
@@ -1981,32 +2015,112 @@ impl AntigravityClient {
                 return Err(Error::new(400, "Mensagem vazia para o Antigravity CLI."));
             }
 
-            let mut guard = self.0.process.lock().await;
-            let needs_spawn = match guard.as_mut() {
+            let conv_id = session_ctx
+                .conv_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let clear_saved_session = |cid_opt: &Option<String>| {
+                if let Some(cid) = cid_opt {
+                    let mut map = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                    if map.remove(cid).is_some() {
+                        save_persisted_sessions(&self.0.profile_dir, &mut map);
+                    }
+                }
+            };
+            let cancelled_result = || AntigravityTurnResult {
+                text: String::new(),
+                reasoning_chars: 0,
+                finish_reason: Some("cancelled".to_owned()),
+                usage: Value::Null,
+                capped: false,
+                cancelled: true,
+                reused_session: false,
+            };
+            if *cancelled.borrow() {
+                clear_saved_session(&conv_id);
+                return Ok(cancelled_result());
+            }
+
+            let raw_guard = tokio::select! {
+                biased;
+                _ = wait_cancelled(&mut cancelled) => {
+                    clear_saved_session(&conv_id);
+                    return Ok(cancelled_result());
+                }
+                g = self.0.process.lock() => g,
+            };
+            let mut guard = AcpProcessGuard {
+                slot: raw_guard,
+                in_flight_rpc: false,
+            };
+            if *cancelled.borrow() {
+                clear_saved_session(&conv_id);
+                return Ok(cancelled_result());
+            }
+
+            let needs_spawn = match guard.slot.as_mut() {
                 Some(proc) => !proc.is_alive(),
                 None => true,
             };
             if needs_spawn {
-                if let Some(mut old) = guard.take() {
+                if let Some(mut old) = guard.slot.take() {
                     old.kill().await;
                 }
                 let mut proc =
                     AcpProcess::spawn(&binary, &self.0.profile_dir, &self.0.workspace_dir, false)
                         .await?;
-                if let Err(err) = proc.initialize().await {
+                let init_res = tokio::select! {
+                    biased;
+                    _ = wait_cancelled(&mut cancelled) => {
+                        proc.kill().await;
+                        clear_saved_session(&conv_id);
+                        return Ok(cancelled_result());
+                    }
+                    res = proc.initialize() => res,
+                };
+                if let Err(err) = init_res {
                     proc.kill().await;
                     return Err(err);
                 }
-                *guard = Some(proc);
+                *guard.slot = Some(proc);
             }
-            let proc = guard.as_mut().unwrap();
-            if !proc.initialized {
-                proc.initialize().await?;
+            if !guard.slot.as_ref().unwrap().initialized {
+                guard.in_flight_rpc = true;
+                let init_res = {
+                    let proc = guard.slot.as_mut().unwrap();
+                    tokio::select! {
+                        biased;
+                        _ = wait_cancelled(&mut cancelled) => None,
+                        res = proc.initialize() => Some(res),
+                    }
+                };
+                match init_res {
+                    None => {
+                        if let Some(mut proc) = guard.slot.take() {
+                            proc.kill().await;
+                        }
+                        guard.in_flight_rpc = false;
+                        clear_saved_session(&conv_id);
+                        return Ok(cancelled_result());
+                    }
+                    Some(Err(err)) => {
+                        if let Some(mut proc) = guard.slot.take() {
+                            proc.kill().await;
+                        }
+                        guard.in_flight_rpc = false;
+                        return Err(err);
+                    }
+                    Some(Ok(())) => {
+                        guard.in_flight_rpc = false;
+                    }
+                }
             }
 
             // Ensure authenticated before creating or resuming a session.
             if Self::is_locally_disconnected(&self.0.profile_dir) {
-                proc.authenticated = false;
+                guard.slot.as_mut().unwrap().authenticated = false;
                 self.0.status.lock().unwrap_or_else(|e| e.into_inner()).authenticated = false;
                 return Err(Error::new(
                     401,
@@ -2014,7 +2128,7 @@ impl AntigravityClient {
                 )
                 .extra("code", "ANTIGRAVITY_AUTH_REQUIRED"));
             }
-            if !proc.authenticated {
+            if !guard.slot.as_ref().unwrap().authenticated {
                 if !Self::has_saved_token_at(&self.0.profile_dir) {
                     return Err(Error::new(
                         401,
@@ -2022,37 +2136,52 @@ impl AntigravityClient {
                     )
                     .extra("code", "ANTIGRAVITY_AUTH_REQUIRED"));
                 }
-                if let Err(err) = proc
-                    .request(
-                        "authenticate",
-                        json!({ "methodId": "oauth-personal" }),
-                        SILENT_AUTH_TIMEOUT,
-                    )
-                    .await
-                {
-                    proc.kill().await;
-                    *guard = None;
-                    self.0.status.lock().unwrap_or_else(|e| e.into_inner()).authenticated = false;
-                    if err.status == 504 {
-                        return Err(Error::new(
-                            401,
-                            "Conta Google não autenticada no Antigravity CLI. Use a opção [3] no start-server.bat ou conecte pelo app.",
-                        )
-                        .extra("code", "ANTIGRAVITY_AUTH_REQUIRED"));
+                guard.in_flight_rpc = true;
+                let auth_res = {
+                    let proc = guard.slot.as_mut().unwrap();
+                    tokio::select! {
+                        biased;
+                        _ = wait_cancelled(&mut cancelled) => None,
+                        res = proc.request(
+                            "authenticate",
+                            json!({ "methodId": "oauth-personal" }),
+                            SILENT_AUTH_TIMEOUT,
+                        ) => Some(res),
                     }
-                    return Err(err);
+                };
+                match auth_res {
+                    None => {
+                        if let Some(mut proc) = guard.slot.take() {
+                            proc.kill().await;
+                        }
+                        guard.in_flight_rpc = false;
+                        clear_saved_session(&conv_id);
+                        return Ok(cancelled_result());
+                    }
+                    Some(Err(err)) => {
+                        if let Some(mut proc) = guard.slot.take() {
+                            proc.kill().await;
+                        }
+                        guard.in_flight_rpc = false;
+                        self.0.status.lock().unwrap_or_else(|e| e.into_inner()).authenticated = false;
+                        if err.status == 504 {
+                            return Err(Error::new(
+                                401,
+                                "Conta Google não autenticada no Antigravity CLI. Use a opção [3] no start-server.bat ou conecte pelo app.",
+                            )
+                            .extra("code", "ANTIGRAVITY_AUTH_REQUIRED"));
+                        }
+                        return Err(err);
+                    }
+                    Some(Ok(_)) => {
+                        guard.in_flight_rpc = false;
+                        guard.slot.as_mut().unwrap().authenticated = true;
+                        self.0.status.lock().unwrap_or_else(|e| e.into_inner()).authenticated = true;
+                    }
                 }
-                proc.authenticated = true;
-                self.0.status.lock().unwrap_or_else(|e| e.into_inner()).authenticated = true;
             }
 
             // Decide whether to reuse/resume a persistent ACP session for this conversation.
-            let conv_id = session_ctx
-                .conv_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
             let mode = session_ctx.mode.as_deref();
             let saved_entry = conv_id.as_deref().and_then(|cid| {
                 self.0
@@ -2071,39 +2200,78 @@ impl AntigravityClient {
 
             if let Some(ref saved) = saved_entry {
                 if can_reuse_session(saved, &parts, mode) {
-                    if let Some(live) = proc.live_sessions.get(&saved.session_id).cloned() {
+                    if let Some(live) = guard
+                        .slot
+                        .as_ref()
+                        .unwrap()
+                        .live_sessions
+                        .get(&saved.session_id)
+                        .cloned()
+                    {
                         reused_session = true;
                         session_id = saved.session_id.clone();
                         config_options = live.config_options;
                         current_model = live.model;
                         current_thought = live.thought_level;
                     } else {
-                        proc.evict_lru_if_full(MAX_LIVE_SESSIONS).await;
-                        match proc
-                            .resume_persisted_session(&saved.session_id, &self.0.workspace_dir)
-                            .await
-                        {
-                            Ok(Some(opts)) => {
+                        guard.in_flight_rpc = true;
+                        let resume_res = {
+                            let proc = guard.slot.as_mut().unwrap();
+                            proc.evict_lru_if_full(MAX_LIVE_SESSIONS).await;
+                            tokio::select! {
+                                biased;
+                                _ = wait_cancelled(&mut cancelled) => None,
+                                res = proc.resume_persisted_session(&saved.session_id, &self.0.workspace_dir) => Some(res),
+                            }
+                        };
+                        match resume_res {
+                            None => {
+                                if let Some(mut proc) = guard.slot.take() {
+                                    proc.kill().await;
+                                }
+                                guard.in_flight_rpc = false;
+                                clear_saved_session(&conv_id);
+                                return Ok(cancelled_result());
+                            }
+                            Some(Ok(Some(opts))) => {
+                                guard.in_flight_rpc = false;
                                 reused_session = true;
                                 session_id = saved.session_id.clone();
                                 config_options = opts;
                                 current_model = saved.model.clone();
                                 current_thought = saved.thought_level.clone();
                             }
-                            Ok(None) => {}
-                            Err(err) => {
+                            Some(Ok(None)) => {
+                                guard.in_flight_rpc = false;
+                            }
+                            Some(Err(err)) => {
+                                guard.in_flight_rpc = false;
                                 if err.extra["code"] != "ANTIGRAVITY_AUTH_REQUIRED" {
-                                    proc.kill().await;
-                                    *guard = None;
+                                    if let Some(mut proc) = guard.slot.take() {
+                                        proc.kill().await;
+                                    }
                                 }
                                 return Err(err);
                             }
                         }
                     }
-                } else if proc.live_sessions.contains_key(&saved.session_id) {
-                    // Conversation branched, regenerated, cleared, or system prompt changed:
+                } else if guard
+                    .slot
+                    .as_ref()
+                    .unwrap()
+                    .live_sessions
+                    .contains_key(&saved.session_id)
+                {
+                    // Conversation branched, edited, regenerated, cleared, or system prompt changed:
                     // close the stale live session before seeding a clean one.
-                    proc.close_session_best_effort(&saved.session_id).await;
+                    guard.in_flight_rpc = true;
+                    guard
+                        .slot
+                        .as_mut()
+                        .unwrap()
+                        .close_session_best_effort(&saved.session_id)
+                        .await;
+                    guard.in_flight_rpc = false;
                 }
             }
 
@@ -2111,14 +2279,11 @@ impl AntigravityClient {
                 prepare_acp_prompt_and_state(&parts, saved_entry.as_ref(), mode)
             } else {
                 let (seed_text, seed_state) = prepare_acp_prompt_and_state(&parts, None, mode);
-                if conv_id.is_some() {
-                    proc.evict_lru_if_full(MAX_LIVE_SESSIONS).await;
-                }
                 let mut new_params = json!({
                     "cwd": self.0.workspace_dir.to_string_lossy(),
                     "mcpServers": []
                 });
-                let text = if proc.system_prompt_append {
+                let text = if guard.slot.as_ref().unwrap().system_prompt_append {
                     if let Some(sys) = &parts.system_prompt {
                         new_params["_meta"] = json!({
                             "antigravity": {
@@ -2135,12 +2300,37 @@ impl AntigravityClient {
                     seed_text
                 };
 
-                let session_res = match proc.request("session/new", new_params, RPC_TIMEOUT).await {
-                    Ok(res) => res,
-                    Err(err) => {
-                        if err.extra["code"] != "ANTIGRAVITY_AUTH_REQUIRED" {
+                guard.in_flight_rpc = true;
+                let session_res = {
+                    let proc = guard.slot.as_mut().unwrap();
+                    if conv_id.is_some() {
+                        proc.evict_lru_if_full(MAX_LIVE_SESSIONS).await;
+                    }
+                    tokio::select! {
+                        biased;
+                        _ = wait_cancelled(&mut cancelled) => None,
+                        res = proc.request("session/new", new_params, RPC_TIMEOUT) => Some(res),
+                    }
+                };
+                let session_res = match session_res {
+                    None => {
+                        if let Some(mut proc) = guard.slot.take() {
                             proc.kill().await;
-                            *guard = None;
+                        }
+                        guard.in_flight_rpc = false;
+                        clear_saved_session(&conv_id);
+                        return Ok(cancelled_result());
+                    }
+                    Some(Ok(res)) => {
+                        guard.in_flight_rpc = false;
+                        res
+                    }
+                    Some(Err(err)) => {
+                        guard.in_flight_rpc = false;
+                        if err.extra["code"] != "ANTIGRAVITY_AUTH_REQUIRED" {
+                            if let Some(mut proc) = guard.slot.take() {
+                                proc.kill().await;
+                            }
                         }
                         return Err(err);
                     }
@@ -2166,33 +2356,45 @@ impl AntigravityClient {
                         .as_deref()
                         .is_none_or(|m| !m.eq_ignore_ascii_case(&model_value));
                 if needs_model_update {
-                    let res = proc
-                        .request(
-                            "session/set_config_option",
-                            json!({
-                                "sessionId": session_id,
-                                "configId": config_id,
-                                "value": model_value,
-                            }),
-                            RPC_TIMEOUT,
-                        )
-                        .await;
+                    guard.in_flight_rpc = true;
+                    let res = {
+                        let proc = guard.slot.as_mut().unwrap();
+                        tokio::select! {
+                            biased;
+                            _ = wait_cancelled(&mut cancelled) => None,
+                            r = proc.request(
+                                "session/set_config_option",
+                                json!({
+                                    "sessionId": session_id,
+                                    "configId": config_id,
+                                    "value": model_value,
+                                }),
+                                RPC_TIMEOUT,
+                            ) => Some(r),
+                        }
+                    };
                     match res {
-                        Ok(val) => {
+                        None => {
+                            if let Some(mut proc) = guard.slot.take() {
+                                proc.kill().await;
+                            }
+                            guard.in_flight_rpc = false;
+                            clear_saved_session(&conv_id);
+                            return Ok(cancelled_result());
+                        }
+                        Some(Ok(val)) => {
+                            guard.in_flight_rpc = false;
                             if let Some(updated) = val["configOptions"].as_array() {
                                 config_options = updated.clone();
                             }
                             current_model = Some(model_value);
                         }
-                        Err(err) => {
-                            proc.close_session_best_effort(&session_id).await;
-                            if let Some(ref cid) = conv_id {
-                                let mut map =
-                                    self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                                if map.remove(cid).is_some() {
-                                    save_persisted_sessions(&self.0.profile_dir, &mut map);
-                                }
+                        Some(Err(err)) => {
+                            guard.in_flight_rpc = false;
+                            if let Some(proc) = guard.slot.as_mut() {
+                                proc.close_session_best_effort(&session_id).await;
                             }
+                            clear_saved_session(&conv_id);
                             return Err(err);
                         }
                     }
@@ -2208,25 +2410,41 @@ impl AntigravityClient {
                         .as_deref()
                         .is_none_or(|t| !t.eq_ignore_ascii_case(&thought_value));
                 if needs_thought_update {
-                    match proc
-                        .request(
-                            "session/set_config_option",
-                            json!({
-                                "sessionId": session_id,
-                                "configId": config_id,
-                                "value": thought_value,
-                            }),
-                            RPC_TIMEOUT,
-                        )
-                        .await
-                    {
-                        Ok(val) => {
+                    guard.in_flight_rpc = true;
+                    let res = {
+                        let proc = guard.slot.as_mut().unwrap();
+                        tokio::select! {
+                            biased;
+                            _ = wait_cancelled(&mut cancelled) => None,
+                            r = proc.request(
+                                "session/set_config_option",
+                                json!({
+                                    "sessionId": session_id,
+                                    "configId": config_id,
+                                    "value": thought_value,
+                                }),
+                                RPC_TIMEOUT,
+                            ) => Some(r),
+                        }
+                    };
+                    match res {
+                        None => {
+                            if let Some(mut proc) = guard.slot.take() {
+                                proc.kill().await;
+                            }
+                            guard.in_flight_rpc = false;
+                            clear_saved_session(&conv_id);
+                            return Ok(cancelled_result());
+                        }
+                        Some(Ok(val)) => {
+                            guard.in_flight_rpc = false;
                             if let Some(updated) = val["configOptions"].as_array() {
                                 config_options = updated.clone();
                             }
                             current_thought = Some(thought_value);
                         }
-                        Err(err) => {
+                        Some(Err(err)) => {
+                            guard.in_flight_rpc = false;
                             warn!(
                                 error = %err.message,
                                 config_id = %config_id,
@@ -2238,19 +2456,32 @@ impl AntigravityClient {
                 }
             }
 
-            // Send prompt and stream session/update notifications.
-            let prompt_req_id = proc.next_id;
-            proc.next_id += 1;
-            proc.send_json(&json!({
-                "jsonrpc": "2.0",
-                "id": prompt_req_id,
-                "method": "session/prompt",
-                "params": {
-                    "sessionId": session_id,
-                    "prompt": [{ "type": "text", "text": prompt_text }]
+            if *cancelled.borrow() {
+                if let Some(proc) = guard.slot.as_mut() {
+                    proc.close_session_best_effort(&session_id).await;
                 }
-            }))
-            .await?;
+                clear_saved_session(&conv_id);
+                return Ok(cancelled_result());
+            }
+
+            // Send prompt and stream session/update notifications.
+            guard.in_flight_rpc = true;
+            let prompt_req_id = {
+                let proc = guard.slot.as_mut().unwrap();
+                let id = proc.next_id;
+                proc.next_id += 1;
+                proc.send_json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "method": "session/prompt",
+                    "params": {
+                        "sessionId": session_id,
+                        "prompt": [{ "type": "text", "text": prompt_text }]
+                    }
+                }))
+                .await?;
+                id
+            };
 
             let total_deadline = tokio::time::Instant::now() + PROMPT_TOTAL_TIMEOUT;
             let mut full_text = String::new();
@@ -2260,18 +2491,22 @@ impl AntigravityClient {
             let mut capped = false;
             let mut was_cancelled = false;
             let mut sent_cancel = false;
+            let mut pipe_desynced = false;
 
             let loop_res: Result<()> = loop {
                 if *cancelled.borrow() && !sent_cancel {
                     sent_cancel = true;
                     was_cancelled = true;
-                    let _ = proc
-                        .notify("session/cancel", json!({ "sessionId": session_id }))
-                        .await;
+                    if let Some(proc) = guard.slot.as_mut() {
+                        let _ = proc
+                            .notify("session/cancel", json!({ "sessionId": session_id }))
+                            .await;
+                    }
                 }
                 let remaining_total =
                     total_deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remaining_total.is_zero() {
+                    pipe_desynced = true;
                     break Err(Error::new(
                         504,
                         "Tempo limite total excedido no Antigravity CLI.",
@@ -2279,23 +2514,21 @@ impl AntigravityClient {
                     .extra("code", "UPSTREAM_TIMEOUT"));
                 }
                 let step_timeout = if sent_cancel {
-                    Duration::from_secs(3)
+                    Duration::from_millis(600)
                 } else {
                     remaining_total.min(PROMPT_IDLE_TIMEOUT)
                 };
 
                 let next_msg = if sent_cancel {
-                    proc.read_json_line(step_timeout).await
+                    guard.slot.as_mut().unwrap().read_json_line(step_timeout).await
                 } else {
+                    let proc = guard.slot.as_mut().unwrap();
                     tokio::select! {
                         biased;
-                        changed = cancelled.changed() => {
-                            if changed.is_ok() && *cancelled.borrow() {
-                                sent_cancel = true;
-                                was_cancelled = true;
-                                let _ = proc.notify("session/cancel", json!({ "sessionId": session_id })).await;
-                                continue;
-                            }
+                        _ = wait_cancelled(&mut cancelled) => {
+                            sent_cancel = true;
+                            was_cancelled = true;
+                            let _ = proc.notify("session/cancel", json!({ "sessionId": session_id })).await;
                             continue;
                         }
                         msg = proc.read_json_line(step_timeout) => msg,
@@ -2306,11 +2539,15 @@ impl AntigravityClient {
                     Ok(m) => m,
                     Err(_err) if sent_cancel => {
                         // Process did not settle cancel quickly; drop and recycle cleanly.
-                        proc.kill().await;
-                        *guard = None;
+                        if let Some(mut proc) = guard.slot.take() {
+                            proc.kill().await;
+                        }
                         break Ok(());
                     }
-                    Err(err) => break Err(err),
+                    Err(err) => {
+                        pipe_desynced = true;
+                        break Err(err);
+                    }
                 };
 
                 // Final response to session/prompt.
@@ -2321,7 +2558,9 @@ impl AntigravityClient {
                             .as_str()
                             .unwrap_or("Erro durante geração no Antigravity CLI.");
                         if is_auth_required_error(code, detail) {
-                            proc.authenticated = false;
+                            if let Some(proc) = guard.slot.as_mut() {
+                                proc.authenticated = false;
+                            }
                             self.0
                                 .status
                                 .lock()
@@ -2359,7 +2598,9 @@ impl AntigravityClient {
 
                 // Incoming agent-to-client request (permission, fs, terminal) -> reject immediately.
                 if msg.get("id").is_some() && msg.get("method").is_some() {
-                    let _ = proc.reject_incoming_request(&msg).await;
+                    if let Some(proc) = guard.slot.as_mut() {
+                        let _ = proc.reject_incoming_request(&msg).await;
+                    }
                     continue;
                 }
 
@@ -2382,12 +2623,14 @@ impl AntigravityClient {
                                 if on_delta(text.to_owned()).await {
                                     capped = true;
                                     sent_cancel = true;
-                                    let _ = proc
-                                        .notify(
-                                            "session/cancel",
-                                            json!({ "sessionId": session_id }),
-                                        )
-                                        .await;
+                                    if let Some(proc) = guard.slot.as_mut() {
+                                        let _ = proc
+                                            .notify(
+                                                "session/cancel",
+                                                json!({ "sessionId": session_id }),
+                                            )
+                                            .await;
+                                    }
                                 }
                             }
                         }
@@ -2418,6 +2661,13 @@ impl AntigravityClient {
                 }
             };
 
+            if pipe_desynced {
+                if let Some(mut proc) = guard.slot.take() {
+                    proc.kill().await;
+                }
+            }
+            guard.in_flight_rpc = false;
+
             // Keep persistent conversation sessions open; close one-shot or failed/cancelled sessions.
             let keep_persistent = conv_id.is_some()
                 && loop_res.is_ok()
@@ -2444,7 +2694,7 @@ impl AntigravityClient {
                     // keeping the original hash ensures the next turn still reuses this persistent session.
                     hashes.push(prev_hash.clone());
                 }
-                if let Some(proc) = guard.as_mut() {
+                if let Some(proc) = guard.slot.as_mut() {
                     if proc.is_alive() {
                         proc.session_tick = proc.session_tick.saturating_add(1);
                         let tick = proc.session_tick;
@@ -2458,7 +2708,7 @@ impl AntigravityClient {
                             },
                         );
                     } else {
-                        *guard = None;
+                        *guard.slot = None;
                     }
                 }
                 let mut map = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -2476,17 +2726,12 @@ impl AntigravityClient {
                 );
                 save_persisted_sessions(&self.0.profile_dir, &mut map);
             } else {
-                if let Some(ref cid) = conv_id {
-                    let mut map = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                    if map.remove(cid).is_some() {
-                        save_persisted_sessions(&self.0.profile_dir, &mut map);
-                    }
-                }
-                if let Some(proc) = guard.as_mut() {
+                clear_saved_session(&conv_id);
+                if let Some(proc) = guard.slot.as_mut() {
                     if proc.is_alive() {
                         proc.close_session_best_effort(&session_id).await;
                     } else if loop_res.is_err() {
-                        *guard = None;
+                        *guard.slot = None;
                     }
                 }
             }

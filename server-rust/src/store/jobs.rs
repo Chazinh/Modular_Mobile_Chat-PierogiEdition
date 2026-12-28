@@ -283,7 +283,7 @@ impl Database {
             std::slice::from_ref(version),
         )?;
         Ok(
-            json!({"job":job,"gone":false,"conv":conv,"interaction":{"id":iid,"seq":inter["seq"]},"userText":inter["user_text"],"assistantText":texts.last(),"prelude":texts[..texts.len()-1].join("\n\n"),"previous":previous,"timeline":data["timeline"],"recentSources":crate::provenance::sources(data["pairs"].as_array().unwrap()),"text":text,"versionId":version,"versionIds":parts.iter().map(|p|p["id"].clone()).collect::<Vec<_>>(),"scene":data["scene"],"cast":data["cast"],"related":retrieval["candidates"].as_array().unwrap().iter().filter(|m|m["type"]=="memory").cloned().collect::<Vec<_>>(),"threads":data["threads"].as_array().unwrap().iter().map(|t|t["text"].clone()).collect::<Vec<_>>(),"openFlags":flags["n"]}),
+            json!({"job":job,"gone":false,"conv":conv,"interaction":{"id":iid,"seq":inter["seq"]},"userText":inter["user_text"],"assistantText":texts.last(),"prelude":texts[..texts.len()-1].join("\n\n"),"previous":previous,"timeline":data["timeline"],"recentSources":crate::provenance::sources(data["pairs"].as_array().unwrap()),"text":text,"versionId":version,"versionIds":parts.iter().map(|p|p["id"].clone()).collect::<Vec<_>>(),"scene":data["scene"],"cast":data["cast"],"relationships":data["relationships"],"related":retrieval["candidates"].as_array().unwrap().iter().filter(|m|m["type"]=="memory").cloned().collect::<Vec<_>>(),"threads":data["threads"].as_array().unwrap().iter().map(|t|t["text"].clone()).collect::<Vec<_>>(),"openFlags":flags["n"]}),
         )
     }
     pub(super) fn add_flags(&self, p: &Value) -> Result<Value> {

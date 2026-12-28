@@ -536,6 +536,43 @@ impl Database {
             }
         }
         let past = Eligibility::from_path(&path, seq + 1);
+        let before = Eligibility::from_path(&path, seq);
+        let mut cast_desc_by_key = HashMap::<String, String>::new();
+        let mut established_gender = HashMap::<String, &'static str>::new();
+        let mut established_kinship_targets = HashMap::<String, HashSet<String>>::new();
+        for ch in self.rows(
+            "SELECT name_key,description FROM characters WHERE conv_id=? AND active=1",
+            &[json!(c)],
+        )? {
+            let ck = s(&ch, "name_key");
+            let desc = s(&ch, "description");
+            if let Some((_, g)) = kinship_signature(&desc)
+                && g != "any"
+            {
+                established_gender.insert(ck.clone(), g);
+            }
+            if !desc.trim().is_empty() {
+                cast_desc_by_key.insert(ck, desc);
+            }
+        }
+        for rel in self.rows(
+            "SELECT a_key,b_key,description,source_interaction_id FROM relationships WHERE conv_id=? AND (status IS NULL OR status='current') AND (validity IS NULL OR validity='ok')",
+            &[json!(c)],
+        )? {
+            if !rel["source_interaction_id"].is_null()
+                && !before.seq.contains_key(&s(&rel, "source_interaction_id"))
+            {
+                continue;
+            }
+            let ak = s(&rel, "a_key");
+            let bk = s(&rel, "b_key");
+            if let Some((_, g)) = kinship_signature(&s(&rel, "description")) {
+                if g != "any" {
+                    established_gender.entry(ak.clone()).or_insert(g);
+                }
+                established_kinship_targets.entry(ak).or_default().insert(bk);
+            }
+        }
         let mut existing = self.memories_at(&c, &past)?;
         let mut created = Vec::new();
         for f in ext["facts"].as_array().into_iter().flatten() {
@@ -548,6 +585,24 @@ impl Database {
                 .filter(|s| KINDS.contains(s))
                 .unwrap_or("EVENT");
             let subject = f["subject"].as_str().filter(|s| !s.trim().is_empty());
+            if kind == "KINSHIP"
+                || (matches!(kind, "CHARACTER_FACT" | "RELATIONSHIP") && subject.is_some())
+            {
+                if let Some((_, new_gender)) = kinship_signature(content) {
+                    let subj_str = subject.unwrap_or_default();
+                    let subj_key = rules::key(subj_str);
+                    if !subj_key.is_empty()
+                        && established_gender
+                            .get(&subj_key)
+                            .is_some_and(|g| gender_conflicts(g, new_gender))
+                    {
+                        continue;
+                    }
+                    if source.chars().count() >= 24 && !source_has_kinship_stem(&source) {
+                        continue;
+                    }
+                }
+            }
             let importance = number(f, "importance", 0.5);
             let confidence = number(f, "confidence", 0.8);
             if importance < 0.2 && confidence < 0.6 {
@@ -675,11 +730,66 @@ impl Database {
                 existing.push(json!({"id":mid,"kind":kind,"subject":subject,"content":content}));
             }
         }
-        let before = Eligibility::from_path(&path, seq);
-        let mut rel_list = ext["relationships"]
+        let raw_rels = ext["relationships"]
             .as_array()
             .cloned()
             .unwrap_or_default();
+        let persona_name = s(&conv, "persona");
+        let mut rel_list = Vec::new();
+        for r in raw_rels {
+            let (a, b) = (s(&r, "a"), s(&r, "b"));
+            let mut description = s(&r, "description");
+            if a.is_empty() || b.is_empty() || a == b || description.is_empty() {
+                continue;
+            }
+            let a_key = rules::key(&a);
+            let b_key = rules::key(&b);
+            let previous = self.rows(
+                "SELECT * FROM relationships WHERE conv_id=? AND a_key=? AND b_key=? AND (status IS NULL OR status='current') ORDER BY created_at DESC",
+                &[json!(c), json!(a_key), json!(b_key)],
+            )?
+            .into_iter()
+            .find(|r| {
+                r["source_interaction_id"].is_null()
+                    || before.seq.contains_key(&s(r, "source_interaction_id"))
+            });
+            let new_kin = kinship_signature(&description);
+            if let Some(old) = &previous
+                && let Some((old_group, old_gender)) = kinship_signature(&s(old, "description"))
+            {
+                if let Some((new_group, new_gender)) = new_kin {
+                    if new_group != old_group || gender_conflicts(old_gender, new_gender) {
+                        continue;
+                    }
+                } else if let Some(clause) = kinship_clause(&s(old, "description")) {
+                    description = format!("{clause}; {description}");
+                }
+            } else if let Some((_, new_gender)) = new_kin {
+                if !source_grounds_kinship(&source, &a, &b) {
+                    continue;
+                }
+                if established_gender
+                    .get(&a_key)
+                    .is_some_and(|g| gender_conflicts(g, new_gender))
+                {
+                    continue;
+                }
+                let cast_desc = cast_desc_by_key.get(&a_key).map(String::as_str).unwrap_or("");
+                let cast_has_kinship = kinship_signature(cast_desc).is_some();
+                let b_in_cast_desc = !b_key.is_empty() && rules::key(cast_desc).contains(&b_key);
+                let has_other_rel_kinship = established_kinship_targets
+                    .get(&a_key)
+                    .is_some_and(|targets| !targets.is_empty() && !targets.contains(&b_key));
+                if (cast_has_kinship && !b_in_cast_desc || has_other_rel_kinship)
+                    && !strict_proximity_grounds_kinship(&source, &a, &b, &persona_name)
+                {
+                    continue;
+                }
+            }
+            let mut filtered = r.clone();
+            filtered["description"] = json!(description);
+            rel_list.push(filtered);
+        }
 
         let mut derived_inverses = Vec::new();
         for r in &rel_list {
@@ -848,6 +958,183 @@ pub(super) fn derive_inverse_kinship(a_name: &str, _b_name: &str, desc: &str) ->
     } else {
         None
     }
+}
+
+fn contains_word_phrase(text: &str, phrase: &str) -> bool {
+    let mut from = 0;
+    while let Some(pos) = text[from..].find(phrase) {
+        let abs = from + pos;
+        let before_ok = abs == 0
+            || !text[..abs]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric);
+        let after = abs + phrase.len();
+        let after_ok = after == text.len()
+            || !text[after..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric);
+        if before_ok && after_ok {
+            return true;
+        }
+        if let Some(ch) = text[abs..].chars().next() {
+            from = abs + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    false
+}
+
+pub(super) fn kinship_signature(desc: &str) -> Option<(&'static str, &'static str)> {
+    let lower = desc.to_lowercase();
+    const RULES: &[(&str, &str, &str)] = &[
+        ("pai/mãe", "parent", "any"),
+        ("pai/mae", "parent", "any"),
+        ("filho(a)", "child", "any"),
+        ("irmão/irmã", "sibling", "any"),
+        ("irmao/irma", "sibling", "any"),
+        ("tio/tia", "uncle_aunt", "any"),
+        ("sobrinho(a)", "nephew_niece", "any"),
+        ("avô/avó", "grandparent", "any"),
+        ("avo/avo", "grandparent", "any"),
+        ("neto(a)", "grandchild", "any"),
+        ("cônjuge", "spouse", "any"),
+        ("conjuge", "spouse", "any"),
+        ("progenitora", "parent", "f"),
+        ("progenitor", "parent", "m"),
+        ("mãe", "parent", "f"),
+        ("mae", "parent", "f"),
+        ("pai", "parent", "m"),
+        ("filha", "child", "f"),
+        ("filho", "child", "m"),
+        ("irmã", "sibling", "f"),
+        ("irma", "sibling", "f"),
+        ("irmão", "sibling", "m"),
+        ("irmao", "sibling", "m"),
+        ("esposa", "spouse", "f"),
+        ("marido", "spouse", "m"),
+        ("esposo", "spouse", "m"),
+        ("tia", "uncle_aunt", "f"),
+        ("tio", "uncle_aunt", "m"),
+        ("sobrinha", "nephew_niece", "f"),
+        ("sobrinho", "nephew_niece", "m"),
+        ("avó", "grandparent", "f"),
+        ("avô", "grandparent", "m"),
+        ("neta", "grandchild", "f"),
+        ("neto", "grandchild", "m"),
+        ("prima", "cousin", "f"),
+        ("primo", "cousin", "m"),
+    ];
+    for &(term, group, gender) in RULES {
+        if contains_word_phrase(&lower, term) {
+            return Some((group, gender));
+        }
+    }
+    None
+}
+
+fn kinship_clause(desc: &str) -> Option<String> {
+    if kinship_signature(desc).is_none() {
+        return None;
+    }
+    let first = desc.split([';', '.']).next().unwrap_or(desc).trim();
+    if first.is_empty() {
+        None
+    } else {
+        Some(rules::clip(first, 100).to_owned())
+    }
+}
+
+fn gender_conflicts(g1: &str, g2: &str) -> bool {
+    (g1 == "f" && g2 == "m") || (g1 == "m" && g2 == "f")
+}
+
+fn source_has_kinship_stem(source: &str) -> bool {
+    let lower = source.to_lowercase();
+    const WORDS: &[&str] = &[
+        "mãe", "mae", "pai", "filho", "filha", "filhos", "filhas", "irmão", "irmao", "irmã",
+        "irma", "irmãos", "irmaos", "irmãs", "irmas", "marido", "esposa", "esposo", "cônjuge",
+        "conjuge", "tio", "tia", "sobrinho", "sobrinha", "avô", "avó", "neto", "neta", "primo",
+        "prima", "família", "familia", "parente", "casado", "casada", "casados", "adotivo",
+        "adotiva", "adotou", "madrasta", "padrasto",
+    ];
+    WORDS.iter().any(|w| contains_word_phrase(&lower, w))
+}
+
+fn name_mentioned(lower_text: &str, name: &str) -> bool {
+    let key = rules::key(name);
+    if key.is_empty() {
+        return true;
+    }
+    if contains_word_phrase(lower_text, &key) {
+        return true;
+    }
+    key.split_whitespace()
+        .next()
+        .filter(|w| w.len() >= 3)
+        .is_some_and(|first| contains_word_phrase(lower_text, first))
+}
+
+fn source_grounds_kinship(source: &str, a_name: &str, b_name: &str) -> bool {
+    if source.chars().count() < 24 {
+        return true;
+    }
+    if !source_has_kinship_stem(source) {
+        return false;
+    }
+    let norm = rules::key(source);
+    name_mentioned(&norm, a_name) && name_mentioned(&norm, b_name)
+}
+
+fn strict_proximity_grounds_kinship(
+    source: &str,
+    a_name: &str,
+    b_name: &str,
+    persona: &str,
+) -> bool {
+    if source.chars().count() < 24 {
+        return true;
+    }
+    let b_key = rules::key(b_name);
+    let b_first = b_key.split_whitespace().next().unwrap_or_default();
+    let persona_key = rules::key(persona);
+    let mut grounded = false;
+    for segment in source.split(['\n', '.', '!', '?']) {
+        let trimmed = segment.trim();
+        if trimmed.is_empty() || !source_has_kinship_stem(trimmed) {
+            continue;
+        }
+        let norm = rules::key(trimmed);
+        if !(name_mentioned(&norm, a_name) && name_mentioned(&norm, b_name)) {
+            continue;
+        }
+        let has_first_person_kin = [
+            "minha mae",
+            "meu pai",
+            "meu irmao",
+            "minha irma",
+            "meu filho",
+            "minha filha",
+        ]
+        .iter()
+        .any(|p| contains_word_phrase(&norm, p));
+        if has_first_person_kin {
+            let lower_seg = trimmed.to_lowercase();
+            let b_is_speaker = (!b_key.is_empty() && lower_seg.contains(&format!("{b_key}:")))
+                || (b_first.len() >= 3 && lower_seg.contains(&format!("{b_first}:")))
+                || (!persona_key.is_empty()
+                    && b_key == persona_key
+                    && trimmed.contains("ROLE=user"));
+            if !b_is_speaker {
+                continue;
+            }
+        }
+        grounded = true;
+        break;
+    }
+    grounded
 }
 /// Field omitted by the model: null or empty text.
 fn blank(v: &Value) -> bool {

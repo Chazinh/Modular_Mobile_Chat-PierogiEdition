@@ -12,7 +12,7 @@ import { watchProviderCatalog } from '../provider-catalog.js';
 import { useLayer } from '../nav.js';
 import { Avatar, SceneText, UserText, useLongPress, copyText, useEvent } from '../ui.jsx';
 import { plainText } from '../format.js';
-import { composerHoldsSent, keepsKeyboard } from '../ui-helpers.js';
+import { canOpenMessageMenu, composerHoldsSent, keepsKeyboard } from '../ui-helpers.js';
 import { Sheet, SheetButton } from './Sheet.jsx';
 import SettingsDrawer from './SettingsDrawer.jsx';
 import CastScreen from './CastScreen.jsx';
@@ -47,7 +47,6 @@ function lengthNotice(m) {
   return null;
 }
 
-export const fmtTokens = (n) => (n == null ? '–' : n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 const sameJson = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const withoutHistory = (c) => ({ ...c, history: undefined });
@@ -552,7 +551,15 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
     try {
       await api.sendMessage(chatId, payload, ev => { if (ctx.epoch === 0) makeHandler(ctx)(ev); }, ctrl.signal);
     } catch (e) {
-      if (ctx.cancelled) return false;
+      if (ctx.cancelled || ctx.stopRequested) return false;
+      if (e.status === 499 || e.code === 'GENERATION_CANCELLED') {
+        await api.setPending(chatId, null).catch(() => {});
+        setStream(null);
+        busyRef.current = false;
+        gidRef.current = null;
+        abortRef.current = null;
+        return false;
+      }
       if (e.name === 'AbortError' && ctx.acked && !ctx.done) {
         /* manual reconnection in progress */
       } else if (!ctx.acked) {
@@ -566,26 +573,73 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
         return false;
       }
     }
+    if (ctx.cancelled || ctx.stopRequested) return false;
     if (ctx.epoch > 0 && !ctx.done) return ctx.acked;
     if (ctx.acked && !ctx.done && ctx.epoch === 0) {
       const result=await reattach(ctx);
       if(result==='superseded')return ctx.acked;
     }
-    if (ctx.cancelled) return false;
+    if (ctx.cancelled || ctx.stopRequested) return false;
     if (ctx.epoch > 1 && !ctx.done) return ctx.acked;
     if (ctx.done) await finishRun(ctx);
     else { setOffline(true); setError(tr("Conexão interrompida. A resposta permanece no servidor de origem; aguarde a recuperação.")); }
     return ctx.acked;
   }
 
-  async function stop() {
+  async function interruptActiveGeneration({ silent = false } = {}) {
+    const ctx = ctxRef.current;
     const gid = gidRef.current;
+    const pending = api.getPending(chatId);
+    const opId = ctx?.payload?.opId || pending?.opId;
+    if (!ctx && !busyRef.current && !gid) return true;
+    if (ctx) ctx.stopRequested = true;
+    setStream((s) => (s ? { ...s, stopping: true } : s));
+    const body = opId ? { opId } : undefined;
     if (!gid) {
+      if (ctx) ctx.cancelled = true;
       abortRef.current?.abort();
-      return;
+      await api.setPending(chatId, null).catch(() => {});
+      setStream(null);
+      busyRef.current = false;
+      gidRef.current = null;
+      abortRef.current = null;
+      await api.stopGeneration(chatId, 'active', body).catch(() => {});
+      if (!silent) {
+        await load();
+        onChanged();
+      }
+      return true;
     }
     try {
-      await api.stopGeneration(chatId, gid);
+      await api.stopGeneration(chatId, gid, body);
+    } catch (e) {
+      if (e?.status !== 404) {
+        if (ctx) ctx.stopRequested = false;
+        setStream((s) => (s ? { ...s, stopping: false } : s));
+        throw e;
+      }
+    }
+    if (silent) {
+      if (ctx) ctx.cancelled = true;
+      abortRef.current?.abort();
+      await api.setPending(chatId, null).catch(() => {});
+      setStream(null);
+      busyRef.current = false;
+      gidRef.current = null;
+      abortRef.current = null;
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    if (ctxRef.current === ctx && !ctx.finishing && !ctx.cancelled) {
+      abortRef.current?.abort();
+      await finishRun(ctx);
+    }
+    return true;
+  }
+
+  async function stop() {
+    try {
+      await interruptActiveGeneration({ silent: false });
     } catch (e) {
       setError(e.message);
     }
@@ -602,7 +656,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   let lastAsst = null;
   for (let i = history.length - 1; i >= 0; i--) if (history[i].role === 'assistant') { lastAsst = history[i]; break; }
   // Stable callbacks: messages are memoized and only render when their own content changes.
-  const openMenu = useEvent((m) => { if (!busy) setMenuMsg(m); });
+  const openMenu = useEvent((m) => { if (canOpenMessageMenu(m, busy)) setMenuMsg(m); });
   const onBranch = useEvent((m, d) => switchBranch(m, d));
   const onVersions = useEvent((m) => setVersionsFor(m));
   const onContinue = useEvent(() => {
@@ -623,6 +677,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
     setMenuMsg(null);
     if (!await confirm(m.role === 'user' ? tr("Apagar esta mensagem e as respostas dela? (fica na lixeira por 30 dias)") : tr("Apagar esta resposta? (fica na lixeira por 30 dias)"))) return;
     try {
+      if (busyRef.current) await interruptActiveGeneration({ silent: true });
       await api.deleteMessage(chatId, m.id);
       await load();
       onChanged();
@@ -635,8 +690,14 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
     const text = content.trim();
     if (!text || text === m.content) { setEditMsg(null); return; }
     if (m.role === 'user') {
-      const accepted = await run({ mode: 'edit', messageId: m.interactionId, content: text });
-      if (!accepted) throw new Error(tr("A correção não foi enviada. Confira a conexão e tente novamente."));
+      if (busyRef.current) {
+        await interruptActiveGeneration({ silent: true });
+      }
+      const targetId = m.interactionId || m.id;
+      const accepted = await run({ mode: 'edit', messageId: targetId, content: text });
+      if (!accepted && !ctxRef.current?.stopRequested) {
+        throw new Error(tr("A correção não foi enviada. Confira a conexão e tente novamente."));
+      }
       return;
     }
     try {
@@ -830,7 +891,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
               />
             );
           })}
-          {busy && <StreamCard onStop={onStop} idle={offline} />}
+          {busy && <StreamCard onStop={onStop} idle={offline} stopping={!!stream?.stopping} />}
           {error && (
             <div className="rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-300">
               <div className="flex items-start gap-2">
@@ -904,6 +965,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
           }}
           onHistoryCleared={() => {
             load();
+            loadCast();
             onChanged();
           }}
           onOpenCast={() => setCastOpen(true)}
@@ -930,7 +992,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
             <SheetButton icon={<Layers size={20} />} label={tr("Alternativas ({0})", [menuMsg.versionCount])} onClick={() => { setVersionsFor(menuMsg); setMenuMsg(null); }} />
           )}
           {menuMsg.role === 'assistant' && (
-            <SheetButton icon={<Info size={20} />} label={tr("Detalhes e tokens")} onClick={() => { setDetailFor(menuMsg); setMenuMsg(null); }} />
+            <SheetButton icon={<Info size={20} />} label={tr("Detalhes")} onClick={() => { setDetailFor(menuMsg); setMenuMsg(null); }} />
           )}
           <SheetButton icon={<Trash2 size={20} />} label={tr("Apagar")} danger onClick={() => deleteMsg(menuMsg)} />
         </Sheet>
@@ -1192,19 +1254,11 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
 
 export function UsageLine({ usage }) {
   useLanguage();
-  // preference: real provider count (request log); then the one returned by the gateway; otherwise an estimate (~)
-  const real = usage.provider?.usage;
-  const est = (k) => (usage.method?.[k] === 'estimated' ? '~' : '');
-  const input = real?.input ?? usage.input;
-  const output = real?.output ?? usage.output;
-  const reasoning = real?.reasoning ?? usage.reasoning;
+  // No token counts are shown in the app (user preference); only the effort/thinking confirmation.
   const p = usage.provider;
   return (
-    <span title={tr("Sem ~ = contado pelo provedor; ~ = estimado localmente")}>
-      ↑{real ? '' : est('input')}{fmtTokens(input)} ↓{real ? '' : est('output')}{fmtTokens(output)}
-      {reasoning != null ? tr(" · raciocínio {0}{1}", [real || usage.method?.reasoning === 'measured' ? '' : '~', fmtTokens(reasoning)]) : ''}
-      {real?.cacheRead ? tr(" · cache {0}", [fmtTokens(real.cacheRead)]) : ''}
-      {p?.thinkingEnabled === false ? tr(" · pensamento desligado{0}", [p.thinkingOk ? ' ✓' : '']) : p?.effortOk ? tr(" · esforço {0} ✓", [p.effortSent]) : ''}
+    <span>
+      {p?.thinkingEnabled === false ? tr("pensamento desligado{0}", [p.thinkingOk ? ' ✓' : '']) : p?.effortOk ? tr("esforço {0} ✓", [p.effortSent]) : ''}
     </span>
   );
 }
@@ -1217,7 +1271,7 @@ function ChatActions({ offline, retry, onContinue, onRegenerate, onStop, stoppin
   return (
     <div className="mc-chat-actions" onTouchStart={isolate} onPointerDown={isolate} onClick={isolate} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
       {onStop ? (
-        <button type="button" onClick={onStop} disabled={stopping} className={`mc-chat-action ${stopping ? 'mc-stopping' : ''}`} aria-label={tr("Parar geração")} aria-busy={stopping || undefined} title={tr("Parar geração")}>
+        <button type="button" onClick={onStop} disabled={stopping} className={`relative before:absolute before:-inset-2 before:content-[''] mc-chat-action ${stopping ? 'mc-stopping' : ''}`} aria-label={tr("Parar geração")} aria-busy={stopping || undefined} title={tr("Parar geração")}>
           <Square size={16} aria-hidden="true" />
         </button>
       ) : (
@@ -1257,19 +1311,16 @@ function ThinkingDots({ idle }) {
   );
 }
 
-function StreamCard({ onStop, idle }) {
+function StreamCard({ onStop, idle, stopping: externalStopping = false }) {
   useLanguage();
-  const [stopping, setStopping] = useState(false);
-  const timer = useRef(0);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  // Immediate feedback: vibrates, shows "Stopping…" and keeps the button pressed until the reply stops (or 6 s, to retry).
+  const [localStopping, setLocalStopping] = useState(false);
+  const stopping = externalStopping || localStopping;
   const stop = async () => {
     if (stopping) return;
-    setStopping(true);
+    setLocalStopping(true);
     try { navigator.vibrate?.(12); } catch { /* no vibration */ }
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setStopping(false), 6000);
-    try { await onStop(); } catch { setStopping(false); }
+    try { await onStop(); }
+    finally { setLocalStopping(false); }
   };
   return (
     <div className="mc-assistant">
@@ -1364,19 +1415,14 @@ function DetailSheet({ msg, chat, onClose }) {
         <Row k={u?.length?.thinkingEnabled === false ? tr("Esforço guardado (quando ligado)") : tr("Esforço pedido")} v={msg.effort || '—'} />
         {u?.length?.thinkingEnabled != null && <Row k={tr("Pensamento pedido")} v={u.length.thinkingEnabled ? tr("Ligado") : tr("Desligado")} />}
         {u?.length && <Row k={tr("Tamanho enviado")} v={tr("{0} caracteres · {1}", [u.length.maxCharacters, u.length.mode === 'target' ? tr("alvo aproximado") : tr("máximo")])} />}
-        {u?.length && <Row k={tr("Orçamento da API")} v={tr("{0} tokens · ~{1} de texto + margem e raciocínio", [u.length.apiMaxTokens, u.length.visibleTokens])} />}
         {u?.style?.after && <Row k={tr("Tamanho recebido")} v={tr("{0} caracteres", [u.style.after.characters])} />}
         {u?.style?.after?.maxMonologueCharacters > 0 && <Row k={tr("Maior sequência de fala")} v={tr("{0} / {1} caracteres{2}", [u.style.after.longestMonologueCharacters, u.style.after.maxMonologueCharacters, u.style.after.monologueOk ? '' : tr(" · excedeu o ajuste")])} />}
         {u?.style?.attempted && <Row k={tr("Ajuste da resposta")} v={u.style.accepted ? tr("Reescrita aplicada") : tr("Original preservada; reescrita não aceita")} />}
-        {u && <Row k={tr("Tokens de entrada")} v={`${u.method?.input === 'estimated' ? '~' : ''}${u.input} (${u.method?.input === 'estimated' ? tr("estimado") : tr("medido")})`} />}
-        {u && <Row k={tr("Tokens de saída")} v={`${u.method?.output === 'estimated' ? '~' : ''}${u.output} (${u.method?.output === 'estimated' ? tr("estimado") : tr("medido")})`} />}
-        {u && <Row k={tr("Raciocínio")} v={u.reasoning == null ? tr("não informado") : `${u.method?.reasoning === 'measured' ? '' : '~'}${u.reasoning} (${u.method?.reasoning === 'measured' ? tr("medido") : tr("estimado")})`} />}
         {u?.finish && <Row k={tr("Término")} v={u.finish} />}
-        {u?.provider?.usage && <Row k={tr("Entrada real (provedor)")} v={`${u.provider.usage.input}${u.provider.usage.cacheRead ? tr(" · {0} do cache", [u.provider.usage.cacheRead]) : ''}`} />}
         {u?.provider && !u.provider.notFound && (u.provider.thinkingEnabled === false ? <Row k={tr("Pensamento no provedor")} v={u.provider.thinkingOk ? tr("Desligado ✓") : tr("Desligamento não confirmado")} /> : <Row k={tr("Esforço no provedor")} v={`${u.provider.effortSent ?? tr("nenhum")} ${u.provider.effortOk ? tr("✓ confere com o preset") : tr("✗ esperado {0}", [u.provider.effortExpected])}`} />)}
         {u?.provider?.notFound && <Row k={tr("Esforço no provedor")} v={tr('não encontrado no registro do provedor')} />}
         <Row k={tr("Estado")} v={msg.status} />
-        <p className="pt-2 text-xs text-textMuted">{tr("O raciocínio interno do modelo nunca é exibido nem guardado; só a contagem aparece aqui.")}</p>
+        <p className="pt-2 text-xs text-textMuted">{tr("O raciocínio interno do modelo nunca é exibido nem guardado.")}</p>
         {msg.status && <p className="text-xs text-textMuted">{tr("Controle de esforço desta rota: ")}{confirm[msg.effort ? 'sent_unconfirmed' : 'not_applicable'] ? '' : ''}{tr("veja o ponto colorido no cabeçalho.")}</p>}
       </div>
     </Sheet>

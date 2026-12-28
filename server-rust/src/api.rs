@@ -1211,7 +1211,13 @@ async fn dispatch(
             if let ["generations", gid, "stop"] = rest
                 && post
             {
-                return Ok(response(state.generation.stop(&c, gid).await?, 200));
+                return Ok(response(
+                    state
+                        .generation
+                        .stop(&c, gid, b["opId"].as_str())
+                        .await?,
+                    200,
+                ));
             }
             if let ["operations", op_id] = rest
                 && get

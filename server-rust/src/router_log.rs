@@ -154,7 +154,7 @@ pub fn find(file: &Path, since: &str, last_user: &str, family: &str) -> Value {
                 json!({"found":true,"provider":row.get::<_,String>(1)?,"model":row.get::<_,String>(2)?,
                 "effort":provider_effort(family,&request),"maxTokens":request.get("max_tokens").or(request.pointer("/request/generationConfig/maxOutputTokens")),
                 "thinking":request.get("thinking").or(request.pointer("/request/generationConfig/thinkingConfig")),
-                "usage":{"input":tokens["prompt_tokens"],"output":tokens["completion_tokens"],"reasoning":tokens.get("reasoning_tokens").or(tokens.pointer("/completion_tokens_details/reasoning_tokens")),
+                "usage":{"input":tokens["prompt_tokens"],"output":tokens["completion_tokens"],
                     "cacheRead":tokens.get("cache_read_input_tokens").or(tokens.get("cached_tokens")).or(tokens.pointer("/prompt_tokens_details/cached_tokens")).or(usage.get("cache_read_input_tokens")),
                     "cacheWrite":tokens.get("cache_creation_input_tokens").or(usage.get("cache_creation_input_tokens"))}}),
             );

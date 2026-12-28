@@ -1,5 +1,5 @@
 //! Disposable model-facing views. Stored memories and identified text sources stay intact.
-use crate::{provenance, s};
+use crate::{provenance, rules, s};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -169,6 +169,65 @@ fn time(value: &Value) -> Value {
     out
 }
 
+pub fn cast_summary(value: &Value, persona: &str) -> String {
+    let persona_key = rules::key(persona);
+    let lines: Vec<String> = items(value)
+        .iter()
+        .filter(|c| {
+            c["active"] != false
+                && c["kind"] != "user"
+                && !s(c, "name").trim().is_empty()
+                && rules::key(&s(c, "name")) != persona_key
+        })
+        .take(20)
+        .map(|c| {
+            let name = s(c, "name");
+            let aliases: Vec<&str> = items(&c["aliases"])
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+                .take(4)
+                .collect();
+            let desc = s(c, "description");
+            let desc = desc.trim();
+            let alias_part = if aliases.is_empty() {
+                String::new()
+            } else {
+                format!(" (apelidos: {})", aliases.join(", "))
+            };
+            if desc.is_empty() {
+                format!("- {name}{alias_part}")
+            } else {
+                format!("- {name}{alias_part}: {desc}")
+            }
+        })
+        .collect();
+    if lines.is_empty() {
+        "nenhum registrado".into()
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn relationships_summary(value: &Value) -> String {
+    let parts: Vec<String> = items(value)
+        .iter()
+        .filter(|r| {
+            !s(r, "a").trim().is_empty()
+                && !s(r, "b").trim().is_empty()
+                && !s(r, "description").trim().is_empty()
+        })
+        .take(16)
+        .map(|r| format!("{} -> {}: {}", s(r, "a"), s(r, "b"), s(r, "description")))
+        .collect();
+    if parts.is_empty() {
+        "nenhuma registrada".into()
+    } else {
+        parts.join(" | ")
+    }
+}
+
 /// Full desktop extraction context; compact mode and retry truncation remain with the caller.
 pub fn desktop(
     input: &Value,
@@ -182,8 +241,11 @@ pub fn desktop(
     let mut seen = HashSet::new();
     let related = memories(related, &mut seen);
     let recovered = memories(&retrieval["candidates"], &mut seen);
+    let persona = s(&input["conv"], "persona");
+    let cast = cast_summary(&input["cast"], &persona);
+    let rels = relationships_summary(&input["relationships"]);
     format!(
-        "PERSONA: {}\nCENA ANTERIOR: {}\nTEMPO: {}\nFATOS ANTERIORES: {related}\nRECUPERAÇÃO: {recovered}\nTHREADS: {}\nHISTÓRICO ANTERIOR RELEVANTE (fontes identificadas):\n{previous}\n{}\nTEXTO DO TURNO (fragmento integral):\n{text}",
+        "PERSONA: {}\nELENCO CONHECIDO (identidades e parentescos fixos — NÃO altere papéis já definidos):\n{cast}\nRELAÇÕES ESTABELECIDAS: {rels}\nCENA ANTERIOR: {}\nTEMPO: {}\nFATOS ANTERIORES: {related}\nRECUPERAÇÃO: {recovered}\nTHREADS: {}\nHISTÓRICO ANTERIOR RELEVANTE (fontes identificadas):\n{previous}\n{}\nTEXTO DO TURNO (fragmento integral):\n{text}",
         input["conv"]["persona"],
         scene(current_scene),
         time(&input["timeline"]["current"]),

@@ -354,7 +354,10 @@ impl Database {
         p["name"] = json!(rules::clip(&format!("{} (cópia)", s(&src, "name")), 80));
         p["createdAt"] = json!(now());
         let out = self.create(&p)?;
-        for mut row in self.rows("SELECT * FROM characters WHERE conv_id=?", &[json!(c)])? {
+        for mut row in self.rows(
+            "SELECT * FROM characters WHERE conv_id=? AND (source!='narrative' OR kind='user')",
+            &[json!(c)],
+        )? {
             row["id"] = json!(id());
             row["conv_id"] = out["id"].clone();
             row["first_interaction_id"] = Value::Null;
@@ -389,6 +392,11 @@ impl Database {
         self.ensure_idle(c)?;
         let batch = id();
         self.exec("UPDATE interactions SET deleted_at=?,deleted_batch=? WHERE conv_id=? AND deleted_at IS NULL",&[json!(now()),json!(batch),json!(c)])?;
+        self.exec(
+            "DELETE FROM characters WHERE conv_id=? AND source='narrative' AND kind!='user'",
+            &[json!(c)],
+        )?;
+        self.reanalyze_cast(c)?;
         self.invalidate(c, None)?;
         Ok(json!({"ok":true,"batch":batch,"revision":self.bump(c)?}))
     }
@@ -444,6 +452,18 @@ impl Database {
             return Err(Error::new(404, "Item da lixeira não encontrado."));
         }
         self.invalidate(c, None)?;
+        for row in self.rows(
+            "SELECT entity_name, min(interaction_id) iid FROM character_states WHERE conv_id=? AND interaction_id IN (SELECT id FROM interactions WHERE conv_id=? AND deleted_at IS NULL) GROUP BY entity_key",
+            &[json!(c), json!(c)],
+        )? {
+            let name = s(&row, "entity_name");
+            if !name.is_empty() && self.resolve_cast(c, &name)?.is_null() {
+                let _ = self.save_cast(
+                    c,
+                    &json!({"name":name,"source":"narrative","firstInteractionId":row["iid"]}),
+                );
+            }
+        }
         Ok(json!({"revision":self.bump(c)?}))
     }
     pub(super) fn delete_message(&self, c: &str, message: &str) -> Result<Value> {

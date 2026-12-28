@@ -312,6 +312,9 @@ impl Process {
     }
 }
 impl LocalModels {
+    pub fn chat_model_path(&self) -> &std::path::Path {
+        &self.chat.model
+    }
     pub fn is_mobile(&self) -> bool {
         self.mobile.is_some()
     }
@@ -510,21 +513,26 @@ impl LocalModels {
         let default_home = base_profile.join("ModularChat-local");
         let home = env_path("MC_LOCAL_HOME", default_home);
         let exe = env_path("LLAMA_SERVER", home.join("llama-cuda/llama-server.exe"));
-        // Memory model: Nemotron 3.5 Bolt E4B 4GB (Q4_K_M, ~6.18 GiB) is optimized for local memory extraction,
-        // voice and structured tasks. `--fit` keeps as many layers as fit in VRAM and the rest in RAM.
-        // Falling back to Qwen3.5-9B or 4B if present.
+        // Memory model: prioritize 4B Qwen3.5 GGUFs that fit 100% inside 6 GB VRAM alongside a 16k KV cache
+        // (Q6_K ~3.28 GiB / Q5_K_M ~2.93 GiB), falling back to Nemotron-3.5-Bolt-E4B or Qwen3.5-9B if installed.
         let models = home.join("models");
         let chat_model = env_path(
             "LOCAL_CHAT_MODEL",
             [
+                "DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q6_K.gguf",
+                "Qwen3.5-4B-Q6_K.gguf",
+                "Qwen3.5-4B-Q5_K_M.gguf",
+                "Qwen3.5-4B-Q4_K_M.gguf",
+                "DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q5_K_M.gguf",
                 "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
                 "Qwen3.5-9B-Q4_K_M.gguf",
-                "Qwen3.5-4B-Q5_K_M.gguf",
             ]
             .iter()
             .map(|f| models.join(f))
             .find(|p| p.is_file())
-            .unwrap_or_else(|| models.join("Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf")),
+            .unwrap_or_else(|| {
+                models.join("DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q6_K.gguf")
+            }),
         );
         let embed_model = env_path(
             "LOCAL_EMBED_MODEL",
