@@ -20,7 +20,7 @@ ModularChat 5.0.0 (Pierogi Edition) is a major release centered on **Sync 5.0** 
   - Standalone `ModularChat.exe` (4.94 MB) and `ModularChat-5.0.0-Setup.exe` (11.27 MB) built with native Rust (`tao` + `wry` Edge WebView2) — no Electron and no stray console popups.
   - **3 languages (`en`, `pt-BR`, `zh-TW`)** with automatic Windows locale detection and live titlebar updates.
   - Collapsible **top-left Terminal (`>_`) console drawer** (`290 px`, ANSI-clean output via `NO_COLOR=1` + CSI stripping), **bottom-left sidebar Quick Mobile Pairing card** (always visible across tabs with **single primary active LAN IPv4** filtering `vEthernet`/`WSL`/`Hyper-V`/`VirtualBox`/`VMware`/`Docker`/`Tailscale` adapters, SVG **QR Code**, 6-digit code, PC hostname, and MAC address), **external running server auto-detection** via `/api/health`, **top-right Build & Update + selectable Build Output Folder (`buildOutputDir`)**, **collapsible `Server Runtime` section** (compact by default, clickable paths opening Windows Explorer), Windows Job Object child cleanup, Antigravity CLI account switching, and UTF-8 BOM-safe atomic config saves (`launcher-config.json`, `providers.json`, `remote-llm.json`).
-  - Safe `%TEMP%` staging with automatic RAII cleanup — personal vaults, keys, `.env`, `providers.json`, `remote-llm.json`, and backups are never bundled, overwritten, or deleted during install or uninstall.
+  - Safe `%TEMP%` extraction with automatic cleanup — existing encrypted vaults, keys, `.env`, `providers.json`, `remote-llm.json`, and backups are never overwritten or deleted during install, upgrade, or uninstall.
 
 - **One-Tap QR Code Wi-Fi Pairing & Protected Local Host**
   - The built-in `"Android local"` loopback credential is now hidden from removable lists and protected against deletion on both client and server (`403 PROTECTED_LOCAL_HOST`).
@@ -34,7 +34,7 @@ ModularChat 5.0.0 (Pierogi Edition) is a major release centered on **Sync 5.0** 
 - **32k Long-Conversation Memory, Ceiling Repair & Model Catalog**
   - Stratified timeline selection (`32/24/14` caps), `[ARCOS ANTERIORES RELEVANTES]` with 3-turn rolling ACP dedup, expanded retrieved memories (`8 -> 14`, +6 private), scene-prioritized relationships (`16`), Map-Reduce episode consolidation (`>= 8` turns), fuzzy `replaces` superseding (preserving kinship/pinned facts), stratified open threads, scene-entity boost (`0.45`), and short-turn embedding enrichment.
   - Default context sweet spot set to `32,000` tokens (`soft = 27,200`, `target = 23,664`), plus focused ceiling-hit editorial repair (`ceiling_edit_body` / `ceiling_edit_instruction`).
-  - Added **Gemini Neon** (`antigravity:gemini-4-neon`, `PRESET_VERSION = 15`), stale local GGUF path auto-fallback with anti-repetition penalties, and fixed the false local-memory warning in `MemoryScreen` (`"managed by PC"`).
+  - Added **Gemini Neon** built-in preset, stale local GGUF path auto-fallback with anti-repetition penalties, and fixed the false local-memory warning in `MemoryScreen` (`"managed by PC"`).
 
 - **Android Background Keep-Alive & Android 16 Live Updates**
   - Android 16 Live Updates (`POST_PROMOTED_NOTIFICATIONS`, `setRequestPromotedOngoing`, `setShortCriticalText`), silent `FOREGROUND_SERVICE_IMMEDIATE` notification channel, one-time Android 13+ notification prompt, and `onTimeout` cleanup.
@@ -42,11 +42,11 @@ ModularChat 5.0.0 (Pierogi Edition) is a major release centered on **Sync 5.0** 
 
 #### Verification Summary
 
-- Node.js full suite (`node --test tests/*.test.js`): **421 passed, 0 failed, 3 skipped** (424 total).
-- Rust server `--lib`: **111 passed, 0 failed** (3 ignored) + targeted integration suites green (`contracts` 49/49, `sync_contracts` 38/38, `persistence` 11/11, `m2_concurrency_and_safeguards` 22/22, `backend_boundaries` 5/5, `regression_trash_individual_and_bulk` 3/3, `regression_cast_lifecycle_and_role_lock` 4/4, `regression_context_40k_and_ceiling_repair` 2/2).
-- PC Server Manager (`launcher-rust`): **21/21 passed** (including external `/api/pair/start` detection, UTF-8 BOM, ANSI stripping, Explorer target resolution, and `buildOutputDir` copy tests).
-- Windows Installer (`installer-rust`): **5/5 passed** + `%TEMP%` silent install & personal-data preservation verified.
-- Android JUnit (`:app:testDebugUnitTest`): **6/6 passed**.
+- Node.js integration & regression suite: **421 passed, 0 failed** (3 skipped)
+- Rust server (`--lib` + integration suites): **111 unit tests + all contract/sync/persistence/regression suites passing**
+- PC Server Manager (`launcher-rust`): **21/21 passed**
+- Windows Installer (`installer-rust`): **5/5 passed**
+- Android JUnit (`:app:testDebugUnitTest`): **6/6 passed**
 
 #### Artifacts
 

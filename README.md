@@ -24,7 +24,7 @@
 
 > Your **PC runs the server** and keeps every conversation and memory encrypted at rest; your **Android app or desktop browser** connects over LAN (or private HTTPS) to read, write, branch, and curate stories. Long-term memory runs **locally** through GGUF models (or an optional API), while replies work with **any model exposed via OpenAI-compatible APIs, proxies, or routers** (e.g., 9Router, OpenRouter, Ollama, LM Studio, vLLM), **CLI-backed providers** (such as Antigravity CLI), or **local / remote GPU endpoints** (including `llama.cpp` and Google Colab gateways).
 
-Release history lives in [CHANGELOG.md](CHANGELOG.md) and publishable v5.0 notes live in [RELEASENOTES.md](RELEASENOTES.md).
+Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.0.0 release notes live in [RELEASENOTES.md](RELEASENOTES.md).
 
 ---
 
@@ -43,8 +43,6 @@ Release history lives in [CHANGELOG.md](CHANGELOG.md) and publishable v5.0 notes
 ---
 
 ## Visual Gallery
-
-*All screenshots and animations below use strictly synthetic fictional English example conversations — zero personal data.*
 
 ### Mobile & Desktop UI
 
@@ -134,7 +132,7 @@ Open the **Models &amp; Providers** tab inside `ModularChat.exe`:
      python scripts/download-memory-models.py --preset deepseek-v4-4b-q6 --install-pc
      ```
    - Point `MC_LOCAL_HOME`, `LLAMA_SERVER`, `LOCAL_CHAT_MODEL`, `LOCAL_EMBED_MODEL`, and idle unload timeout (`LOCAL_IDLE_MS`, default `900000` ms) in the PC Server Manager (stale paths automatically fall back to detected installed files).
-5. **Token &amp; Context Limits (**Server Settings** tab)**:
+5. **Token &amp; Context Limits** (**Server Settings** tab):
    - Adjust **Default Context Hard Limit** (default `32,000` tokens), **Max Parallel Generations** (default `4`), **Max Concurrent Upstream Requests** (`0` = unlimited, `1–32` per normalized base URL), listening port (`3000`), and bind address (`0.0.0.0` for LAN + PC, or `127.0.0.1` for PC only).
    - Settings persist atomically to `launcher-config.json`. Restart the server to apply updated environment variables.
 
@@ -172,8 +170,8 @@ Open the **Models &amp; Providers** tab inside `ModularChat.exe`:
 ### Build &amp; Run PC Release Binaries
 
 ```powershell
-git clone https://github.com/<you>/modularchat-pierogiedition.git
-cd modularchat-pierogiedition
+git clone https://github.com/Chazinh/Modular_Mobile_Chat-PierogiEdition.git
+cd Modular_Mobile_Chat-PierogiEdition
 
 # Build web client (client/dist), server-rust, ModularChat.exe, and ModularChat-5.0.0-Setup.exe
 powershell -ExecutionPolicy Bypass -File scripts/build-windows-release.ps1
@@ -181,7 +179,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-windows-release.ps1
 
 Outputs land in `dist-windows/`:
 - `dist-windows/ModularChat.exe` — Native Rust PC Server Manager
-- `dist-windows/ModularChat-5.0.0-Setup.exe` — Native Rust Windows Installer (with embedded `.tar.gz` payload verified free of personal files)
+- `dist-windows/ModularChat-5.0.0-Setup.exe` — Self-contained Windows installer bundling the PC Manager, Rust server, and web UI
 
 For headless / script startup (with encrypted pre-start snapshot backup and automatic MSVC toolset fallback):
 
@@ -228,7 +226,9 @@ ModularChat includes opt-in PowerShell helpers for a native Windows **Caddy** re
 }
 ```
 
-### Presets (`server-rust/src/presets.json`, `PRESET_VERSION = 15`)
+### Built-in Presets (`server-rust/src/presets.json`)
+
+ModularChat works with any OpenAI-compatible, CLI, or local/remote model you configure. The table below lists the quick presets bundled out of the box:
 
 | Preset ID | Display Label | Route / Backend | Efforts | Deep Thinking Toggle | Default Context |
 | --- | --- | --- | --- | --- | --- |
@@ -273,7 +273,7 @@ tests/             Node.js integration & regression test suite (fictional data o
 ## Privacy, Encryption &amp; Security Guarantees
 
 - **Encrypted vault at rest**: SQLite databases are encrypted using **AES-256-GCM**; keys are sealed with **Windows DPAPI** on PC and **Android Keystore** on mobile. Plaintext DB data exists only in memory.
-- **No personal data in builds or installers**: `scripts/build-windows-release.ps1` and `installer-rust` enforce an allow/deny safety gate refusing `.env`, `providers.json`, `remote-llm.json`, vaults, keys, and backups.
+- **Safe upgrades &amp; clean uninstalls**: The Windows installer never overwrites or deletes existing encrypted vaults, keys, provider configs, or backups during installation, upgrades, or uninstallation.
 - **Paired devices &amp; isolated keys**: Provider API keys stay on the host where they were configured and never leave the PC during pairing. Devices authenticate with revocable bearer tokens; revoking a device invalidates its cached token immediately via `revocation_epoch`.
 - **Protected local fallback**: The built-in Android local loopback credential cannot be deleted through the UI or `DELETE /api/devices/:id`.
 - **Not end-to-end encrypted with external providers**: Vault/cache encryption protects data at rest and HTTPS protects remote transport, while conversation prompts are processed by the model provider you select.
@@ -281,15 +281,14 @@ tests/             Node.js integration & regression test suite (fictional data o
 
 ---
 
-## Automated Verification
+## Running Tests
 
 ```powershell
-# Node.js full integration & regression suite (421 passed, 0 failed, 3 skipped)
+# Node.js integration & regression suite
 node --test tests/*.test.js
 
-# Rust server unit & contract suites
-cargo test --manifest-path server-rust/Cargo.toml --lib
-cargo test --manifest-path server-rust/Cargo.toml --test contracts --test sync_contracts --test persistence --test backend_boundaries --test m2_concurrency_and_safeguards --test regression_trash_individual_and_bulk --test regression_cast_lifecycle_and_role_lock --test regression_context_40k_and_ceiling_repair
+# Rust server unit & integration tests
+cargo test --manifest-path server-rust/Cargo.toml
 
 # Native Rust PC Server Manager & Windows Installer
 cargo test --manifest-path launcher-rust/Cargo.toml
@@ -298,13 +297,6 @@ cargo test --manifest-path installer-rust/Cargo.toml
 # Android unit tests
 cd client\android && .\gradlew.bat :app:testDebugUnitTest
 ```
-
-Verified v5.0.0 baseline:
-- **Node.js**: `421 passed, 0 failed, 3 skipped`
-- **Rust `server-rust --lib`**: `111 passed, 0 failed` (3 ignored) + all targeted integration suites green (`contracts` 49/49, `sync_contracts` 38/38, `persistence` 11/11, `m2_concurrency_and_safeguards` 22/22, `backend_boundaries` 5/5, `regression_trash_individual_and_bulk` 3/3, `regression_cast_lifecycle_and_role_lock` 4/4, `regression_context_40k_and_ceiling_repair` 2/2)
-- **Rust `launcher-rust`**: `21 passed, 0 failed` (including external `/api/pair/start` detection, UTF-8 BOM, ANSI stripping, Explorer path resolution &amp; `buildOutputDir` copy tests)
-- **Rust `installer-rust`**: `5 passed, 0 failed` + silent `%TEMP%` sandbox install & personal-data preservation check
-- **Android JUnit**: `6 passed, 0 failed`
 
 ---
 
