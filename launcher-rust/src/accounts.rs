@@ -313,7 +313,7 @@ pub fn render_qr_svg(payload: &str) -> Option<String> {
     let code = QrCode::new(payload.as_bytes()).ok()?;
     let svg_markup = code
         .render::<svg::Color>()
-        .min_dimensions(156, 156)
+        .min_dimensions(184, 184)
         .dark_color(svg::Color("#1a0b15"))
         .light_color(svg::Color("#faf4f8"))
         .quiet_zone(true)
@@ -802,6 +802,21 @@ mod tests {
         let svg = render_qr_svg(&url).unwrap();
         assert!(svg.contains("<svg"));
         assert!(svg.contains("</svg>"));
+        assert!(svg.contains("viewBox="));
+        let width: u32 = svg
+            .split("width=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .and_then(|val| val.parse().ok())
+            .expect("svg numeric width");
+        let height: u32 = svg
+            .split("height=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .and_then(|val| val.parse().ok())
+            .expect("svg numeric height");
+        assert!(width >= 184, "expected QR SVG width >= 184, got {width}");
+        assert!(height >= 184, "expected QR SVG height >= 184, got {height}");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>ModularChat 5.0 — Server Manager</title>
+<title>ModularChat 5.0.2 — Server Manager</title>
 <style>
   :root {
     --bg-base: #100b10;
@@ -84,7 +84,7 @@
 
   /* Top Header */
   .topbar {
-    height: 56px;
+    height: 52px;
     flex: none;
     display: flex;
     align-items: center;
@@ -222,22 +222,31 @@
 
   /* Left Rail */
   .rail {
-    width: 286px;
+    width: 316px;
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 12px;
+    gap: 7px;
+    padding: 8px 10px;
     border-right: 1px solid var(--hairline);
     background: var(--gl-rail);
     overflow-y: auto;
   }
   .rail-card {
-    padding: 12px;
-    border-radius: 15px;
+    padding: 9px 10px;
+    border-radius: 14px;
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 6px;
+  }
+  .rail-ctrl-card .btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-radius: 10px;
+  }
+  .rail-ctrl-card .btn-full {
+    height: 28px;
   }
   .btn-row { display: flex; gap: 7px; }
   .btn {
@@ -279,17 +288,17 @@
   .url-box {
     background: var(--gl-input);
     border: 1px solid rgba(255,255,255,0.07);
-    border-radius: 10px;
-    padding: 7px 8px;
+    border-radius: 9px;
+    padding: 4px 7px;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 1px;
   }
-  .url-label { font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .url-label { font-size: 9.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.15; }
   .url-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
   .url-val {
     font-family: "Cascadia Mono", "Consolas", monospace;
-    font-size: 11px;
+    font-size: 10.5px;
     color: var(--rose);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -309,41 +318,24 @@
   }
   .mini-copy:hover { color: #fff; border-color: var(--plum-soft); }
 
-  .pair-chip {
-    background: linear-gradient(135deg, rgba(130, 34, 87, 0.25), rgba(38, 20, 36, 0.85));
-    border: 1px solid rgba(230, 146, 196, 0.30);
-    border-radius: 11px;
-    padding: 8px 10px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .pair-digits {
-    font-family: "Cascadia Mono", "Consolas", monospace;
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    color: #fff;
-  }
-
   .nav {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 2px;
   }
   .nav-btn {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 8px;
     width: 100%;
     text-align: left;
-    padding: 9px 12px;
-    border-radius: 12px;
+    padding: 6px 10px;
+    border-radius: 10px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-dim);
-    font-size: 12.5px;
+    font-size: 12px;
+    line-height: 1.25;
     font-weight: 600;
     cursor: pointer;
     transition: background .15s ease, color .15s ease, border-color .15s ease;
@@ -563,36 +555,6 @@
   .chip:hover { color: #fff; border-color: var(--plum-soft); }
   .chip.active { background: rgba(130, 34, 87, 0.45); border-color: var(--plum-soft); color: #fff; }
 
-  .qr-wrap {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-  }
-  .qr-box {
-    width: 134px;
-    height: 134px;
-    flex: none;
-    border-radius: 13px;
-    overflow: hidden;
-    background: #faf4f8;
-    padding: 5px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 8px 20px -8px var(--shadow);
-  }
-  .qr-kv {
-    display: grid;
-    grid-template-columns: 74px minmax(0, 1fr);
-    gap: 5px 8px;
-    align-items: center;
-    font-size: 11px;
-  }
-  .qr-kv .kv-v {
-    font-size: 10.5px;
-  }
-  .qr-box svg { width: 100%; height: 100%; display: block; }
-
   .test-box {
     border-radius: 10px;
     padding: 8px 10px;
@@ -622,46 +584,123 @@
     height: 290px;
     border-top-width: 1px;
   }
-  .rail { padding: 10px 11px; gap: 8px; }
-  .rail-card { padding: 10px 11px; gap: 7px; }
-  .nav { gap: 3px; }
-  .nav-btn { padding: 7px 11px; font-size: 12px; }
-  .rail-qr-card { margin-top: auto; padding: 10px 11px; gap: 7px; }
-  .rail-qr-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .rail-qr-title { font-size: 11.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .rail-qr-body { display: flex; align-items: center; gap: 9px; }
+  .rail-qr-card { margin-top: auto; padding: 9px 10px; gap: 6px; }
+  .rail-qr-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+  .rail-qr-title { font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; flex-shrink: 0; }
+  .rail-qr-live { display: flex; flex-direction: column; align-items: center; gap: 5px; }
   .rail-qr-box {
-    width: 104px;
-    height: 104px;
+    width: 192px;
+    height: 192px;
     flex: none;
-    border-radius: 10px;
+    border: 0;
+    border-radius: 12px;
     overflow: hidden;
     background: #faf4f8;
     padding: 4px;
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 6px 16px -6px var(--shadow);
+    box-shadow: 0 8px 22px -8px var(--shadow);
+    cursor: zoom-in;
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+  .rail-qr-box:hover {
+    transform: scale(1.02);
+    box-shadow: 0 10px 26px -8px rgba(230, 146, 196, 0.36);
+  }
+  .rail-qr-box:focus-visible {
+    outline: 2px solid var(--plum-soft);
+    outline-offset: 2px;
   }
   .rail-qr-box svg { width: 100%; height: 100%; display: block; }
-  .rail-qr-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+  .rail-qr-code-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 2px 2px 0;
+  }
   .rail-qr-digits {
     font-family: "Cascadia Mono", "Consolas", monospace;
-    font-size: 17px;
+    font-size: 18px;
     font-weight: 700;
     letter-spacing: 0.1em;
     color: #fff;
     line-height: 1.1;
   }
-  .rail-qr-line {
+  .rail-qr-meta-line {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
     font-family: "Cascadia Mono", "Consolas", monospace;
     font-size: 10px;
+    color: var(--text-dim);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rail-qr-meta-line > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .rail-qr-sep { flex: none; opacity: 0.55; }
+  .rail-qr-line {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 10.5px;
     color: var(--text-dim);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .rail-qr-hint { font-size: 10.5px; color: var(--text-muted); line-height: 1.32; margin: 0; }
+  .rail-qr-hint { font-size: 10px; color: var(--text-muted); line-height: 1.28; margin: 0; text-align: center; }
+
+  .qr-zoom-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    background: rgba(10, 5, 11, 0.80);
+    backdrop-filter: blur(10px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .qr-zoom-card {
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 356px;
+  }
+  .qr-zoom-box {
+    width: 288px;
+    height: 288px;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #faf4f8;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.78);
+    cursor: zoom-out;
+  }
+  .qr-zoom-box svg { width: 100%; height: 100%; display: block; }
+  .qr-zoom-digits {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: #fff;
+  }
   .term-bar {
     height: 34px;
     flex: none;
@@ -726,7 +765,7 @@
       <div class="brand">
         <img class="brand-logo" src="/assets/logo.png" alt="ModularChat" />
         <div>
-          <div class="brand-name" data-i18n="app.brand">ModularChat 5.0</div>
+          <div class="brand-name" data-i18n="app.brand">ModularChat 5.0.2</div>
           <div class="brand-sub" data-i18n="app.subtitle">Native Rust Server Manager</div>
         </div>
       </div>
@@ -748,7 +787,7 @@
   <div class="shell">
     <!-- Left Rail (Always Visible Controls + Flat Navigation) -->
     <aside class="rail">
-      <div class="glass rail-card">
+      <div class="glass rail-card rail-ctrl-card">
         <div class="btn-row">
           <button id="btn-start-stop" class="btn btn-primary" style="flex:1;" data-i18n="ctrl.start">Start Server</button>
           <button id="btn-restart" class="btn" data-i18n="ctrl.restart">Restart</button>
@@ -779,28 +818,31 @@
         <button class="nav-btn" data-tab="settings"><span class="nav-dot"></span><span data-i18n="nav.settings">Server Settings</span></button>
       </nav>
 
-      <!-- Quick Mobile Pairing (QR + 6-digit code in bottom-left rail, always visible) -->
+      <!-- Quick Pairing (Large centered vertical QR + 6-digit code in bottom-left rail, always visible) -->
       <div class="glass rail-card rail-qr-card">
         <div class="rail-qr-head">
-          <span class="rail-qr-title" data-i18n="overview.pairingCard">Quick Mobile Pairing</span>
+          <span class="rail-qr-title" data-i18n="overview.pairingCard">Quick Pairing</span>
           <button id="btn-new-code-ov" class="mini-copy" type="button" data-i18n="ctrl.refreshCode">New Code</button>
         </div>
         <div id="ov-qr-empty" class="rail-qr-hint" data-i18n="overview.pairingHint">
           Start the server to display the 6-digit pairing code and scannable LAN QR code.
         </div>
-        <div id="ov-qr-live" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
-          <div class="rail-qr-body">
-            <div id="ov-qr-box" class="rail-qr-box"></div>
-            <div class="rail-qr-meta">
-              <div class="url-label" data-i18n="ctrl.pairingCode">Pairing Code</div>
-              <div id="ov-pair-code" class="rail-qr-digits selectable">------</div>
-              <button class="mini-copy" id="copy-pair-code" type="button" style="width:fit-content;" data-i18n="ctrl.copy">Copy</button>
-              <span id="ov-hostname" class="rail-qr-line selectable" title="PC Name">—</span>
-              <span id="ov-mac" class="rail-qr-line selectable" title="MAC Address">—</span>
+        <div id="ov-qr-live" class="rail-qr-live hidden">
+          <button id="ov-qr-box" class="rail-qr-box" type="button" aria-label="Zoom QR code"></button>
+          <div class="rail-qr-code-row">
+            <span id="ov-pair-code" class="rail-qr-digits selectable">------</span>
+            <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+              <button class="mini-copy" id="btn-qr-zoom" type="button" data-i18n="overview.zoomQr">Zoom</button>
+              <button class="mini-copy" id="copy-pair-code" type="button" data-i18n="ctrl.copy">Copy</button>
             </div>
           </div>
+          <div class="rail-qr-meta-line">
+            <span id="ov-hostname" class="selectable" title="PC Name">—</span>
+            <span id="ov-mac-sep" class="rail-qr-sep hidden">·</span>
+            <span id="ov-mac" class="selectable hidden" title="MAC Address">—</span>
+          </div>
           <p class="rail-qr-hint" data-i18n="overview.scanQr"></p>
-          <details id="ov-sec-ips-wrap" class="hidden" style="font-size:10px;color:var(--text-muted);">
+          <details id="ov-sec-ips-wrap" class="hidden" style="font-size:10px;color:var(--text-muted);width:100%;text-align:center;">
             <summary data-i18n="overview.otherIps">Secondary adapters</summary>
             <div id="ov-sec-ips" class="selectable" style="font-family:monospace;margin-top:3px;"></div>
           </details>
@@ -1079,30 +1121,6 @@
               </div>
             </div>
           </div>
-
-          <div class="glass card">
-            <div class="card-head">
-              <h2 class="card-title" data-i18n="accounts.devicesCard">Mobile &amp; Browser Pairing</h2>
-              <button id="btn-new-code-acc" class="btn btn-sm" data-i18n="ctrl.refreshCode">New Code</button>
-            </div>
-            <p class="desc" data-i18n="accounts.devicesNote"></p>
-            <div id="acc-qr-live" class="qr-wrap hidden">
-              <div id="acc-qr-box" class="qr-box"></div>
-              <div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:0;">
-                <div class="pair-digits selectable" id="acc-pair-code">------</div>
-                <div class="kv-grid" style="grid-template-columns:110px 1fr;">
-                  <span class="kv-k" data-i18n="overview.pcName">PC Name</span>
-                  <span id="acc-hostname" class="kv-v selectable">—</span>
-                  <span class="kv-k" data-i18n="ctrl.lanUrl">Mobile LAN URL</span>
-                  <span id="acc-lan-url" class="kv-v selectable">—</span>
-                  <span class="kv-k" data-i18n="overview.macAddress">MAC Address</span>
-                  <span id="acc-mac" class="kv-v selectable">—</span>
-                </div>
-                <p class="desc" data-i18n="accounts.openBrowserNote"></p>
-              </div>
-            </div>
-            <div id="acc-qr-empty" class="note note-warn" data-i18n="overview.pairingHint"></div>
-          </div>
         </section>
 
         <!-- TAB 4: SERVER SETTINGS -->
@@ -1205,6 +1223,19 @@
         <div id="term-body" class="term-body selectable"></div>
       </section>
     </div>
+  </div>
+</div>
+
+<div id="qr-zoom-modal" class="qr-zoom-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="qr-zoom-title">
+  <div class="glass qr-zoom-card">
+    <div class="rail-qr-head" style="width:100%;">
+      <span id="qr-zoom-title" class="card-title" data-i18n="overview.pairingCard">Quick Pairing</span>
+      <button id="btn-qr-zoom-close" class="mini-copy" type="button" data-i18n="terminal.close">Close</button>
+    </div>
+    <div id="qr-zoom-box" class="qr-zoom-box"></div>
+    <div id="qr-zoom-code" class="qr-zoom-digits selectable">------</div>
+    <div id="qr-zoom-url" class="rail-qr-line selectable" style="max-width:316px;text-align:center;">—</div>
+    <div id="qr-zoom-meta" class="rail-qr-line selectable" style="max-width:316px;text-align:center;">—</div>
   </div>
 </div>
 
@@ -1388,32 +1419,36 @@
     $("rail-lan-url").textContent = st.lanUrl || "127.0.0.1 only";
     $("rail-lan-wrap").classList.toggle("hidden", !st.lanUrl);
 
-    // Pairing code + QR
+    // Pairing code + QR (single sidebar card + on-demand zoom modal)
     const hasPairing = isRunning && !!srv.pairingCode;
     $("btn-new-code-ov").disabled = !isRunning;
-    $("btn-new-code-acc").disabled = !isRunning;
     $("ov-qr-live").classList.toggle("hidden", !hasPairing);
     $("ov-qr-empty").classList.toggle("hidden", hasPairing);
-    $("acc-qr-live").classList.toggle("hidden", !hasPairing);
-    $("acc-qr-empty").classList.toggle("hidden", hasPairing);
 
     if (hasPairing) {
+      const host = st.lan.hostname || "ModularChat-PC";
+      const mac = st.lan.primaryMac || "";
       $("ov-pair-code").textContent = srv.pairingCode;
-      $("acc-pair-code").textContent = srv.pairingCode;
-      $("ov-hostname").textContent = st.lan.hostname || "ModularChat-PC";
-      $("ov-hostname").title = st.lan.hostname || "ModularChat-PC";
-      $("acc-hostname").textContent = st.lan.hostname || "ModularChat-PC";
-      $("acc-lan-url").textContent = st.lanUrl || st.localUrl;
-      $("ov-mac").textContent = st.lan.primaryMac || "—";
-      $("ov-mac").title = st.lan.primaryMac || "—";
-      $("acc-mac").textContent = st.lan.primaryMac || "—";
+      $("ov-hostname").textContent = host;
+      $("ov-hostname").title = host;
+      $("ov-mac").textContent = mac || "—";
+      $("ov-mac").title = mac;
+      $("ov-mac").classList.toggle("hidden", !mac);
+      $("ov-mac-sep").classList.toggle("hidden", !mac);
+      $("qr-zoom-code").textContent = srv.pairingCode;
+      $("qr-zoom-url").textContent = st.lanUrl || st.localUrl;
+      $("qr-zoom-meta").textContent = mac ? `${host} · ${mac}` : host;
+      $("ov-qr-box").setAttribute("aria-label", t("overview.zoomQr"));
+      $("ov-qr-box").title = t("overview.zoomQr");
       if (st.qrSvg) {
         $("ov-qr-box").innerHTML = st.qrSvg;
-        $("acc-qr-box").innerHTML = st.qrSvg;
+        $("qr-zoom-box").innerHTML = st.qrSvg;
       }
       const sec = (st.lan && st.lan.secondaryIps) || [];
       $("ov-sec-ips-wrap").classList.toggle("hidden", sec.length === 0);
       $("ov-sec-ips").textContent = sec.map((ip) => `http://${ip}:${st.config.port}`).join(" · ");
+    } else {
+      $("qr-zoom-modal").classList.add("hidden");
     }
 
     // Overview card (collapsible Server Runtime with clickable Explorer paths)
@@ -1744,7 +1779,26 @@
     }
   }
   $("btn-new-code-ov").onclick = refreshPairCode;
-  $("btn-new-code-acc").onclick = refreshPairCode;
+
+  function openQrZoom() {
+    if (!appState || appState.server.state !== "running" || !appState.server.pairingCode) return;
+    $("qr-zoom-modal").classList.remove("hidden");
+  }
+  function closeQrZoom() {
+    $("qr-zoom-modal").classList.add("hidden");
+  }
+  $("ov-qr-box").onclick = openQrZoom;
+  $("btn-qr-zoom").onclick = openQrZoom;
+  $("btn-qr-zoom-close").onclick = closeQrZoom;
+  $("qr-zoom-box").onclick = closeQrZoom;
+  $("qr-zoom-modal").onclick = (e) => {
+    if (e.target === $("qr-zoom-modal")) closeQrZoom();
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("qr-zoom-modal").classList.contains("hidden")) {
+      closeQrZoom();
+    }
+  });
 
   $("copy-local-url").onclick = () => copyText($("rail-local-url").textContent, $("copy-local-url"));
   $("copy-lan-url").onclick = () => copyText($("rail-lan-url").textContent, $("copy-lan-url"));

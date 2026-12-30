@@ -7,6 +7,29 @@ implemented features.
 
 ## Released
 
+### ModularChat 5.0.2 (Pierogi Edition) — 2026-12-30
+
+- **Smooth Eye Care Sliders (`client/src/eyecare.js`, `client/src/components/HomeDrawer.jsx`, `client/src/components/GlobalSettings.jsx`)**:
+  - Cached applied `:root` CSS variables via a `WeakMap` so unchanged custom properties are skipped on slider updates, and added single-`requestAnimationFrame` coalescing (`scheduleEyeCare`, `flushEyeCare`, `resetEyeCareCache`).
+  - Extracted isolated `EyeCareControls` reused in both `HomeDrawer` and `GlobalSettings`, updating labels and previews directly during drags with zero parent React re-renders and debounced persistence (`180 ms` plus release/unmount flush).
+- **Chat-Open Reliability & Restored Open Animation (`client/src/nav.js`, `client/src/press-feedback.js`, `client/src/glass.css`)**:
+  - Fixed a stale `popstate` race in `nav.js` where delayed `history.go(-n)` callbacks from closing a previous layer could pop a newly opened chat (tracking `inFlightBack` and `layerSeq` while staying safe when WebViews swallow `popstate`).
+  - Removed `background-attachment: fixed` from transformed and mobile surfaces in `glass.css` and hardened `press-feedback.js` (`computeExpandFrames`) with zero-rect guards, pre-resolved RGB rim colors, safe `flushSync`/`animate` handling, and a fallback cleanup timer to restore smooth chat-open scaling.
+- **Compact Message Action Bar (`client/src/components/ChatView.jsx`, `client/src/index.css`)**:
+  - Reduced the Regenerate / Continue action bar, version pill, and icon footprint inside assistant cards by roughly 30% (`25×25 px` buttons with generous invisible touch targets, `15 px` Continue, `14 px` Regenerate, `10 px` Layers, `12 px` Stop, and tighter footer padding).
+- **Fullscreen Mobile QR Code Scanner (`client/src/components/QrScannerModal.jsx`, `client/src/locales/en.json`)**:
+  - Rendered the scanner via `createPortal` to `document.body` so it fills the entire viewport (`fixed inset-0`) even when opened from the side drawer.
+  - Upgraded the rear camera stream to ideal `1920×1080` with continuous autofocus, hardware zoom auto-selection and a `1× / 1.8× / 2.5×` toggle pill, a centered Plum Wine reticle with offscreen cropped-canvas fallback (`detectCroppedReticle`), compact bottom photo/paste actions, and full camera track cleanup on close/visibility changes.
+- **Persona Editor Layout & Android Keyboard Stability (`client/src/components/PersonaManager.jsx`, `client/src/drawer.css`)**:
+  - Removed the forced full-height sheet layout (`full`) so the editor wraps its content without excess empty space at the bottom, bounded the textarea height (`min-h-[112px] max-h-[34dvh]`), and disabled `backdrop-filter` on control/persona sheets and while inputs hold focus to eliminate Android keyboard resize flickering.
+- **Plum Wine Palette Harmony (`client/src/components/ConnectionLossModal.jsx`, `client/src/components/ModelManager.jsx`, `client/src/index.css`)**:
+  - Harmonized the automatic Wi-Fi reconnection modal, ping ring, `ModelManager` accents and shadows, and keyboard `button:focus-visible` outlines from leftover purple/violet tones to Plum Wine (`accentPurple` / `accentPurpleLight`).
+- **PC Server Manager Enlarged Sidebar QR & Duplicate Removal (`launcher-rust/`, `installer-rust/`, `scripts/build-windows-release.ps1`)**:
+  - Removed the duplicate large QR pairing card from the **Accounts & Pairing** tab along with unused styles, DOM refs, and locale keys.
+  - Widened the left sidebar (`286 px -> 316 px`) and stacked a 3.67× larger QR code vertically (`192×192 px` quiet-zone container / `184×184 px` SVG) with click-to-zoom (`288×288 px` modal), single-line PC Name/MAC metadata, and untruncated headers across `en`, `pt-BR`, and `zh-TW` at `1180×720` (125% DPI).
+- **Version Bump & Automated Regression Tests (`package.json`, `client/package.json`, `launcher-rust/`, `installer-rust/`, `client/android/`, `tests/`)**:
+  - Bumped all PC, client, installer, and Android (`versionCode=125`) version metadata to `5.0.2` and added automated regression coverage in `tests/regression-v502-client-ux.test.js`, `launcher-rust` (`22/22`), and `installer-rust` (`5/5`).
+
 ### ModularChat 5.0.0 (Pierogi Edition): Sync 5.0, Plum Wine & Desktop Redesign, Native Rust PC Manager, QR Pairing, Fast Trash & Android Keep-Alive — 2026-12-29
 
 - **Sync 5.0 & Auth Stability (centerpiece) (`client/src/server-connection.js`, `server-rust/src/auth.rs`, `server-rust/src/store/mod.rs`, `server-rust/src/api.rs`)**:

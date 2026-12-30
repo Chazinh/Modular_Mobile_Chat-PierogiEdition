@@ -110,24 +110,40 @@ function paperLayer() {
   return el;
 }
 
+const appliedVarCache = new WeakMap();
+let scheduledRaf = 0;
+let pendingEyeCare = null;
+
+function setRootVar(root, el, key, value) {
+  let cache = appliedVarCache.get(el);
+  if (!cache) {
+    cache = Object.create(null);
+    appliedVarCache.set(el, cache);
+  }
+  if (cache[key] === value) return;
+  cache[key] = value;
+  root.setProperty(key, value);
+}
+
 export function applyEyeCare(value = loadEyeCare()) {
   if (typeof document === 'undefined') return;
   const v = normalize(value);
   const c = colorsFor(v);
   const t = blueTint(v.blue);
-  const root = document.documentElement.style;
-  root.setProperty('--mc-text', c.text);
-  root.setProperty('--mc-name', c.name);
-  root.setProperty('--mc-action', c.action);
-  root.setProperty('--mc-tone', c.tone);
-  root.setProperty('--mc-white', c.white);
-  root.setProperty('--mc-muted', c.muted);
-  root.setProperty('--mc-onaccent', c.onAccent);
+  const docEl = document.documentElement;
+  const root = docEl.style;
+  setRootVar(root, docEl, '--mc-text', c.text);
+  setRootVar(root, docEl, '--mc-name', c.name);
+  setRootVar(root, docEl, '--mc-action', c.action);
+  setRootVar(root, docEl, '--mc-tone', c.tone);
+  setRootVar(root, docEl, '--mc-white', c.white);
+  setRootVar(root, docEl, '--mc-muted', c.muted);
+  setRootVar(root, docEl, '--mc-onaccent', c.onAccent);
   // per-channel tint factors and the tinted pure white (for rgba(var(--mc-white-rgb), .1) in glass and borders)
-  root.setProperty('--mc-tr', String(t.r));
-  root.setProperty('--mc-tg', String(t.g));
-  root.setProperty('--mc-tb', String(t.b));
-  root.setProperty('--mc-white-rgb', toRgb(tintColor('#ffffff', t)).join(', '));
+  setRootVar(root, docEl, '--mc-tr', String(t.r));
+  setRootVar(root, docEl, '--mc-tg', String(t.g));
+  setRootVar(root, docEl, '--mc-tb', String(t.b));
+  setRootVar(root, docEl, '--mc-white-rgb', toRgb(tintColor('#ffffff', t)).join(', '));
   // full-screen overlay (older versions): removed, the filter now lives in the colors
   const old = document.getElementById('mc-bluelight');
   if (old && old.remove) old.remove();
@@ -135,9 +151,47 @@ export function applyEyeCare(value = loadEyeCare()) {
     const paper = paperLayer();
     if (paper) {
       // the higher the intensity, the more visible the grain (at most 0.24 opacity: text stays readable)
-      paper.style.display = v.paper > 0 ? 'block' : 'none';
-      paper.style.opacity = (Math.min(1, v.paper / 100) * PAPER_MAX_OPACITY).toFixed(3);
+      const nextDisplay = v.paper > 0 ? 'block' : 'none';
+      const nextOpacity = (Math.min(1, v.paper / 100) * PAPER_MAX_OPACITY).toFixed(3);
+      if (paper.style.display !== nextDisplay) paper.style.display = nextDisplay;
+      if (paper.style.opacity !== nextOpacity) paper.style.opacity = nextOpacity;
     }
+  }
+}
+
+// Coalesces high-frequency slider updates into a single animation frame write.
+export function scheduleEyeCare(value) {
+  pendingEyeCare = normalize(value);
+  if (typeof requestAnimationFrame !== 'function') {
+    const latest = pendingEyeCare;
+    pendingEyeCare = null;
+    applyEyeCare(latest);
+    return;
+  }
+  if (scheduledRaf) return;
+  scheduledRaf = requestAnimationFrame(() => {
+    scheduledRaf = 0;
+    if (!pendingEyeCare) return;
+    const latest = pendingEyeCare;
+    pendingEyeCare = null;
+    applyEyeCare(latest);
+  });
+}
+
+export function flushEyeCare() {
+  if (scheduledRaf && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(scheduledRaf);
+  }
+  scheduledRaf = 0;
+  if (!pendingEyeCare) return;
+  const latest = pendingEyeCare;
+  pendingEyeCare = null;
+  applyEyeCare(latest);
+}
+
+export function resetEyeCareCache() {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    appliedVarCache.delete(document.documentElement);
   }
 }
 

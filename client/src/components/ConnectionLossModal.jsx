@@ -131,7 +131,7 @@ export default function ConnectionLossModal({ isOpen, onClose, onSwitchToLocal, 
               <button
                 type="button"
                 onClick={handleSwitch}
-                className="w-full rounded-2xl mc-bubble mc-glass-accent px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-purple-950/40 active:scale-98 transition-all hover:brightness-110 flex items-center justify-center gap-2"
+                className="w-full rounded-2xl mc-bubble mc-glass-accent px-5 py-3.5 text-sm font-bold text-white shadow-[0_8px_24px_-6px_rgba(76,17,51,0.55)] active:scale-98 transition-all hover:brightness-110 flex items-center justify-center gap-2"
               >
                 <Smartphone size={18} />
                 {tr("Usar Auto-Hospedagem")}
@@ -156,9 +156,9 @@ export default function ConnectionLossModal({ isOpen, onClose, onSwitchToLocal, 
                 <CheckCircle size={32} />
               </div>
             ) : (
-              <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400 relative">
+              <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-accentPurple/20 border border-accentPurpleLight/35 flex items-center justify-center text-accentPurpleLight relative">
                 <Wifi size={30} className={probing ? 'animate-pulse' : ''} />
-                <div className="absolute inset-0 rounded-full border border-purple-400/40 animate-ping opacity-60" />
+                <div className="absolute inset-0 rounded-full border border-accentPurpleLight/45 animate-ping opacity-60" />
               </div>
             )}
 
@@ -173,7 +173,7 @@ export default function ConnectionLossModal({ isOpen, onClose, onSwitchToLocal, 
                     {formattedTime}
                   </div>
                   <p className="mt-2 text-xs text-textMuted flex items-center justify-center gap-1.5">
-                    {timeLeft > 0 && !error && <Loader2 size={12} className="animate-spin text-purple-400" />}
+                    {timeLeft > 0 && !error && <Loader2 size={12} className="animate-spin text-accentPurpleLight" />}
                     {tr(timeLeft > 0 && !error ? 'Tentando reconectar ao PC em segundo plano…' : 'Reconexão pausada.')}
                   </p>
                 </div>
@@ -212,7 +212,7 @@ export default function ConnectionLossModal({ isOpen, onClose, onSwitchToLocal, 
 
         {phase === 'switching' && (
           <div className="py-4">
-            <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400">
+            <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-accentPurple/20 border border-accentPurpleLight/35 flex items-center justify-center text-accentPurpleLight">
               <Loader2 size={32} className="animate-spin text-accentPurpleLight" />
             </div>
 

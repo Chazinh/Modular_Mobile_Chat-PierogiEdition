@@ -218,7 +218,7 @@ test('v5.0 Desktop P0 regression: TopBarMotion, useTopBar e ChatView toleram mod
   try {
     // 1. Contrato estrutural em ChatView.jsx
     const chatView = await fs.readFile(new URL('../client/src/components/ChatView.jsx', import.meta.url), 'utf8');
-    assert.match(chatView, /useTopBar\(!desktopMode\)/, 'ChatView deve passar !desktopMode para useTopBar');
+    assert.match(chatView, /useTopBar\(!desktopMode(?:,\s*\{[^}]*\})?\)/, 'ChatView deve passar !desktopMode para useTopBar');
     assert.doesNotMatch(chatView, /useTopBar\(\s*\)/, 'ChatView não pode chamar useTopBar() incondicionalmente');
 
     // 2. TopBarMotion direto com refs nulas e parciais

@@ -201,27 +201,113 @@ export function usePanelDrag(ref, motionRef, { axis = 'x', enabled = true, attac
 }
 
 
-// Chat top bar as a bubble (top-bar-motion.js): collapsed, only the status dot remains. Tapping the
-// dot opens it; dragging it down drives the bubble with the finger (swell, pop, release the buttons), and you
-// can go back and forth while holding. Open, it closes by dragging the bar up, tapping the chat or opening
-// a panel from it (see ChatView.jsx).
-export function useTopBar(enabled = true) {
-  const barRef = useRef(null), handleRef = useRef(null), bubbleRef = useRef(null), ringRef = useRef(null), motionRef = useRef(null);
+// Chat top bar as a 2-stage stealth soap bubble (top-bar-motion.js):
+// 1. Default ('hidden'): pill is tucked out of sight while reading so no green dot stares at the user.
+// 2. 1st pull-down from top edge (or while scrolled to top) -> 'peek': smoked-plum pill slides down.
+// 3. 2nd pull-down (or tap on the revealed pill) -> pill dissolves into the swelling soap bubble, pops,
+//    and releases the 4 floating islands ('open'). Closing returns straight to 'hidden'.
+const TOP_BAR_REVEAL_PX = 24;
+const TOP_BAR_SCROLL_REVEAL_PX = 42;
+const TOP_BAR_CONCEAL_UP_PX = 18;
+const TOP_BAR_SCROLL_DISMISS_PX = 24;
+
+function topBarSafeTop() {
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return 0;
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0;
+}
+
+export function nextTopBarStage({ currentStage = 'hidden', action, dy = 0, scrollTop = 0, fromTopZone = false }) {
+  if (action === 'scroll_dismiss') return currentStage === 'peek' ? 'hidden' : currentStage;
+  if (action === 'body_tap') return currentStage === 'peek' ? 'hidden' : currentStage;
+  if (action === 'swipe_up') return currentStage === 'peek' ? 'hidden' : currentStage;
+  if (action === 'close_open') return 'hidden';
+  if (action === 'pull_down') {
+    if (currentStage === 'hidden') {
+      const needed = fromTopZone ? TOP_BAR_REVEAL_PX : TOP_BAR_SCROLL_REVEAL_PX;
+      if ((fromTopZone || scrollTop <= 2) && dy >= needed) return 'peek';
+      return 'hidden';
+    }
+    if (currentStage === 'peek' && dy >= 6) return 'opening';
+  }
+  return currentStage;
+}
+
+export function useTopBar(enabled = true, { scrollRef } = {}) {
+  const barRef = useRef(null), handleRef = useRef(null), bubbleRef = useRef(null), ringRef = useRef(null), revealZoneRef = useRef(null), motionRef = useRef(null);
   const [state, setState] = useState('closed');
+  const [peek, setPeek] = useState(false);
+  const peekRef = useRef(false);
+  const motionStateRef = useRef('closed');
+  const closingFromOpenRef = useRef(false);
+  const peekScrollTopRef = useRef(0);
+
+  const reveal = useCallback(() => {
+    if (!enabled || motionStateRef.current !== 'closed') return;
+    peekScrollTopRef.current = scrollRef?.current?.scrollTop ?? 0;
+    peekRef.current = true;
+    setPeek((prev) => (prev ? prev : true));
+  }, [enabled, scrollRef]);
+
+  const conceal = useCallback(() => {
+    if (motionStateRef.current !== 'closed') return;
+    peekRef.current = false;
+    setPeek((prev) => (prev ? false : prev));
+  }, []);
+
   useLayoutEffect(() => {
     const bar = barRef.current, handle = handleRef.current, bubble = bubbleRef.current, ring = ringRef.current;
     if (!enabled || !bar || !handle || !bubble || !ring) {
       motionRef.current?.destroy();
       motionRef.current = null;
+      motionStateRef.current = 'closed';
+      closingFromOpenRef.current = false;
+      peekRef.current = false;
+      setPeek((prev) => (prev ? false : prev));
       setState((prev) => (prev === 'closed' ? prev : 'closed'));
       return undefined;
     }
-    const motion = new TopBarMotion({ bar, handle, bubble, ring, onState: setState });
+    const motion = new TopBarMotion({
+      bar,
+      handle,
+      bubble,
+      ring,
+      origin: () => {
+        const b = bubbleRef.current?.getBoundingClientRect?.();
+        return b && b.width > 0 && b.height > 0 ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
+      },
+      onState: (next) => {
+        motionStateRef.current = next;
+        if (next === 'open') {
+          closingFromOpenRef.current = true;
+        } else if (next === 'closing' && closingFromOpenRef.current) {
+          peekRef.current = false;
+          setPeek((prev) => (prev ? false : prev));
+        } else if (next === 'closed') {
+          if (closingFromOpenRef.current) {
+            peekRef.current = false;
+            setPeek((prev) => (prev ? false : prev));
+          }
+          closingFromOpenRef.current = false;
+        }
+        setState(next);
+      },
+    });
     motionRef.current = motion;
     return () => { motion.destroy(); motionRef.current = null; };
   }, [enabled]);
-  const show = useCallback(() => motionRef.current?.open(), []);
-  const hide = useCallback(() => motionRef.current?.close(), []);
+
+  const show = useCallback(() => {
+    closingFromOpenRef.current = false;
+    motionRef.current?.open();
+  }, []);
+  const hide = useCallback(() => {
+    closingFromOpenRef.current = true;
+    peekRef.current = false;
+    setPeek((prev) => (prev ? false : prev));
+    motionRef.current?.close();
+  }, []);
+
+  // Dragging the revealed pill: down drives the bubble burst; up tucks it back to hidden.
   useEffect(() => {
     if (!enabled) return undefined;
     const el = handleRef.current;
@@ -229,14 +315,23 @@ export function useTopBar(enabled = true) {
     let g = null;
     const down = e => {
       if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      g = { id: e.pointerId, y: e.clientY, live: false };
+      g = { id: e.pointerId, y: e.clientY, live: false, dismissed: false };
       try { el.setPointerCapture(g.id); } catch { /* no capture: carry on without it */ }
     };
     const move = e => {
-      if (!g || e.pointerId !== g.id) return;
+      if (!g || e.pointerId !== g.id || g.dismissed) return;
+      const dy = e.clientY - g.y;
       if (!g.live) {
-        if (Math.abs(e.clientY - g.y) < 6) return;
+        if (dy <= -TOP_BAR_CONCEAL_UP_PX && motionStateRef.current === 'closed') {
+          g.dismissed = true;
+          el.dataset.dragged = '1';
+          peekRef.current = false;
+          setPeek((prev) => (prev ? false : prev));
+          return;
+        }
+        if (dy < 6) return;
         g.live = true;
+        closingFromOpenRef.current = false;
         motionRef.current?.begin(g.y);
       }
       motionRef.current?.move(e.clientY);
@@ -257,12 +352,150 @@ export function useTopBar(enabled = true) {
       el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
     };
   }, [enabled]);
+
+  // Invisible top-edge pull strip:
+  // - Stage 1 ('hidden'): 1st pull-down reveals the pill ('peek') and consumes the gesture.
+  // - Stage 2 ('peek'): 2nd pull-down drives the soap-bubble burst; swipe up tucks it back to 'hidden'.
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const zone = revealZoneRef.current;
+    if (!zone) return undefined;
+    let g = null;
+    const down = e => {
+      if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      if (motionStateRef.current !== 'closed') return;
+      g = { id: e.pointerId, x: e.clientX, y: e.clientY, stageAtStart: peekRef.current ? 'peek' : 'hidden', consumed: false, live: false };
+      try { zone.setPointerCapture(g.id); } catch { /* no capture: carry on without it */ }
+    };
+    const move = e => {
+      if (!g || e.pointerId !== g.id || g.consumed) return;
+      const dx = e.clientX - g.x;
+      const dy = e.clientY - g.y;
+      if (g.stageAtStart === 'hidden') {
+        if (nextTopBarStage({ currentStage: 'hidden', action: 'pull_down', dy, fromTopZone: true }) === 'peek' && dy > Math.abs(dx) * 1.1) {
+          g.consumed = true;
+          peekScrollTopRef.current = scrollRef?.current?.scrollTop ?? 0;
+          peekRef.current = true;
+          setPeek((prev) => (prev ? prev : true));
+        }
+        return;
+      }
+      if (!g.live) {
+        if (dy <= -TOP_BAR_CONCEAL_UP_PX && motionStateRef.current === 'closed') {
+          g.consumed = true;
+          peekRef.current = false;
+          setPeek((prev) => (prev ? false : prev));
+          return;
+        }
+        if (dy < 8 || dy <= Math.abs(dx) * 1.1) return;
+        g.live = true;
+        closingFromOpenRef.current = false;
+        motionRef.current?.begin(g.y);
+      }
+      motionRef.current?.move(e.clientY);
+    };
+    const up = e => {
+      if (!g || e.pointerId !== g.id) return;
+      const live = g.live;
+      g = null;
+      try { zone.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+      if (live) motionRef.current?.end();
+    };
+    zone.addEventListener('pointerdown', down, { passive: true });
+    zone.addEventListener('pointermove', move, { passive: true });
+    zone.addEventListener('pointerup', up);
+    zone.addEventListener('pointercancel', up);
+    return () => {
+      zone.removeEventListener('pointerdown', down); zone.removeEventListener('pointermove', move);
+      zone.removeEventListener('pointerup', up); zone.removeEventListener('pointercancel', up);
+    };
+  }, [enabled, scrollRef]);
+
+  // Also allow revealing from 'hidden' by pulling down while already at the top of the scroll container,
+  // and auto-tuck 'peek' back to 'hidden' when scrolling to read messages.
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const scroller = scrollRef?.current;
+    if (!scroller) return undefined;
+    let g = null;
+    const startPull = (x, y) => {
+      if (motionStateRef.current !== 'closed' || peekRef.current || scroller.scrollTop > 2) { g = null; return; }
+      g = { x, y, consumed: false };
+    };
+    const movePull = (x, y) => {
+      if (!g || g.consumed) return;
+      const dx = x - g.x;
+      const dy = y - g.y;
+      if (Math.abs(dx) > Math.abs(dy) * 1.2 && Math.abs(dx) > 12) { g = null; return; }
+      if (nextTopBarStage({ currentStage: 'hidden', action: 'pull_down', dy, scrollTop: scroller.scrollTop, fromTopZone: false }) === 'peek') {
+        g.consumed = true;
+        peekScrollTopRef.current = scroller.scrollTop;
+        peekRef.current = true;
+        setPeek((prev) => (prev ? prev : true));
+      }
+    };
+    const onTouchStart = (e) => {
+      if (e.touches?.length !== 1) { g = null; return; }
+      startPull(e.touches[0].clientX, e.touches[0].clientY);
+    };
+    const onTouchMove = (e) => {
+      if (e.touches?.length !== 1) return;
+      movePull(e.touches[0].clientX, e.touches[0].clientY);
+    };
+    const onPointerDown = (e) => {
+      if (e.pointerType === 'touch' || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      startPull(e.clientX, e.clientY);
+    };
+    const onPointerMove = (e) => {
+      if (e.pointerType === 'touch') return;
+      movePull(e.clientX, e.clientY);
+    };
+    const clear = () => { g = null; };
+    const onScroll = () => {
+      if (peekRef.current && motionStateRef.current === 'closed' && Math.abs(scroller.scrollTop - peekScrollTopRef.current) >= TOP_BAR_SCROLL_DISMISS_PX) {
+        peekRef.current = false;
+        setPeek((prev) => (prev ? false : prev));
+      }
+    };
+    scroller.addEventListener('touchstart', onTouchStart, { passive: true });
+    scroller.addEventListener('touchmove', onTouchMove, { passive: true });
+    scroller.addEventListener('touchend', clear, { passive: true });
+    scroller.addEventListener('touchcancel', clear, { passive: true });
+    scroller.addEventListener('pointerdown', onPointerDown, { passive: true });
+    scroller.addEventListener('pointermove', onPointerMove, { passive: true });
+    scroller.addEventListener('pointerup', clear, { passive: true });
+    scroller.addEventListener('pointercancel', clear, { passive: true });
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener('touchstart', onTouchStart);
+      scroller.removeEventListener('touchmove', onTouchMove);
+      scroller.removeEventListener('touchend', clear);
+      scroller.removeEventListener('touchcancel', clear);
+      scroller.removeEventListener('pointerdown', onPointerDown);
+      scroller.removeEventListener('pointermove', onPointerMove);
+      scroller.removeEventListener('pointerup', clear);
+      scroller.removeEventListener('pointercancel', clear);
+      scroller.removeEventListener('scroll', onScroll);
+    };
+  }, [enabled, scrollRef]);
+
   const open = enabled && state !== 'closed';
+  const peeking = enabled && peek && state === 'closed';
+  const stage = open ? 'open' : peeking ? 'peek' : 'hidden';
   usePanelDrag(barRef, motionRef, { axis: 'y', enabled: enabled && state === 'open', attached: enabled });
-  // a tap (no drag) on the dot opens it; the click left over from a drag is ignored
+  // a tap (no drag) on the revealed pill pops it; the click left over from a drag is ignored
   const onHandleClick = useCallback(e => {
     if (e.currentTarget.dataset.dragged) { delete e.currentTarget.dataset.dragged; return; }
     show();
   }, [show]);
-  return { barRef, handleRef, bubbleRef, ringRef, open, settled: enabled && state === 'open', show, hide, onHandleClick };
+  // tapping the reading area below the top zone dismisses the peek pill cleanly
+  const onBodyPointerDown = useCallback(e => {
+    if (!peekRef.current || motionStateRef.current !== 'closed') return;
+    if (e.clientY > topBarSafeTop() + 56) conceal();
+  }, [conceal]);
+  return {
+    barRef, handleRef, bubbleRef, ringRef, revealZoneRef,
+    open, settled: enabled && state === 'open', peek: peeking, stage,
+    show, hide, reveal, conceal, onHandleClick, onBodyPointerDown,
+  };
 }

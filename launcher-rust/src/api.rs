@@ -935,4 +935,67 @@ mod tests {
         assert!(resolve_explorer_target("C:\\bad\npath").is_err());
         assert!(resolve_explorer_target(dir.path().join("missing.exe").to_str().unwrap()).is_err());
     }
+
+    #[test]
+    fn ui_has_single_enlarged_sidebar_qr_without_duplicate_accounts_card() {
+        // Duplicate big QR card inside Accounts & Pairing must stay removed.
+        for forbidden in [
+            "id=\"acc-qr-live\"",
+            "id=\"acc-qr-box\"",
+            "id=\"acc-qr-empty\"",
+            "id=\"acc-pair-code\"",
+            "id=\"btn-new-code-acc\"",
+            "accounts.devicesCard",
+            "accounts.devicesNote",
+            "accounts.openBrowserNote",
+        ] {
+            assert!(
+                !UI_HTML.contains(forbidden),
+                "duplicate pairing markup/key still present in UI_HTML: {forbidden}"
+            );
+        }
+
+        // Exactly one sidebar QR container plus the on-demand zoom modal.
+        assert_eq!(UI_HTML.matches("id=\"ov-qr-box\"").count(), 1);
+        assert_eq!(UI_HTML.matches("id=\"qr-zoom-modal\"").count(), 1);
+        assert_eq!(UI_HTML.matches("id=\"qr-zoom-box\"").count(), 1);
+        assert!(UI_HTML.contains("ModularChat 5.0.2"));
+
+        // Verify widened rail & enlarged QR CSS dimensions (>= 168px sidebar, >= 280px zoom).
+        let extract_px = |selector: &str, prop: &str| -> u32 {
+            let block = UI_HTML
+                .split(selector)
+                .nth(1)
+                .and_then(|s| s.split('}').next())
+                .unwrap_or_else(|| panic!("missing CSS block for {selector}"));
+            block
+                .split(prop)
+                .nth(1)
+                .and_then(|s| s.split("px").next())
+                .map(str::trim)
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or_else(|| panic!("missing px value for {selector} {prop}"))
+        };
+        assert!(extract_px(".rail {", "width:") >= 312);
+        assert!(extract_px(".rail-qr-box {", "width:") >= 168);
+        assert!(extract_px(".rail-qr-box {", "height:") >= 168);
+        assert!(extract_px(".qr-zoom-box {", "width:") >= 280);
+        assert!(extract_px(".qr-zoom-box {", "height:") >= 280);
+
+        // Verify every data-i18n attribute in index.html resolves in all 3 locales.
+        let dicts = i18n::all_dictionaries();
+        let mut rest = UI_HTML;
+        while let Some(pos) = rest.find("data-i18n=\"") {
+            let after = &rest[pos + "data-i18n=\"".len()..];
+            let end = after.find('"').expect("closing quote for data-i18n");
+            let key = &after[..end];
+            for (lang, dict) in &dicts {
+                assert!(
+                    dict.contains_key(key),
+                    "UI_HTML references missing i18n key `{key}` in locale `{lang}`"
+                );
+            }
+            rest = &after[end + 1..];
+        }
+    }
 }

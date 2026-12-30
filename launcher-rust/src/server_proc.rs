@@ -998,7 +998,7 @@ pub fn copy_build_outputs(
         }
     }
     let dist_windows = repo_root.join("dist-windows");
-    for exe_name in ["ModularChat.exe", "ModularChat-5.0.0-Setup.exe"] {
+    for exe_name in ["ModularChat.exe", "ModularChat-5.0.2-Setup.exe"] {
         let src = dist_windows.join(exe_name);
         if src.is_file() {
             let target = output_dir.join(exe_name);
@@ -1028,7 +1028,14 @@ mod tests {
     #[tokio::test]
     async fn server_manager_captures_stdout_and_stops_cleanly_without_orphans() {
         let dir = tempfile::tempdir().unwrap();
-        let cfg = LauncherConfig::default_with_data_dir(dir.path().to_path_buf());
+        let mut cfg = LauncherConfig::default_with_data_dir(dir.path().to_path_buf());
+        // Use an unused ephemeral port so a live ModularChat server on :3000 does not trigger external_running.
+        let unused_port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        cfg.port = unused_port;
         let logs = LogBuffer::new();
         let mgr = ServerManager::new(logs.clone(), &cfg);
 
@@ -1094,7 +1101,7 @@ mod tests {
         std::fs::write(dist.join("assets").join("app.js"), b"console.log(1)").unwrap();
         std::fs::write(dist.join(".env"), b"SHOULD_NOT_COPY").unwrap();
         std::fs::write(dist_win.join("ModularChat.exe"), b"LAUNCHER_BIN").unwrap();
-        std::fs::write(dist_win.join("ModularChat-5.0.0-Setup.exe"), b"SETUP_BIN").unwrap();
+        std::fs::write(dist_win.join("ModularChat-5.0.2-Setup.exe"), b"SETUP_BIN").unwrap();
 
         // Pre-seed a personal file inside the chosen output folder.
         let personal = out.join("modularchat.db.vault");
@@ -1105,7 +1112,7 @@ mod tests {
         assert_eq!(std::fs::read(out.join("modularchat-server.exe")).unwrap(), b"SERVER_BIN");
         assert_eq!(std::fs::read(out.join("client-dist").join("index.html")).unwrap(), b"<html>ok</html>");
         assert_eq!(std::fs::read(out.join("ModularChat.exe")).unwrap(), b"LAUNCHER_BIN");
-        assert_eq!(std::fs::read(out.join("ModularChat-5.0.0-Setup.exe")).unwrap(), b"SETUP_BIN");
+        assert_eq!(std::fs::read(out.join("ModularChat-5.0.2-Setup.exe")).unwrap(), b"SETUP_BIN");
         assert!(!out.join("client-dist").join(".env").exists());
         assert_eq!(std::fs::read(&personal).unwrap(), b"PERSONAL_VAULT_KEEP");
     }

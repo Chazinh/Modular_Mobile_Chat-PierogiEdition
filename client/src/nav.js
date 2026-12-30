@@ -13,8 +13,17 @@ import { createSharedListener } from './connection-lifetime.js';
 
 const stack = [];
 let syncTimer;
+let layerSeq = 0;
+let inFlightBack = null;
+let inFlightTimer;
 
 const depthOf = (state) => (state && Number.isInteger(state.mcDepth) ? state.mcDepth : 0);
+
+function clearInFlightBack() {
+  clearTimeout(inFlightTimer);
+  inFlightTimer = undefined;
+  inFlightBack = null;
+}
 
 function safeClose(layer) {
   try {
@@ -30,7 +39,13 @@ function goBack(steps) {
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
     const n = Math.min(steps, Math.max(0, depthOf(history.state) - stack.length));
-    if (n > 0) history.go(-n);
+    if (n > 0) {
+      const targetDepth = Math.max(0, depthOf(history.state) - n);
+      inFlightBack = { targetDepth, seq: layerSeq };
+      clearTimeout(inFlightTimer);
+      inFlightTimer = setTimeout(clearInFlightBack, 250);
+      history.go(-n);
+    }
   }, 0);
 }
 
@@ -49,9 +64,17 @@ function dismissLayer(layer) {
 }
 
 export function openLayer(close) {
+  clearTimeout(syncTimer);
+  const currentDepth = depthOf(history.state);
+  // If history already reached the in-flight target depth (e.g. a WebView that updated history
+  // without emitting popstate), the prior traversal is finished and must not shadow this layer.
+  if (inFlightBack && currentDepth <= inFlightBack.targetDepth) {
+    clearInFlightBack();
+  }
+  layerSeq++;
   const layer = { close, active: true };
   stack.push(layer);
-  if (depthOf(history.state) === stack.length) {
+  if (currentDepth === stack.length) {
     history.replaceState({ mcDepth: stack.length }, '');
   } else {
     history.pushState({ mcDepth: stack.length }, '');
@@ -75,6 +98,16 @@ export function closeTopLayer() {
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', (event) => {
     const target = depthOf(event.state ?? history.state);
+    if (inFlightBack) {
+      const pending = inFlightBack;
+      clearInFlightBack();
+      // Ignore a delayed history.go(-n) popstate that lands AFTER a brand-new layer (e.g. a chat)
+      // was opened, and restore the matching browser history depth so Back keeps working.
+      if (pending.seq < layerSeq && target <= pending.targetDepth && stack.length > target) {
+        history.pushState({ mcDepth: stack.length }, '');
+        return;
+      }
+    }
     while (stack.length > target) {
       const layer = stack.pop();
       layer.active = false;

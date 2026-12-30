@@ -119,7 +119,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
 
   useLayer(drawer, () => setDrawer(false));
   // The bar is not part of the layer stack (nav.js): collapsing an older layer would close the menu opened from it.
-  const topBar = useTopBar(!desktopMode);
+  const topBar = useTopBar(!desktopMode, { scrollRef });
   // opening a panel from the bar also collapses it
   const { hide: hideBar } = topBar;
   useEffect(() => {
@@ -810,19 +810,31 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
         </header>
       ) : (
         <>
-          {/* Collapsed: smoked-plum acrylic pill with green connection dot + chat name (tap or pull down to pop into 4 islands) */}
-          <button
-            ref={topBar.handleRef}
-            onClick={topBar.onHandleClick}
-            className={`mc-bar-handle mc-glass-pill ${topBar.open ? 'mc-bar-open' : ''}`}
+          {/* Invisible top-edge pull strip: 1st pull-down reveals the pill ('peek'), 2nd bursts the bubble ('open') */}
+          <div
+            ref={topBar.revealZoneRef}
+            aria-hidden="true"
+            className={`mc-bar-reveal-zone ${topBar.open ? 'mc-bar-reveal-inactive' : ''}`}
+          />
+          {/* Stealth pill wrapper: hidden at rest while reading, slides down on 1st pull-down */}
+          <div
+            className={`mc-bar-peek-shell ${topBar.peek ? 'mc-bar-peek-visible' : ''} ${topBar.open ? 'mc-bar-open' : ''}`}
             style={{ top: 'calc(var(--sat) + 6px)' }}
-            aria-label={tr("Mostrar barra superior")}
-            aria-expanded={topBar.open}
-            title={handleTitle}
           >
-            <span className={`mc-bar-dot ${serverOnline ? (isPc ? 'mc-on' : 'mc-local') : ''} ${isChecking ? 'mc-dot-checking' : ''}`} />
-            <span className="mc-bar-handle-label">{chat?.name || '...'}</span>
-          </button>
+            <button
+              ref={topBar.handleRef}
+              onClick={topBar.onHandleClick}
+              className={`mc-bar-handle mc-glass-pill ${topBar.open ? 'mc-bar-open' : ''}`}
+              aria-label={tr("Mostrar barra superior")}
+              aria-expanded={topBar.open}
+              aria-hidden={topBar.stage === 'hidden'}
+              tabIndex={topBar.stage === 'hidden' ? -1 : 0}
+              title={handleTitle}
+            >
+              <span className={`mc-bar-dot ${serverOnline ? (isPc ? 'mc-on' : 'mc-local') : ''} ${isChecking ? 'mc-dot-checking' : ''}`} />
+              <span className="mc-bar-handle-label">{chat?.name || '...'}</span>
+            </button>
+          </div>
           {/* the bubble that swells from the dot and the pop ring (moved by top-bar-motion.js) */}
           <span ref={topBar.bubbleRef} aria-hidden="true" className="mc-bar-bubble" style={{ top: 'calc(var(--sat) + 21px)' }}><span className="mc-glass-pill mc-bar-bubble-face absolute inset-0" /></span>
           <span ref={topBar.ringRef} aria-hidden="true" className="mc-bar-ring" style={{ top: 'calc(var(--sat) + 21px)' }}><span className="mc-bar-ring-face" /></span>
@@ -904,10 +916,10 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
         ref={scrollRef}
         data-keep-keyboard=""
         onScroll={onScroll}
-        onPointerDown={!desktopMode && topBar.open ? topBar.hide : undefined}
+        onPointerDown={!desktopMode ? (topBar.open ? topBar.hide : (topBar.stage === 'peek' ? topBar.onBodyPointerDown : undefined)) : undefined}
         className={`mc-scroll relative min-h-0 flex-1 overflow-y-auto ${desktopMode ? 'px-5' : 'px-3.5'}`}
         style={desktopMode ? { paddingTop: '20px', paddingBottom: '20px' } : {
-          paddingTop: 'calc(var(--sat) + 46px)',
+          paddingTop: 'calc(var(--sat) + 20px)',
           paddingBottom: 'calc(var(--sab) + 72px)',
         }}
       >
@@ -1138,7 +1150,7 @@ const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, on
   const showFooter = (m.versionCount > 1) || (isLast && !busy);
   return (
     <div data-message-id={m.id} className="mc-assistant">
-      <div className="mc-assistant-card">
+      <div className={`mc-assistant-card ${showFooter ? 'mc-assistant-card-footer' : ''}`}>
         <div {...press} className="mc-msg">
           <SceneText text={m.content} />
           {m.edited && <span className="mt-1 block text-right text-[11px] text-textMuted">{tr("editada")}</span>}
@@ -1155,9 +1167,9 @@ const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, on
               <button
                 type="button"
                 onClick={() => onVersions(m)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.055] px-2.5 py-1 text-[11.5px] text-textMuted hover:bg-white/10 hover:text-white"
+                className="inline-flex items-center gap-1 rounded-full bg-white/[0.055] px-2 py-0.5 text-[10.5px] text-textMuted hover:bg-white/10 hover:text-white"
               >
-                <Layers size={12} /> {m.versionCount}{tr(" versões")}
+                <Layers size={10} /> {m.versionCount}{tr(" versões")}
               </button>
             ) : <span />}
             {isLast && !busy && <ChatActions offline={offline} onContinue={onContinue} onRegenerate={onRegenerate} />}
@@ -1370,16 +1382,16 @@ function ChatActions({ offline, retry, onContinue, onRegenerate, onStop, stoppin
   return (
     <div className="mc-chat-actions" onTouchStart={isolate} onPointerDown={isolate} onClick={isolate} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
       {onStop ? (
-        <button type="button" onClick={onStop} disabled={stopping} className={`relative before:absolute before:-inset-2 before:content-[''] mc-chat-action ${stopping ? 'mc-stopping' : ''}`} aria-label={tr("Parar geração")} aria-busy={stopping || undefined} title={tr("Parar geração")}>
-          <Square size={16} aria-hidden="true" />
+        <button type="button" onClick={onStop} disabled={stopping} className={`mc-chat-action ${stopping ? 'mc-stopping' : ''}`} aria-label={tr("Parar geração")} aria-busy={stopping || undefined} title={tr("Parar geração")}>
+          <Square size={12} aria-hidden="true" />
         </button>
       ) : (
         <>
           {!retry && <button type="button" disabled={offline} onClick={onContinue} className="mc-chat-action" aria-label={tr("Continuar a cena")} title={tr("Continuar a cena")}>
-            <FastForward size={22} aria-hidden="true" />
+            <FastForward size={15} aria-hidden="true" />
           </button>}
           <button type="button" disabled={offline} onClick={onRegenerate} className="mc-chat-action" aria-label={retryLabel} title={retryLabel}>
-            <RotateCcw size={20} aria-hidden="true" />
+            <RotateCcw size={14} aria-hidden="true" />
           </button>
         </>
       )}

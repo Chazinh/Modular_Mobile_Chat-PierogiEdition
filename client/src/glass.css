@@ -39,7 +39,6 @@ body,
 .mc-desktop-shell {
   background-color: rgb(calc(16 * var(--mc-tr, 1)) calc(11 * var(--mc-tg, 1)) calc(16 * var(--mc-tb, 1)));
   background-image: var(--mc-bg-grad);
-  background-attachment: fixed;
 }
 
 .mc-glass-pill,
@@ -259,14 +258,47 @@ button.mc-glass-pill:active::after { opacity: .6; }
   button:not(.mc-chat-action), [role="button"] { transition: none; }
 }
 
-/* Collapsed chat top bar: sleek smoked-plum acrylic pill with glowing green status dot + conversation name.
-   TopBarMotion drives transform/opacity on the handle, bubble and ring frame-by-frame. */
-.mc-bar-handle {
+/* Stealth 2-stage chat top bar: tucked out of sight at rest ('hidden'). 1st pull-down reveals the
+   smoked-plum acrylic pill ('peek') with green dot + chat name; 2nd pull-down (or tap) dissolves the
+   pill into the swelling iridescent soap bubble before the pop. */
+.mc-bar-reveal-zone {
   position: fixed;
   left: 0;
   right: 0;
-  margin: 0 auto;
+  top: 0;
+  z-index: 31;
+  height: calc(var(--sat) + 42px);
+  pointer-events: auto;
+  touch-action: none;
+  background: transparent;
+}
+.mc-bar-reveal-zone.mc-bar-reveal-inactive { pointer-events: none; }
+.mc-bar-peek-shell {
+  position: fixed;
+  left: 0;
+  right: 0;
   z-index: 32;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  transform: translate3d(0, calc(-100% - var(--sat) - 16px), 0);
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: transform .30s cubic-bezier(.22, 1.18, .36, 1), opacity .2s ease;
+}
+.mc-bar-peek-shell.mc-bar-peek-visible {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+}
+.mc-bar-peek-shell.mc-bar-peek-visible .mc-bar-handle:not(.mc-bar-open) { pointer-events: auto; }
+.mc-bar-peek-shell.mc-bar-open .mc-bar-handle,
+.mc-bar-handle.mc-bar-handle-animating {
+  pointer-events: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.mc-bar-handle {
+  position: relative;
   width: fit-content;
   min-width: 64px;
   max-width: min(68vw, 240px);
@@ -278,7 +310,9 @@ button.mc-glass-pill:active::after { opacity: .6; }
   gap: 7px;
   border-radius: 999px;
   touch-action: none;
+  pointer-events: none;
   transition: none !important;
+  will-change: transform, opacity;
 }
 .mc-bar-handle.mc-bar-open { pointer-events: none; }
 .mc-bar-handle-label {
@@ -321,6 +355,7 @@ button.mc-glass-pill:active::after { opacity: .6; }
 .mc-pull.mc-pull-spinning { opacity: 1; transform: translate(-50%, 8px) scale(1); }
 @media (prefers-reduced-motion: reduce) {
   .mc-bar-dot.mc-dot-checking { animation: none; opacity: .6; }
+  .mc-bar-peek-shell { transition: none; }
   .mc-pull { transition: none; }
 }
 
@@ -341,20 +376,22 @@ button.mc-glass-pill:active::after { opacity: .6; }
 .mc-glass-pill.mc-bar-bubble-face {
   border-radius: inherit;
   border: 0;
-  --gl-rim-opacity: .9;
+  --gl-rim-opacity: .95;
   background:
-    radial-gradient(circle at 30% 26%, rgba(var(--mc-white-rgb, 255, 255, 255), .55), rgba(var(--mc-white-rgb, 255, 255, 255), 0) 22%),
-    radial-gradient(circle at 70% 76%, rgba(var(--mc-white-rgb, 255, 255, 255), .18), rgba(var(--mc-white-rgb, 255, 255, 255), 0) 16%),
-    radial-gradient(circle, transparent 52%, rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .22) 74%, rgb(calc(168 * var(--mc-tr, 1)) calc(214 * var(--mc-tg, 1)) calc(236 * var(--mc-tb, 1)) / .32) 100%),
-    conic-gradient(from 30deg, rgb(calc(244 * var(--mc-tr, 1)) calc(182 * var(--mc-tg, 1)) calc(224 * var(--mc-tb, 1)) / .24), rgb(calc(255 * var(--mc-tr, 1)) calc(222 * var(--mc-tg, 1)) calc(206 * var(--mc-tb, 1)) / .16), rgb(calc(176 * var(--mc-tr, 1)) calc(244 * var(--mc-tg, 1)) calc(226 * var(--mc-tb, 1)) / .16), rgb(calc(196 * var(--mc-tr, 1)) calc(178 * var(--mc-tg, 1)) calc(246 * var(--mc-tb, 1)) / .22), rgb(calc(244 * var(--mc-tr, 1)) calc(182 * var(--mc-tg, 1)) calc(224 * var(--mc-tb, 1)) / .24));
-  box-shadow: 0 8px 22px -8px var(--gl-shadow);
+    radial-gradient(circle at 30% 26%, rgba(var(--mc-white-rgb, 255, 255, 255), .58), rgba(var(--mc-white-rgb, 255, 255, 255), 0) 22%),
+    radial-gradient(circle at 70% 76%, rgba(var(--mc-white-rgb, 255, 255, 255), .22), rgba(var(--mc-white-rgb, 255, 255, 255), 0) 16%),
+    radial-gradient(circle, transparent 50%, rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .20) 72%, rgb(calc(168 * var(--mc-tr, 1)) calc(214 * var(--mc-tg, 1)) calc(236 * var(--mc-tb, 1)) / .34) 100%),
+    conic-gradient(from 30deg, rgb(calc(246 * var(--mc-tr, 1)) calc(184 * var(--mc-tg, 1)) calc(226 * var(--mc-tb, 1)) / .26), rgb(calc(255 * var(--mc-tr, 1)) calc(224 * var(--mc-tg, 1)) calc(184 * var(--mc-tb, 1)) / .18), rgb(calc(176 * var(--mc-tr, 1)) calc(244 * var(--mc-tg, 1)) calc(226 * var(--mc-tb, 1)) / .20), rgb(calc(170 * var(--mc-tr, 1)) calc(207 * var(--mc-tg, 1)) calc(227 * var(--mc-tb, 1)) / .24), rgb(calc(196 * var(--mc-tr, 1)) calc(178 * var(--mc-tg, 1)) calc(246 * var(--mc-tb, 1)) / .22), rgb(calc(246 * var(--mc-tr, 1)) calc(184 * var(--mc-tg, 1)) calc(226 * var(--mc-tb, 1)) / .26));
+  box-shadow:
+    0 8px 24px -8px var(--gl-shadow),
+    inset 0 0 12px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .22);
 }
 .mc-bar-ring-face {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 2px solid rgb(calc(236 * var(--mc-tr, 1)) calc(174 * var(--mc-tg, 1)) calc(216 * var(--mc-tb, 1)) / .82);
-  box-shadow: 0 0 12px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .45), inset 0 0 8px rgb(calc(178 * var(--mc-tr, 1)) calc(220 * var(--mc-tg, 1)) calc(242 * var(--mc-tb, 1)) / .38);
+  border: 2px solid rgb(calc(236 * var(--mc-tr, 1)) calc(174 * var(--mc-tg, 1)) calc(216 * var(--mc-tb, 1)) / .85);
+  box-shadow: 0 0 12px rgb(calc(170 * var(--mc-tr, 1)) calc(207 * var(--mc-tg, 1)) calc(227 * var(--mc-tb, 1)) / .5), inset 0 0 8px rgb(calc(246 * var(--mc-tr, 1)) calc(190 * var(--mc-tg, 1)) calc(232 * var(--mc-tb, 1)) / .45);
 }
 .mc-bar-animating [data-bar-item] { transition: none !important; }
 .mc-glass-pill.mc-bar-bubble-face,

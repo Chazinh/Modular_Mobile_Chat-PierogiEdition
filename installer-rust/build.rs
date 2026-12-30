@@ -29,12 +29,12 @@ fn main() {
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();
-        res.set("ProductName", "ModularChat 5.0 Setup");
-        res.set("FileDescription", "ModularChat 5.0 — Native Rust Windows Installer");
+        res.set("ProductName", "ModularChat 5.0.2 Setup");
+        res.set("FileDescription", "ModularChat 5.0.2 — Native Rust Windows Installer");
         res.set("CompanyName", "ModularChat (Pierogi Edition)");
         res.set("LegalCopyright", "ModularChat Contributors");
-        res.set("ProductVersion", "5.0.0.0");
-        res.set("FileVersion", "5.0.0.0");
+        res.set("ProductVersion", "5.0.2.0");
+        res.set("FileVersion", "5.0.2.0");
 
         let ico = Path::new("../assets/pierogi.ico");
         if ico.is_file() {
@@ -54,7 +54,7 @@ fn build_fixture_payload(dest: &Path) {
     let files: &[(&str, &[u8])] = &[
         ("ModularChat.exe", b"FIXTURE_LAUNCHER_EXE"),
         ("modularchat-server.exe", b"FIXTURE_SERVER_EXE"),
-        ("client-dist/index.html", b"<!doctype html><title>ModularChat 5.0</title>"),
+        ("client-dist/index.html", b"<!doctype html><title>ModularChat 5.0.2</title>"),
         ("providers.example.json", b"{\"default\":\"9router\",\"providers\":[]}\n"),
         (".env.example", b"# ModularChat example env\nPORT=3000\n"),
         ("assets/pierogi.ico", b"FIXTURE_ICO"),

@@ -137,8 +137,8 @@ function EditPersona({ p, onClose, onSaved, onError }) {
   }
 
   return (
-    <Sheet onClose={onClose} title={p.id ? tr("Editar perfil") : tr("Novo perfil")} full>
-      <div className="space-y-3 px-2 pb-4">
+    <Sheet onClose={onClose} title={p.id ? tr("Editar perfil") : tr("Novo perfil")} className="mc-control-sheet mc-persona-sheet">
+      <div className="space-y-3 px-2 pb-2">
         <div className="flex items-center gap-3">
           <button onClick={() => fileRef.current?.click()} className="relative" aria-label={tr("Avatar")}>
             <Avatar name={name || '?'} avatar={avatar} size={64} round />
@@ -149,7 +149,7 @@ function EditPersona({ p, onClose, onSaved, onError }) {
         </div>
         <label className="block text-sm">
           <span className="text-textMuted">{tr("Descrição (idade, aparência, origem, jeito...) — vai para o modelo como sua ficha")}</span>
-          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={9} className="mt-1 w-full resize-none rounded-xl bg-composer px-4 py-3 text-[15px] leading-relaxed outline-none" />
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} className="mt-1 max-h-[34dvh] min-h-[112px] w-full resize-none overflow-y-auto rounded-xl bg-composer px-4 py-3 text-[15px] leading-relaxed outline-none" />
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />{tr(" Padrão para chats novos\n        ")}</label>

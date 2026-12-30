@@ -123,7 +123,7 @@ fn main() {
     logs.info(
         "launcher",
         format!(
-            "ModularChat 5.0 Server Manager ready (locale={}, dataDir={})",
+            "ModularChat 5.0.2 Server Manager ready (locale={}, dataDir={})",
             cfg.effective_language().code(),
             cfg.data_dir
         ),
@@ -182,7 +182,7 @@ fn main() {
     let initial_title = i18n::dictionary(cfg.effective_language())
         .get("app.title")
         .copied()
-        .unwrap_or("ModularChat 5.0 — Server Manager");
+        .unwrap_or("ModularChat 5.0.2 — Server Manager");
 
     let mut builder = WindowBuilder::new()
         .with_title(initial_title)

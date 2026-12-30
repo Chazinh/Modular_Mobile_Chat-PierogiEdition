@@ -8,13 +8,15 @@ import { clamp, frameDt, rubber, springStep, VelocityTracker } from './drawer-mo
 const RANGE = 130; // px of drag to go from 0 to 1
 export const TOP_BAR_OPEN_SPRING = { k: 320, c: 28 };
 const BUBBLE = 64; // bubble diameter (px) at its peak, before popping
-const GROW_END = 0.5; // up to here the dot only swells
+export const TOP_BAR_HANDLE_FADE_END = 0.28; // pill shrinks & vanishes into the bubble well before the burst
+const GROW_END = 0.5; // up to here the bubble swells
 export const TOP_BAR_POP_END = 0.7;
 const POP_END = TOP_BAR_POP_END; // pop: the bubble expands and fades, the ring spreads
 const ease = (t) => 1 - Math.pow(1 - t, 3);
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export const topBarPopProgress = (p) => clamp((p - GROW_END) / (POP_END - GROW_END), 0, 1);
+export const topBarHandleOpacity = (p) => (p <= 0.001 ? 1 : 1 - ease(clamp(p / TOP_BAR_HANDLE_FADE_END, 0, 1)));
 
 export class TopBarMotion {
   constructor({ bar, handle, bubble, ring, onState, origin, onProgress }) {
@@ -31,16 +33,20 @@ export class TopBarMotion {
     this.render();
   }
 
-  // Final button positions relative to the dot (measured without transforms, once per gesture).
+  // Final button positions relative to the bubble center (measured without transforms, once per gesture).
   measure() {
-    if (!this.bar || !this.handle) {
+    if (!this.bar || (!this.handle && !this.bubble && !this.origin)) {
       this.items = [];
       return;
     }
     const items = Array.from(this.bar.querySelectorAll('[data-bar-item]'));
     for (const el of items) el.style.transform = '';
-    const h = this.handle.getBoundingClientRect();
-    const cx = this.origin?.x ?? h.left + h.width / 2, cy = this.origin?.y ?? h.top + h.height / 2;
+    const custom = typeof this.origin === 'function' ? this.origin() : this.origin;
+    const h = this.handle?.getBoundingClientRect?.();
+    const b = this.bubble?.getBoundingClientRect?.();
+    const useBubble = h && h.top < 0 && b && b.width > 0 && b.height > 0;
+    const src = useBubble ? b : (h || b || { left: 0, top: 0, width: 0, height: 0 });
+    const cx = custom?.x ?? src.left + src.width / 2, cy = custom?.y ?? src.top + src.height / 2;
     this.center = { x: cx, y: cy };
     const spread = Math.max(1, ...items.map((el) => { const r = el.getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - cx); }));
     this.items = items.map((el) => {
@@ -56,21 +62,25 @@ export class TopBarMotion {
     this.onProgress?.(p);
     const grow = clamp(p / GROW_END, 0, 1);
     const pop = topBarPopProgress(p);
+    const handleOpacity = topBarHandleOpacity(p);
+    const handleDissolve = 1 - handleOpacity;
     // bubble: swells (with a slight spring breathing from the velocity), then pops by expanding and fading
     const wobble = 1 + clamp(this.v / 40, -0.08, 0.08);
     const size = (9 + (BUBBLE - 9) * ease(grow)) * (1 + pop * 0.55);
     if (this.bubble?.style) {
       this.bubble.style.transform = `translate3d(-50%,-50%,0) scale(${(size / BUBBLE * wobble).toFixed(4)},${(size / BUBBLE / wobble).toFixed(4)})`;
-      this.bubble.style.opacity = (p <= 0.001 ? 0 : clamp(grow * 3, 0, 1) * (1 - pop)).toFixed(3);
+      this.bubble.style.opacity = (p <= 0.001 ? 0 : clamp(grow * 3.2, 0, 1) * (1 - pop)).toFixed(3);
     }
     if (this.ring?.style) {
       this.ring.style.transform = `translate3d(-50%,-50%,0) scale(${(1 + pop * 1.6).toFixed(4)})`;
-      this.ring.style.opacity = (pop > 0 && pop < 1 ? (1 - pop) * 0.9 : 0).toFixed(3);
+      this.ring.style.opacity = (pop > 0 && pop < 1 ? (1 - pop) * 0.92 : 0).toFixed(3);
     }
-    // the dot becomes the bubble's glowing core and disappears when it pops
+    // the pill shrinks & dissolves into the bubble center before the burst so it never overlaps the explosion
     if (this.handle?.style) {
-      this.handle.style.opacity = (1 - pop).toFixed(3);
-      this.handle.style.transform = `scale(${(1 + grow * 0.6).toFixed(3)})`;
+      this.handle.style.opacity = handleOpacity.toFixed(3);
+      this.handle.style.transform = p <= 0.001 ? '' : `scale(${(1 - 0.35 * handleDissolve).toFixed(3)})`;
+      this.handle.style.visibility = handleOpacity <= 0.001 ? 'hidden' : '';
+      this.handle.classList?.toggle?.('mc-bar-handle-animating', p > 0.001);
     }
     // buttons: leave the bubble center for their places, growing; past 1 (rubber band) they stretch a little
     const over = Math.max(0, p - 1);

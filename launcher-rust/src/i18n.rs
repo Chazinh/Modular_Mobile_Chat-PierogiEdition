@@ -103,8 +103,8 @@ pub fn all_dictionaries() -> BTreeMap<&'static str, BTreeMap<&'static str, &'sta
 
 fn dict_en() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("app.title", "ModularChat 5.0 — Server Manager"),
-        ("app.brand", "ModularChat 5.0"),
+        ("app.title", "ModularChat 5.0.2 — Server Manager"),
+        ("app.brand", "ModularChat 5.0.2"),
         ("app.subtitle", "Native Rust Server Manager"),
         ("header.terminal", "Terminal"),
         ("header.terminalTooltip", "Toggle live backend, build, and server console"),
@@ -142,9 +142,10 @@ fn dict_en() -> BTreeMap<&'static str, &'static str> {
         ("overview.buildBtn", "Compile / Update App"),
         ("overview.buildingBtn", "Compiling..."),
         ("overview.standaloneNote", "Running in standalone installed mode (pre-compiled binaries bundled)."),
-        ("overview.pairingCard", "Quick Mobile Pairing"),
+        ("overview.pairingCard", "Quick Pairing"),
         ("overview.pairingHint", "Start the server to display the 6-digit pairing code and scannable LAN QR code."),
-        ("overview.scanQr", "Scan with ModularChat or your phone camera to auto-fill URL + 6-digit code and pair in one tap."),
+        ("overview.scanQr", "Scan with ModularChat or your phone camera to pair in one tap."),
+        ("overview.zoomQr", "Zoom"),
         ("overview.pcName", "PC Name"),
         ("overview.macAddress", "MAC Address"),
         ("overview.otherIps", "Secondary adapters"),
@@ -223,9 +224,6 @@ fn dict_en() -> BTreeMap<&'static str, &'static str> {
         ("accounts.colabCard", "Google Colab Account"),
         ("accounts.colabNote", "Use Colab CLI to check compute units or switch Google accounts for Gemma 4 31B sessions."),
         ("accounts.colabCli", "Colab CLI"),
-        ("accounts.devicesCard", "Mobile & Browser Pairing"),
-        ("accounts.devicesNote", "Use the live 6-digit pairing code to link your phone or desktop browser over LAN."),
-        ("accounts.openBrowserNote", "Tip: Click 'Open Chat UI' on the left to open ModularChat in your PC browser."),
         ("settings.title", "Server Configuration"),
         ("settings.desc", "Customize data directory, network binding, and token/context limits. Saved atomically to launcher-config.json."),
         ("settings.storageCard", "Data Directory & Safety"),
@@ -265,8 +263,8 @@ fn dict_en() -> BTreeMap<&'static str, &'static str> {
 
 fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("app.title", "ModularChat 5.0 — Gerenciador do Servidor"),
-        ("app.brand", "ModularChat 5.0"),
+        ("app.title", "ModularChat 5.0.2 — Gerenciador do Servidor"),
+        ("app.brand", "ModularChat 5.0.2"),
         ("app.subtitle", "Gerenciador Nativo em Rust"),
         ("header.terminal", "Terminal"),
         ("header.terminalTooltip", "Mostrar ou ocultar logs ao vivo do servidor, compilação e conexões"),
@@ -304,9 +302,10 @@ fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
         ("overview.buildBtn", "Compilar / Atualizar App"),
         ("overview.buildingBtn", "Compilando..."),
         ("overview.standaloneNote", "Executando em modo instalado independente (binários pré-compilados incluídos)."),
-        ("overview.pairingCard", "Pareamento Rápido no Celular"),
+        ("overview.pairingCard", "Pareamento Rápido"),
         ("overview.pairingHint", "Inicie o servidor para gerar o código de 6 dígitos e o QR Code da rede local."),
-        ("overview.scanQr", "Escaneie pelo ModularChat ou câmera do celular para preencher URL + código e parear em um toque."),
+        ("overview.scanQr", "Escaneie no ModularChat ou câmera do celular para parear."),
+        ("overview.zoomQr", "Ampliar"),
         ("overview.pcName", "Nome do PC"),
         ("overview.macAddress", "Endereço MAC"),
         ("overview.otherIps", "Adaptadores secundários"),
@@ -385,9 +384,6 @@ fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
         ("accounts.colabCard", "Conta Google Colab"),
         ("accounts.colabNote", "Use a CLI do Colab para consultar compute units ou trocar a conta Google das sessões Gemma 4 31B."),
         ("accounts.colabCli", "CLI do Colab"),
-        ("accounts.devicesCard", "Pareamento de Celular e Navegador"),
-        ("accounts.devicesNote", "Use o código ao vivo de 6 dígitos para conectar seu celular ou navegador na rede local."),
-        ("accounts.openBrowserNote", "Dica: clique em 'Abrir Chat no Navegador' à esquerda para abrir o ModularChat neste PC."),
         ("settings.title", "Configurações do Servidor"),
         ("settings.desc", "Personalize pasta de dados, rede e limites de tokens/contexto. Salvo de forma atômica em launcher-config.json."),
         ("settings.storageCard", "Pasta de Dados e Segurança"),
@@ -427,8 +423,8 @@ fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
 
 fn dict_zh_tw() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("app.title", "ModularChat 5.0 — 伺服器管理器"),
-        ("app.brand", "ModularChat 5.0"),
+        ("app.title", "ModularChat 5.0.2 — 伺服器管理器"),
+        ("app.brand", "ModularChat 5.0.2"),
         ("app.subtitle", "原生 Rust 伺服器管理器"),
         ("header.terminal", "終端機"),
         ("header.terminalTooltip", "切換即時後端、建置與伺服器主控台記錄"),
@@ -466,9 +462,10 @@ fn dict_zh_tw() -> BTreeMap<&'static str, &'static str> {
         ("overview.buildBtn", "編譯 / 更新應用程式"),
         ("overview.buildingBtn", "編譯中..."),
         ("overview.standaloneNote", "目前以獨立安裝模式執行（已內含預編譯執行檔）。"),
-        ("overview.pairingCard", "手機快速配對"),
+        ("overview.pairingCard", "快速配對"),
         ("overview.pairingHint", "啟動伺服器後即可顯示 6 位數配對碼與區網 QR Code。"),
-        ("overview.scanQr", "使用 ModularChat 或手機相機掃描即可自動帶入網址與 6 位數配對碼，一鍵完成配對。"),
+        ("overview.scanQr", "用 ModularChat 或手機相機掃描即可一鍵配對。"),
+        ("overview.zoomQr", "放大"),
         ("overview.pcName", "電腦名稱"),
         ("overview.macAddress", "MAC 位址"),
         ("overview.otherIps", "次要網路介面"),
@@ -547,9 +544,6 @@ fn dict_zh_tw() -> BTreeMap<&'static str, &'static str> {
         ("accounts.colabCard", "Google Colab 帳號"),
         ("accounts.colabNote", "透過 Colab CLI 查看運算額度或切換 Gemma 4 31B 所使用的 Google 帳號。"),
         ("accounts.colabCli", "Colab CLI"),
-        ("accounts.devicesCard", "手機與瀏覽器配對"),
-        ("accounts.devicesNote", "使用即時 6 位數配對碼在區網內連結手機或桌面瀏覽器。"),
-        ("accounts.openBrowserNote", "提示：點擊左側「開啟聊天介面」即可在本機瀏覽器中開啟 ModularChat。"),
         ("settings.title", "伺服器設定"),
         ("settings.desc", "自訂資料目錄、網路繫結與 Token/上下文上限。以原子方式儲存至 launcher-config.json。"),
         ("settings.storageCard", "資料目錄與安全保護"),
@@ -647,6 +641,25 @@ mod tests {
                 assert!(
                     !v.trim().is_empty(),
                     "empty translation for key `{k}` in `{lang}`"
+                );
+            }
+            assert!(
+                dict["app.title"].contains("5.0.2") && dict["app.brand"].contains("5.0.2"),
+                "expected 5.0.2 version labels in `{lang}`"
+            );
+            assert!(
+                dict["overview.pairingCard"].chars().count() <= 20,
+                "sidebar pairing title too long in `{lang}`: `{}`",
+                dict["overview.pairingCard"]
+            );
+            for removed in [
+                "accounts.devicesCard",
+                "accounts.devicesNote",
+                "accounts.openBrowserNote",
+            ] {
+                assert!(
+                    !dict.contains_key(removed),
+                    "duplicate pairing key `{removed}` should be removed from `{lang}`"
                 );
             }
         }

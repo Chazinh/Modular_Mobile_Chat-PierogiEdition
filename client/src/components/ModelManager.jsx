@@ -16,7 +16,7 @@ function MeterBar({ label, value, max = 5 }) {
       <span className="w-14 text-right">{label}</span>
       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-composer border border-white/10 shadow-inner">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-accentPurple via-[#9061f9] to-accentPurpleLight shadow-[0_0_8px_rgba(167,139,250,0.5)]"
+          className="h-full rounded-full bg-gradient-to-r from-accentPurple via-[#b6548e] to-accentPurpleLight shadow-[0_0_8px_rgba(230,146,196,0.48)]"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -282,7 +282,7 @@ export default function ModelManager({ onClose }) {
               key={item.kind}
               className={`mc-bubble space-y-3 rounded-[24px] p-4 transition-all ${
                 item.active
-                  ? 'border border-accentPurple/40 shadow-[0_4px_20px_-4px_rgba(124,58,237,0.25)]'
+                  ? 'border border-accentPurple/40 shadow-[0_4px_20px_-4px_rgba(130,34,87,0.28)]'
                   : 'opacity-90'
               }`}
             >

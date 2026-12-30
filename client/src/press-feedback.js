@@ -25,44 +25,104 @@ function soapElements(origin) {
   return { bubble: make('mc-bar-bubble', 'mc-glass-pill mc-bar-bubble-face absolute inset-0'), ring: make('mc-bar-ring', 'mc-bar-ring-face') };
 }
 
-function expandChatBox(update, rect, source, token) {
-  const width = window.innerWidth, height = window.innerHeight;
-  const r = rect || { left: width / 2 - 34, top: 48, width: 68, height: 44 };
-  const radius = source?.radius ?? (source ? parseFloat(getComputedStyle(source).borderTopLeftRadius) || 26 : 26);
-  flushSync(update);
-  const page = document.querySelector('.mc-chat');
-  if (!page) return;
-  const old = { transform: page.style.transform, transformOrigin: page.style.transformOrigin, overflow: page.style.overflow, borderRadius: page.style.borderRadius, boxShadow: page.style.boxShadow };
-  const frames = boxCurve.map(p => {
-    const sx = r.width / width + (1 - r.width / width) * p;
-    const sy = r.height / height + (1 - r.height / height) * p;
+export function computeExpandFrames(rect, viewport, radius = 20, tint = { r: 1, g: 1, b: 1 }) {
+  const width = Math.max(1, viewport?.width || 360);
+  const height = Math.max(1, viewport?.height || 800);
+  const r = rect && rect.width > 0 && rect.height > 0
+    ? rect
+    : { left: Math.max(0, width * 0.04), top: Math.min(height * 0.25, 120), width: Math.max(68, width * 0.92), height: 76 };
+  const safeRadius = Number.isFinite(radius) && radius >= 0 ? radius : 20;
+  const ch = (base, k) => Math.round(Math.min(255, Math.max(0, base * (tint?.[k] ?? 1))));
+  const rimRgb = `${ch(230, 'r')}, ${ch(146, 'g')}, ${ch(196, 'b')}`;
+  const glowRgb = `${ch(244, 'r')}, ${ch(182, 'g')}, ${ch(224, 'b')}`;
+  return boxCurve.map((rawP) => {
+    const p = Math.max(0, rawP);
+    const sx = Math.max(0.05, r.width / width + (1 - r.width / width) * p);
+    const sy = Math.max(0.05, r.height / height + (1 - r.height / height) * p);
     const pop = topBarPopProgress(p);
     const rim = Math.min(1, p * 2) * (1 - pop);
-    const corner = radius * (1 - pop);
-    // The expanding chat itself is the bubble. Its rim breaks at the shared pop
-    // point; there is no separate circle, image or ring above the conversation.
+    const corner = safeRadius * (1 - pop);
+    // Keep horizontal scale grounded to avoid side-edge flicker; resolve RGB once instead of calc(var(--mc-*)) per frame.
+    const tx = r.left * (1 - Math.min(1, p));
+    const ty = r.top * (1 - Math.min(1, p));
     return {
-      transform: `translate3d(${r.left * (1-p)}px,${r.top * (1-p)}px,0) scale(${sx},${sy})`,
-      borderRadius: `${corner / sx}px / ${corner / sy}px`,
-      boxShadow: `inset 0 0 0 ${1 + pop}px rgb(calc(219 * var(--mc-tr, 1)) calc(206 * var(--mc-tg, 1)) calc(251 * var(--mc-tb, 1)) / ${rim * .42}), inset 0 0 ${6 + pop * 8}px rgb(calc(170 * var(--mc-tr, 1)) calc(207 * var(--mc-tg, 1)) calc(227 * var(--mc-tb, 1)) / ${rim * .2})`,
+      transform: `translate3d(${tx.toFixed(2)}px,${ty.toFixed(2)}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`,
+      borderRadius: `${(corner / sx).toFixed(2)}px / ${(corner / sy).toFixed(2)}px`,
+      boxShadow: `inset 0 0 0 ${(1 + pop).toFixed(2)}px rgba(${rimRgb}, ${(rim * 0.44).toFixed(3)}), inset 0 0 ${(6 + pop * 8).toFixed(2)}px rgba(${glowRgb}, ${(rim * 0.22).toFixed(3)})`,
     };
   });
+}
+
+function readEyeCareTint() {
+  try {
+    const s = getComputedStyle(document.documentElement);
+    const num = (k) => {
+      const v = parseFloat(s.getPropertyValue(k));
+      return Number.isFinite(v) ? v : 1;
+    };
+    return { r: num('--mc-tr'), g: num('--mc-tg'), b: num('--mc-tb') };
+  } catch {
+    return { r: 1, g: 1, b: 1 };
+  }
+}
+
+function expandChatBox(update, rect, source, token) {
+  const width = window.innerWidth, height = window.innerHeight;
+  const radius = source?.radius ?? (source && typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(source).borderTopLeftRadius) || 20 : 20);
+  const tint = readEyeCareTint();
+  try {
+    flushSync(update);
+  } catch {
+    update();
+  }
+  const page = document.querySelector('.mc-chat');
+  if (!page || typeof page.animate !== 'function') return;
+  const old = {
+    transform: page.style.transform,
+    transformOrigin: page.style.transformOrigin,
+    overflow: page.style.overflow,
+    borderRadius: page.style.borderRadius,
+    boxShadow: page.style.boxShadow,
+    willChange: page.style.willChange,
+  };
+  const frames = computeExpandFrames(rect, { width, height }, radius, tint);
   page.style.transformOrigin = '0 0';
   page.style.overflow = 'hidden';
+  page.style.willChange = 'transform, border-radius';
   page.style.transform = frames[0].transform;
   page.style.borderRadius = frames[0].borderRadius;
   page.style.boxShadow = frames[0].boxShadow;
   const duration = (boxCurve.length - 1) * 1000 / 60;
   const reveal = Math.max(0, boxCurve.findIndex(p => p >= TOP_BAR_POP_END)) * 1000 / 60;
-  const animation = page.animate(frames, { duration, easing: 'linear' });
-  const children = [...page.querySelectorAll(':scope > .mc-scroll, .mc-composer-shell, :scope > .mc-bar-handle')];
-  const content = children.map(el => el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: reveal, duration: Math.max(1, duration - reveal), fill: 'backwards', easing: 'ease-out' }));
+  let cleaned = false;
+  let fallbackTimer = 0;
+  let animation = null;
+  let content = [];
   const clean = () => {
+    if (cleaned) return;
+    cleaned = true;
+    clearTimeout(fallbackTimer);
     Object.assign(page.style, old);
     page.querySelector('.mc-scroll')?.dispatchEvent(new Event('scroll'));
     if (current?.token === token) current = null;
   };
-  current = { token, cancel: () => { animation.cancel(); content.forEach(a => a.cancel()); clean(); } };
+  try {
+    animation = page.animate(frames, { duration, easing: 'linear' });
+    const children = [...page.querySelectorAll(':scope > .mc-scroll, .mc-composer-shell')];
+    content = children.map(el => el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: reveal, duration: Math.max(1, duration - reveal), fill: 'backwards', easing: 'ease-out' }));
+  } catch {
+    clean();
+    return;
+  }
+  fallbackTimer = setTimeout(clean, Math.ceil(duration) + 180);
+  current = {
+    token,
+    cancel: () => {
+      animation?.cancel();
+      content.forEach(a => a.cancel());
+      clean();
+    },
+  };
   animation.finished.catch(() => {}).finally(clean);
 }
 

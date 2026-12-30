@@ -7,7 +7,7 @@ import { useConfirm } from './ConfirmProvider.jsx';
 import { tr, useLanguage, setLanguage, currentLanguage } from '../i18n.js';
 import { api, config, isNative } from '../api.js';
 import { useLayer } from '../nav.js';
-import { PRESETS, applyEyeCare, loadEyeCare, saveEyeCare, colorsFor } from '../eyecare.js';
+import { PRESETS, applyEyeCare, scheduleEyeCare, flushEyeCare, loadEyeCare, saveEyeCare, colorsFor } from '../eyecare.js';
 import { APP_ICONS, getSelectedAppIcon, applyAppIcon, initAppIcon } from '../app-icon.js';
 import { PanelMotion, attachMotion, detachMotion } from '../drawer-motion.js';
 import { usePanelDrag } from '../gestures.js';
@@ -84,11 +84,8 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
     onCreate();
   }
 
-  function changeEye(patch) {
-    const next = { ...eye, ...patch };
+  function commitEye(next) {
     setEye(next);
-    saveEyeCare(next);
-    applyEyeCare(next);
   }
 
   async function changeAppIcon(id) {
@@ -124,8 +121,6 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
-
-  const eyePreview = colorsFor(eye);
 
   return (
     <div ref={rootRef} className="mc-drawer">
@@ -275,74 +270,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
         {page === 'eye' && (
           <SubPage title={tr("Proteção ocular")} onBack={() => setPage(null)}>
             <div className="mc-bubble space-y-4 rounded-[26px] p-4 text-sm">
-              <label className="block">
-                <span className="flex items-center justify-between">
-                  <span>{tr("Brilho das letras")}</span>
-                  <span className="font-mono text-accentPurpleLight">{eye.brightness}%</span>
-                </span>
-                <input
-                  type="range" min="50" max="100" step="1"
-                  value={eye.brightness}
-                  onChange={(e) => changeEye({ brightness: Number(e.target.value) })}
-                  className="w-full accent-accentPurple"
-                />
-              </label>
-
-              <div>
-                <p className="mb-1.5 text-sm">{tr("Cor das letras")}</p>
-                <div className="flex flex-wrap gap-2">
-                  {Object.entries(PRESETS).map(([id, p]) => (
-                    <button
-                      key={id}
-                      onClick={() => changeEye({ preset: id })}
-                      aria-pressed={eye.preset === id}
-                      className={`flex items-center gap-2 rounded-full px-3 py-1.5 text-sm ${eye.preset === id ? 'bg-accentPurple/30 ring-1 ring-accentPurpleLight' : 'bg-composer'}`}
-                    >
-                      <span className="h-3.5 w-3.5 rounded-full border border-white/20" style={{ background: p.text }} />
-                      {tr(p.label)}
-                    </button>
-                  ))}
-                  <ColorField value={eye.custom} active={eye.preset === 'custom'} onChange={custom => changeEye({ preset: 'custom', custom })} />
-                </div>
-              </div>
-
-              <label className="block">
-                <span className="flex items-center justify-between">
-                  <span>{tr("Filtro de luz azul")}</span>
-                  <span className="font-mono text-accentPurpleLight">{eye.blue}%</span>
-                </span>
-                <input
-                  type="range" min="0" max="60" step="1"
-                  value={eye.blue}
-                  onChange={(e) => changeEye({ blue: Number(e.target.value) })}
-                  className="w-full accent-accentPurple"
-                />
-              </label>
-
-              <label className="block">
-                <span className="flex items-center justify-between">
-                  <span>{tr("Textura de papel")}</span>
-                  <span className="font-mono text-accentPurpleLight">{eye.paper}%</span>
-                </span>
-                <input
-                  type="range" min="0" max="100" step="1"
-                  value={eye.paper}
-                  onChange={(e) => changeEye({ paper: Number(e.target.value) })}
-                  className="w-full accent-accentPurple"
-                />
-              </label>
-
-              <p className="mc-read rounded-xl bg-composer p-3" style={{ color: eyePreview.text }}>
-                <em style={{ color: eyePreview.action }}>{tr('*Sobre a porta, as letras escuras parecem arder.*')}</em><br />
-                <span style={{ color: eyePreview.name, fontWeight: 600 }}>Dante:</span> Lasciate ogne speranza, voi ch’intrate.
-              </p>
-
-              <button
-                onClick={() => changeEye({ preset: 'neutro', custom: '#e7e7ea', brightness: 100, blue: 0, paper: 0 })}
-                className="rounded-full bg-composer px-4 py-2 text-sm"
-              >
-                {tr("Restaurar padrão")}
-              </button>
+              <EyeCareControls initial={eye} onCommit={commitEye} />
             </div>
           </SubPage>
         )}
@@ -458,5 +386,183 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
         )}
       </div>
     </div>
+  );
+}
+
+// Isolated Eye Care controls: dragging sliders updates labels, preview and rAF-coalesced CSS vars
+// directly without re-rendering HomeDrawer/GlobalSettings or hitting localStorage on every pixel.
+export function EyeCareControls({ initial, onCommit, showHints = false }) {
+  useLanguage();
+  const [selection, setSelection] = useState(() => ({ preset: initial.preset, custom: initial.custom }));
+  const draftRef = useRef({ ...initial });
+  const commitTimerRef = useRef(0);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+  const brightInputRef = useRef(null);
+  const blueInputRef = useRef(null);
+  const paperInputRef = useRef(null);
+  const brightLabelRef = useRef(null);
+  const blueLabelRef = useRef(null);
+  const paperLabelRef = useRef(null);
+  const previewRef = useRef(null);
+  const actionRef = useRef(null);
+  const nameRef = useRef(null);
+
+  const paintPreview = (next) => {
+    if (brightLabelRef.current) brightLabelRef.current.textContent = `${next.brightness}%`;
+    if (blueLabelRef.current) blueLabelRef.current.textContent = `${next.blue}%`;
+    if (paperLabelRef.current) paperLabelRef.current.textContent = `${next.paper}%`;
+    const c = colorsFor(next);
+    if (previewRef.current) previewRef.current.style.color = c.text;
+    if (actionRef.current) actionRef.current.style.color = c.action;
+    if (nameRef.current) nameRef.current.style.color = c.name;
+  };
+
+  const commitNow = (immediate = false) => {
+    if (commitTimerRef.current) {
+      clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = 0;
+    }
+    const next = { ...draftRef.current };
+    if (immediate) applyEyeCare(next);
+    else flushEyeCare();
+    saveEyeCare(next);
+    onCommitRef.current?.(next);
+  };
+
+  const scheduleCommit = () => {
+    if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
+    commitTimerRef.current = setTimeout(() => {
+      commitTimerRef.current = 0;
+      const next = { ...draftRef.current };
+      saveEyeCare(next);
+      onCommitRef.current?.(next);
+    }, 180);
+  };
+
+  const slide = (key, rawValue) => {
+    const next = { ...draftRef.current, [key]: Number(rawValue) };
+    draftRef.current = next;
+    paintPreview(next);
+    scheduleEyeCare(next);
+    scheduleCommit();
+  };
+
+  const pick = (patch) => {
+    const next = { ...draftRef.current, ...patch };
+    draftRef.current = next;
+    if (brightInputRef.current) brightInputRef.current.value = String(next.brightness);
+    if (blueInputRef.current) blueInputRef.current.value = String(next.blue);
+    if (paperInputRef.current) paperInputRef.current.value = String(next.paper);
+    paintPreview(next);
+    setSelection({ preset: next.preset, custom: next.custom });
+    commitNow(true);
+  };
+
+  useEffect(() => () => {
+    if (commitTimerRef.current) {
+      clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = 0;
+      flushEyeCare();
+      saveEyeCare(draftRef.current);
+    } else {
+      flushEyeCare();
+    }
+  }, []);
+
+  const preview = colorsFor(draftRef.current);
+  return (
+    <>
+      <label className="block">
+        <span className="flex items-center justify-between">
+          <span>{tr("Brilho das letras")}</span>
+          <span ref={brightLabelRef} className="font-mono text-accentPurpleLight">{draftRef.current.brightness}%</span>
+        </span>
+        <input
+          ref={brightInputRef}
+          type="range" min="50" max="100" step="1"
+          defaultValue={draftRef.current.brightness}
+          onChange={(e) => slide('brightness', e.target.value)}
+          onPointerUp={() => commitNow(false)}
+          onTouchEnd={() => commitNow(false)}
+          onKeyUp={() => commitNow(false)}
+          onBlur={() => commitNow(false)}
+          className="w-full accent-accentPurple"
+          aria-label={tr("Brilho das letras")}
+        />
+      </label>
+
+      <div>
+        <p className="mb-1.5 text-sm">{tr("Cor das letras")}</p>
+        <div className="flex flex-wrap gap-2">
+          {Object.entries(PRESETS).map(([id, p]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => pick({ preset: id })}
+              aria-pressed={selection.preset === id}
+              className={`flex items-center gap-2 rounded-full px-3 py-1.5 text-sm ${selection.preset === id ? 'bg-accentPurple/30 ring-1 ring-accentPurpleLight' : 'bg-composer'}`}
+            >
+              <span className="h-3.5 w-3.5 rounded-full border border-white/20" style={{ background: p.text }} />
+              {tr(p.label)}
+            </button>
+          ))}
+          <ColorField value={selection.custom} active={selection.preset === 'custom'} onChange={custom => pick({ preset: 'custom', custom })} />
+        </div>
+      </div>
+
+      <label className="block">
+        <span className="flex items-center justify-between">
+          <span>{tr("Filtro de luz azul")}</span>
+          <span ref={blueLabelRef} className="font-mono text-accentPurpleLight">{draftRef.current.blue}%</span>
+        </span>
+        <input
+          ref={blueInputRef}
+          type="range" min="0" max="60" step="1"
+          defaultValue={draftRef.current.blue}
+          onChange={(e) => slide('blue', e.target.value)}
+          onPointerUp={() => commitNow(false)}
+          onTouchEnd={() => commitNow(false)}
+          onKeyUp={() => commitNow(false)}
+          onBlur={() => commitNow(false)}
+          className="w-full accent-accentPurple"
+          aria-label={tr("Filtro de luz azul")}
+        />
+        {showHints && <span className="mt-0.5 block text-xs text-textMuted">{tr("Esquenta as cores do app (fundos, letras e destaques), reduzindo o azul.")}</span>}
+      </label>
+
+      <label className="block">
+        <span className="flex items-center justify-between">
+          <span>{tr("Textura de papel")}</span>
+          <span ref={paperLabelRef} className="font-mono text-accentPurpleLight">{draftRef.current.paper}%</span>
+        </span>
+        <input
+          ref={paperInputRef}
+          type="range" min="0" max="100" step="1"
+          defaultValue={draftRef.current.paper}
+          onChange={(e) => slide('paper', e.target.value)}
+          onPointerUp={() => commitNow(false)}
+          onTouchEnd={() => commitNow(false)}
+          onKeyUp={() => commitNow(false)}
+          onBlur={() => commitNow(false)}
+          className="w-full accent-accentPurple"
+          aria-label={tr("Textura de papel")}
+        />
+        {showHints && <span className="mt-0.5 block text-xs text-textMuted">{tr("Granulação sutil por cima da tela, que lembra a aspereza do papel e tira o brilho liso do vidro.")}</span>}
+      </label>
+
+      <p ref={previewRef} className="mc-read rounded-xl bg-composer p-3" style={{ color: preview.text }}>
+        <em ref={actionRef} style={{ color: preview.action }}>{tr('*Sobre a porta, as letras escuras parecem arder.*')}</em><br />
+        <span ref={nameRef} style={{ color: preview.name, fontWeight: 600 }}>Dante:</span> Lasciate ogne speranza, voi ch’intrate.
+      </p>
+
+      <button
+        type="button"
+        onClick={() => pick({ preset: 'neutro', custom: '#e7e7ea', brightness: 100, blue: 0, paper: 0 })}
+        className="rounded-full bg-composer px-4 py-2 text-sm"
+      >
+        {tr("Restaurar padrão")}
+      </button>
+    </>
   );
 }
