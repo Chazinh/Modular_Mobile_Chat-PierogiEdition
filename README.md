@@ -300,4 +300,4 @@ cd client\android && .\gradlew.bat :app:testDebugUnitTest
 
 ---
 
-> **Note**: This project is developed with the assistance of Artificial Intelligence (multi-agent orchestration).
+> **Note**: This project is developed with the assistance of Artificial Intelligence (Gemini).
