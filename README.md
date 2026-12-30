@@ -4,7 +4,7 @@
   <img width="160" alt="ModularChat Plum Pierogi Light Icon" src="docs/assets/icon-pierogi-light.png" />
 </p>
 
-<h1 align="center">ModularChat 5.0 <br /><sub>Pierogi Edition</sub></h1>
+<h1 align="center">ModularChat 5.0 — Pierogi Edition</h1>
 
 <p align="center">
   <strong>Self-hosted character chat with encrypted local memory, Smoked Plum acrylic UI for mobile and desktop, a native Rust PC Server Manager, and one-tap QR Wi-Fi pairing.</strong>
@@ -31,7 +31,7 @@ Release history lives in [CHANGELOG.md](CHANGELOG.md) and publishable v5.0 notes
 ## What's New in 5.0
 
 - **Sync 5.0 Stability & Auth Cache**: Active PC writes reuse the validated session without stalling behind health probes or full-vault syncs (`3500 ms` active timeout, 3-miss hysteresis, `25 s` heartbeat). Idle PC links skip 60 s full syncs via `syncDirty` tracking (5-minute safety ceiling). A 300 s in-memory auth cache eliminates SQLite contention while staying immediately revocable via a monotonic `revocation_epoch`, and read-only `SyncStatus` polls no longer trigger full-vault fsyncs.
-- **Plum Wine (Ameixa) Smoked Acrylic Redesign**: Unified plum-obsidian gradient across every screen, smoked-plum acrylic cards and floating islands with subtle plum-pearl iridescent rims, balanced editorial assistant cards with version footer dividers, Plum Wine user bubbles, a compact composer, and a 5-group staircase side drawer that suspends blur while sliding for 90/120 Hz smoothness.
+- **Plum Wine Smoked Acrylic Redesign**: Unified plum-obsidian gradient across every screen, smoked-plum acrylic cards and floating islands with subtle plum-pearl iridescent rims, balanced editorial assistant cards with version footer dividers, Plum Wine user bubbles, a compact composer, and a 5-group staircase side drawer that suspends blur while sliding for 90/120 Hz smoothness.
 - **Responsive Desktop 2-Column Workspace**: Browser viewports `>= 960 px` automatically switch to a persistent `316 px` sidebar chat list, docked acrylic header, empty-state hero, and Enter-to-send / Shift+Enter newline composer.
 - **Native Rust PC Server Manager & Windows `.exe` Installer**: Lightweight standalone `ModularChat.exe` and `ModularChat-5.0.0-Setup.exe` built with `tao` + `wry` Edge WebView2 (`windows_subsystem = "windows"`, **no Electron**, no stray console windows). Supports **English, Brazilian Portuguese, and Traditional Chinese** with Windows locale auto-detection, a collapsible **top-left Terminal (`>_`) console drawer**, and strict personal-data preservation.
 - **One-Tap QR Code Wi-Fi Pairing & Protected Local Host**: The PC Server Manager selects your **single primary active LAN IPv4** (filtering out virtual adapters such as WSL, Hyper-V, VirtualBox, VMware, Docker, and Tailscale) and renders a scannable SVG QR code containing the URL, PC hostname, MAC address, and 6-digit pairing code. The built-in `"Android local"` fallback host is hidden from removable lists and protected against deletion on both client and server (`403 PROTECTED_LOCAL_HOST`).

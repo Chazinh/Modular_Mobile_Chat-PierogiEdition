@@ -1,6 +1,6 @@
-### ModularChat 5.0.0: Sync 5.0, Plum Wine & Desktop Redesign, Native Rust PC Manager, QR Pairing, Fast Trash & Android Keep-Alive — 2026-12-29
+# ModularChat 5.0.0 — Pierogi Edition
 
-ModularChat 5.0.0 (Pierogi Edition) is a major release centered on **Sync 5.0** stability, a complete **Plum Wine (Ameixa) smoked acrylic redesign** with a **responsive Desktop 2-column workspace**, a **native lightweight Rust PC Server Manager & Windows `.exe` installer** (zero Electron), **one-tap QR Code Wi-Fi pairing**, a **fast and reliable Trash**, **32k long-conversation memory**, and **Android 16 Live Updates with bounded background keep-alive**.
+ModularChat 5.0.0 (Pierogi Edition) is a major release centered on **Sync 5.0** stability, a complete **Plum Wine smoked acrylic redesign** with a **responsive Desktop 2-column workspace**, a **native lightweight Rust PC Server Manager & Windows `.exe` installer** (zero Electron), **one-tap QR Code Wi-Fi pairing**, a **fast and reliable Trash**, **32k long-conversation memory**, and **Android 16 Live Updates with bounded background keep-alive**.
 
 #### Highlights
 
@@ -17,7 +17,7 @@ ModularChat 5.0.0 (Pierogi Edition) is a major release centered on **Sync 5.0** 
   - Complete English UI localization pass (922 keys in `en.json`, aligning context-budget guidance to `~24k / ~27k / 32k`).
 
 - **Native Rust PC Server Manager & Windows `.exe` Installer**
-  - Standalone `ModularChat.exe` (4.92 MB) and `ModularChat-5.0.0-Setup.exe` (11.27 MB) built with native Rust (`tao` + `wry` Edge WebView2) — no Electron and no stray console popups.
+  - Standalone `ModularChat.exe` (4.94 MB) and `ModularChat-5.0.0-Setup.exe` (11.27 MB) built with native Rust (`tao` + `wry` Edge WebView2) — no Electron and no stray console popups.
   - **3 languages (`en`, `pt-BR`, `zh-TW`)** with automatic Windows locale detection and live titlebar updates.
   - Collapsible **top-left Terminal (`>_`) console drawer** (`290 px`, ANSI-clean output via `NO_COLOR=1` + CSI stripping), **bottom-left sidebar Quick Mobile Pairing card** (always visible across tabs with **single primary active LAN IPv4** filtering `vEthernet`/`WSL`/`Hyper-V`/`VirtualBox`/`VMware`/`Docker`/`Tailscale` adapters, SVG **QR Code**, 6-digit code, PC hostname, and MAC address), **external running server auto-detection** via `/api/health`, **top-right Build & Update + selectable Build Output Folder (`buildOutputDir`)**, **collapsible `Server Runtime` section** (compact by default, clickable paths opening Windows Explorer), Windows Job Object child cleanup, Antigravity CLI account switching, and UTF-8 BOM-safe atomic config saves (`launcher-config.json`, `providers.json`, `remote-llm.json`).
   - Safe `%TEMP%` staging with automatic RAII cleanup — personal vaults, keys, `.env`, `providers.json`, `remote-llm.json`, and backups are never bundled, overwritten, or deleted during install or uninstall.
@@ -27,7 +27,7 @@ ModularChat 5.0.0 (Pierogi Edition) is a major release centered on **Sync 5.0** 
   - PC `/api/health` and `/api/pair` expose `hostName`, primary `lanIp`, and Windows `macAddress` (omitted on Android) for the new Hosting PC card.
   - Added rear-camera QR scanner (`BarcodeDetector`, image upload, and paste fallback), one-tap confirmation modal, strict QR payload validation (`http(s)://<lan-ip>:<port>/?pair=<code>&name=<pc>&mac=<mac>`, `modularchat://pair?...`, or JSON), optional Android `CAMERA` permission, and `modularchat://pair` deep-link handling.
 
-- **Trash ("Lixeira") Fixes & Bulk Purge Speedups**
+- **Trash Fixes & Bulk Purge Speedups**
   - Replaced per-message FTS5/derived loops with set-based bulk `DELETE`s (`purge_conversations_batch` + `FtsPurgeBatch`), also cleaning `memory_knowledge` and evicting `timeline_cache` while preserving `sync_tombstones`.
   - Shared `TrashPanel` UI with full item metadata, clear Plum Wine **Restore** and separated red **Delete permanently** buttons with confirmation, spinners, busy locks, visible error/status banners, IndexedDB cache cleanup, stale-list cancellation after restore, automatic exit from Archived view, and active-chat clearing on desktop sidebar deletion.
 
