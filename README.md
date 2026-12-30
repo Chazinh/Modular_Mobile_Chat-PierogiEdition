@@ -22,7 +22,7 @@
   <img width="100%" alt="ModularChat 5.0 Hero Showcase" src="docs/assets/showcase-v5.png" />
 </p>
 
-> Your **PC runs the server** and keeps every conversation and memory encrypted at rest; your **Android app or desktop browser** connects over LAN (or private HTTPS) to read, write, branch, and curate stories. Long-term memory runs **locally** through small GGUF models, while replies come from any **OpenAI-compatible router**, **Google Antigravity CLI** (`Gemini Helium` / `Gemini Neon`), or **Gemma 4 31B on Google Colab**.
+> Your **PC runs the server** and keeps every conversation and memory encrypted at rest; your **Android app or desktop browser** connects over LAN (or private HTTPS) to read, write, branch, and curate stories. Long-term memory runs **locally** through GGUF models (or an optional API), while replies work with **any model exposed via OpenAI-compatible APIs, proxies, or routers** (e.g., 9Router, OpenRouter, Ollama, LM Studio, vLLM), **CLI-backed providers** (such as Antigravity CLI), or **local / remote GPU endpoints** (including `llama.cpp` and Google Colab gateways).
 
 Release history lives in [CHANGELOG.md](CHANGELOG.md) and publishable v5.0 notes live in [RELEASENOTES.md](RELEASENOTES.md).
 
@@ -122,11 +122,11 @@ Open the **Models &amp; Providers** tab inside `ModularChat.exe`:
    - Leave the model list empty to auto-discover from `/v1/models`, or specify comma-separated IDs.
    - Optionally enable **Auto-start 9Router with server** in **Server Settings**.
    - Click **Test Connection &amp; Fetch Models**, then **Save to providers.json** (atomic write preserving all other providers, aliases, and fallbacks).
-2. **Google Antigravity CLI (`Gemini Helium` &amp; `Gemini Neon`)**:
-   - Enable the Antigravity CLI backend (`agy.exe`) — ModularChat uses its own isolated profile so your main PC session stays untouched.
+2. **CLI-Backed Providers (e.g., Antigravity CLI)**:
+   - Enable the Antigravity CLI backend (`agy.exe`) to use any model available on your CLI account — ModularChat uses its own isolated profile so your main PC session stays untouched.
    - Open **Accounts &amp; Pairing** (or the Antigravity card) to **Connect / Switch Account** or **Disconnect (ModularChat only)**.
-3. **Gemma 4 31B on Google Colab (`remote-llm.json`)**:
-   - Enter your Colab gateway URL (`/v1`), API key, and model ID (`colab:gemma-4-31b`), then click **Test Connection (`/health`)** and **Save remote-llm.json**.
+3. **Remote / Self-Hosted GPU Endpoints (e.g., Google Colab / `remote-llm.json`)**:
+   - Enter any remote OpenAI-compatible gateway URL (`/v1`), optional API key, and model ID (such as `colab:gemma-4-31b` or any custom remote model), then click **Test Connection (`/health`)** and **Save remote-llm.json**.
    - Use **Check Colab Status**, **Stop Colab GPU**, or **Switch Colab Account** directly from the manager.
 4. **Local Memory Models (`llama.cpp`, optional &amp; recommended)**:
    - Download pinned GGUF models with SHA-256 verification:
