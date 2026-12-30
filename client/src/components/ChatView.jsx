@@ -105,6 +105,8 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   const busyRef = useRef(false);
   const gidRef = useRef(null);
   const reloadTimer = useRef(null);
+  const silentRetryTimer = useRef(null);
+  const transientRetryRef = useRef(false);
   const recoveringRef = useRef(false);
   const cacheSaveTimer = useRef(null);
   chatRef.current = chat;
@@ -127,7 +129,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   }, [drawer, memoryOpen, renameOpen, viewerAvatar, hideBar]);
 
   // ---------- loading / sync ----------
-  const load = useCallback(async (pending) => {
+  const load = useCallback(async (pending, { manual = false } = {}) => {
     try {
       const c = await api.getChat(chatId, pending?.originKind ? { origin: { server: pending.originServer, kind: pending.originKind } } : undefined);
       // Partial snapshots persisted for recovery are not finished messages.
@@ -136,15 +138,32 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
       const merged = mergeChat(base, c);
       if (openedRef.current && merged.historyChanged) setNewContent(true);
       setChat((cur) => (cur === base ? merged.chat : mergeChat(cur, c).chat)); // no content change keeps the reference: nothing re-renders
+      transientRetryRef.current = false;
+      clearTimeout(silentRetryTimer.current);
       setOffline(false);
       return c;
     } catch (e) {
       if (e.code === 'STALE_CONNECTION') return null;
+      if (!e.status && chatRef.current && config.kind === 'pc' && !manual && !transientRetryRef.current) {
+        transientRetryRef.current = true;
+        clearTimeout(silentRetryTimer.current);
+        silentRetryTimer.current = setTimeout(() => { load(pending, { manual: true }); }, 1500);
+        return null;
+      }
+      transientRetryRef.current = false;
       setOffline(true);
       if (e.status && e.status !== 0) setError(e.message);
       return null;
     }
   }, [chatId]);
+
+  useEffect(() => {
+    if (status === 'online') {
+      transientRetryRef.current = false;
+      clearTimeout(silentRetryTimer.current);
+      setOffline(false);
+    }
+  }, [status]);
 
   useEffect(() => {
     let alive = true;
@@ -160,6 +179,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
       if (ctxRef.current) ctxRef.current.cancelled = true;
       abortRef.current?.abort();
       clearTimeout(reloadTimer.current);
+      clearTimeout(silentRetryTimer.current);
       resetPull();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -189,6 +209,10 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   useEffect(() => {
     const on = (e) => {
       const ev = e.detail;
+      if (!ev) return;
+      if (ev.type !== 'disconnect' && ev.type !== 'connection_lost') {
+        setOffline(false);
+      }
       if ((ev.convId !== chatId && ev.type !== 'connection') || busyRef.current) return;
       const cur = chatRef.current;
       if (ev.revision != null && cur && ev.revision <= cur.revision && ev.type !== 'flags') return;
@@ -201,7 +225,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, load]);
-  const resume = useCallback(async () => {
+  const resume = useCallback(async (opts = {}) => {
     if (busyRef.current && gidRef.current) return reattachNow();
     if (recoveringRef.current) return;
     recoveringRef.current = true;
@@ -213,7 +237,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
           busyRef.current = false;
         }
         const pending = api.getPending(chatId);
-        const c = await load(pending);
+        const c = await load(pending, { manual: opts?.manual === true });
         if (c && pending) await recoverPending(pending, c);
         else if (c?.generation) await attach(c.generation);
       }
@@ -927,7 +951,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
           {showHostStatus && <div className="mb-2">{showHostStatus}</div>}
           {offline && (
             <div className="flex items-center gap-2 rounded-xl bg-yellow-500/10 px-3 py-2 text-xs text-yellow-300 mb-2">
-              <WifiOff size={14} />{tr("Sem conexão com o servidor ativo (PC ou aparelho). Você pode ler e escrever rascunhos; o envio precisa de um host disponível.")}<button className="ml-auto underline" onClick={resume}>{tr("Tentar de novo")}</button>
+              <WifiOff size={14} />{tr("Sem conexão com o servidor ativo (PC ou aparelho). Você pode ler e escrever rascunhos; o envio precisa de um host disponível.")}<button className="ml-auto underline" onClick={() => resume({ manual: true })}>{tr("Tentar de novo")}</button>
             </div>
           )}
           {history.length === 0 && !busy && (

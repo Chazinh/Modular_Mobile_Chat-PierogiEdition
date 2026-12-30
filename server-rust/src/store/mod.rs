@@ -438,7 +438,7 @@ impl Store {
         Self::open_internal(
             &config.data_dir,
             64,
-            Duration::from_secs(30),
+            Duration::from_secs(45),
             config.production || config.is_android(),
             config.is_android(),
         )
@@ -1445,5 +1445,28 @@ fn sql_value(v: &Value) -> SqlValue {
             .unwrap_or_else(|| SqlValue::Real(n.as_f64().unwrap_or(0.0))),
         Value::String(s) => SqlValue::Text(s.clone()),
         _ => SqlValue::Text(v.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_for_config_uses_45s_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::Config {
+            data_dir: dir.path().into(),
+            dist: dir.path().join("absent"),
+            address: "127.0.0.1:0".parse().unwrap(),
+            require_pairing: false,
+            providers: None,
+            max_generations: 1,
+            production: false,
+            native_lib_dir: None,
+            review: false,
+        };
+        let store = Store::open_for_config(&config).unwrap();
+        assert_eq!(store.timeout, Duration::from_secs(45));
     }
 }

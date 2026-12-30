@@ -7,6 +7,21 @@ implemented features.
 
 ## Released
 
+### ModularChat 5.0.3 (Pierogi Edition): Connection Stability & 395 MB Vault Resilience — 2026-12-30
+
+- **Client Connection Resilience & Retry Discipline (`client/src/App.jsx`, `client/src/server-connection.js`, `client/src/api.js`, `client/src/mobile-sync.js`, `client/src/lifecycle.js`, `client/src/components/ChatView.jsx`)**:
+  - Removed `setConnectionLossOpen(true)` from `App.jsx` `refresh()` catch blocks so the reconnection modal opens exclusively via `mc:pc-connection-lost`; kept the existing chat list intact on the first transient `!e.status` PC error with a single `2500 ms` soft retry, and restored `'offline' -> 'online'` status via `confirmPcAlive()` on live SSE events (including `hello`).
+  - Raised `PC_ACTIVE_TIMEOUT_MS` from `3500` to `5000 ms`, added `PC_MISS_COOLDOWN_MS = 2500` miss-counting hysteresis (`lastMissAt` / `lastProbeAt`, reset on healthy probes, non-PC targets, and reconfigure), clamped `softInvalidate()` to `lastProbeAt + 1500 ms` after recent probes, and exported `confirmPcAlive()`.
+  - Raised `request()` and `stream()` handshake timeouts from `15000` to `25000 ms` with a fresh `AbortSignal.timeout(25000)` per attempt, added up to 2 idempotent `GET` retries with cancellable `[350, 1000]` ms backoff (checking `typeof error?.code === 'string'` so DOMException `TimeoutError` `code === 23` retries cleanly, while respecting caller aborts and skipping non-GET/fixed-origin/embedded/`ApiError`/control-code errors), released leases before backoff, and delayed `failed(target)` until retries fail.
+  - Raised `mobile-sync.js` request timeout from `15000` to `45000 ms` for large vaults, coalesced `useResume` (`visibilitychange`, `mc:resume`, `online`) within `400 ms` in `lifecycle.js`, and added a `1500 ms` silent reload grace in `ChatView.jsx` before flagging transient PC chat load failures offline (manual retry passes `{ manual: true }`; live `mc:event` or `'online'` clears offline state).
+- **Rust Server TCP Keepalive, Identity Caching & Large-Vault Startup (`server-rust/Cargo.toml`, `server-rust/Cargo.lock`, `server-rust/src/api.rs`, `server-rust/src/main.rs`, `server-rust/src/store/mod.rs`, `server-rust/src/store/sync.rs`)**:
+  - Added `socket2 = "0.6"` (`0.6.5`) and wrapped the bound `TcpListener` with `api::keepalive_listener` (`axum::serve::ListenerExt::tap_io`) to enable `TCP_NODELAY` and TCP keepalive (`20 s` idle, `10 s` interval) on every accepted connection.
+  - Cached PC host identity (`COMPUTERNAME` / UDP route / `GetAdaptersInfo`) with a `30 s` TTL (`OnceLock<RwLock<Option<(Instant, PcHostIdentity)>>>`) to eliminate repeated OS probes on each `/api/health` heartbeat, and tightened `/api/events` SSE keepalive from `20 s` to `15 s`.
+  - Increased `Store::open_for_config` queue timeout from `30 s` to `45 s` for large-vault (~395 MB) startup/open resilience, and aggregated duplicate-row unifications in `store/sync.rs` `resolve_secondary_keys` to emit one summary warning per table instead of one warning per duplicate group.
+- **Version Bump & Automated Regression Tests (`package.json`, `client/package.json`, `launcher-rust/`, `installer-rust/`, `scripts/build-windows-release.ps1`, `client/android/`, `server-rust/`, `tests/`)**:
+  - Bumped all PC, client, installer, and Android (`versionCode=126`, `versionName="5.0.3"`) version metadata and shortcuts to `5.0.3`.
+  - Added and updated regression coverage in `tests/regression-v503-connection-stability.test.js`, `tests/regression-connection-stability-and-stay-in-chat.test.js`, `tests/regression-v502-client-ux.test.js`, `tests/lifecycle.test.js`, `api::tests::pc_host_identity_cache_reuses_value_and_refreshes_after_ttl`, `api::tests::keepalive_listener_enables_nodelay_and_tcp_keepalive`, and `store::tests::open_for_config_uses_45s_timeout`.
+
 ### ModularChat 5.0.2 (Pierogi Edition) — 2026-12-30
 
 - **Smooth Eye Care Sliders (`client/src/eyecare.js`, `client/src/components/HomeDrawer.jsx`, `client/src/components/GlobalSettings.jsx`)**:

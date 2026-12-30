@@ -80,13 +80,39 @@ const originTarget = pending => pending?.originKind ? { server: pending.originSe
 export const staleReceiptError = error => error?.status === 404
   || ['ORIGIN_CHANGED', 'UNKNOWN_ORIGIN', 'OPERATION_MISMATCH', 'OPERATION_NOT_FOUND'].includes(error?.code);
 
-export function createApiTransport({ acquire = acquireTarget, fetch: send = (...args) => fetch(...args), failed = connectionFailed, auth = handleAuth } = {}) {
+const DEFAULT_RETRY_DELAYS_MS = [350, 1000];
+const NON_RETRYABLE_CODES = new Set(['STALE_CONNECTION', 'ORIGIN_CHANGED', 'PC_UNPAIRED', 'UNPAIRED']);
+
+function waitRetry(ms, signal) {
+  if (!ms || ms <= 0) {
+    return signal?.aborted
+      ? Promise.reject(signal.reason || new DOMException('Aborted', 'AbortError'))
+      : Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+    };
+    if (signal?.aborted) { onAbort(); return; }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export function createApiTransport({ acquire = acquireTarget, fetch: send = (...args) => fetch(...args), failed = connectionFailed, auth = handleAuth,
+  retryDelay = (ms, signal) => waitRetry(ms, signal) } = {}) {
   const networkError = target => new ApiError(target?.kind === 'local' ? 'Sem conexão com o host Android.' : 'Sem conexão com o PC.', 0, { offline: true });
   async function request(method, path, body, options = {}) {
-    const timeout = AbortSignal.timeout(15000);
-    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    const maxRetries = method === 'GET' && !options.origin && options.pc === undefined && !options.embedded
+      ? DEFAULT_RETRY_DELAYS_MS.length : 0;
     for (let attempt = 0; ; attempt++) {
-      let target, dispatched = false;
+      const timeout = AbortSignal.timeout(25000);
+      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+      let target, dispatched = false, waitMs = null;
       try {
         target = await acquire({ ...options, signal, write: method !== 'GET' });
         if (options.localOnly && selectedKind() !== 'local') throw new ApiError('A ativação exige o host Android selecionado.', 409, { code: 'HOST_CHANGED' });
@@ -99,19 +125,26 @@ export function createApiTransport({ acquire = acquireTarget, fetch: send = (...
         options.onTarget?.(target, data);
         return data;
       } catch (error) {
-        if (error instanceof ApiError || error.code) throw error;
-        if (signal.aborted) throw signal.reason || error;
-        failed(target);
-        // Only reads may move to a newly synchronized endpoint. An ambiguous write is never replayed.
-        if (method === 'GET' && !options.origin && options.pc === undefined && !options.embedded && dispatched && attempt === 0) continue;
-        throw networkError(target);
+        if (options.signal?.aborted) throw options.signal.reason || error;
+        if (error instanceof ApiError) throw error;
+        if (NON_RETRYABLE_CODES.has(error?.code) || (typeof error?.code === 'string' && error.name !== 'TimeoutError' && error.name !== 'AbortError')) throw error;
+        const canRetry = dispatched && attempt < maxRetries;
+        if (attempt > 0 || !canRetry) failed(target);
+        // Only reads may retry / move to a newly synchronized endpoint. An ambiguous write is never replayed.
+        if (canRetry) {
+          waitMs = DEFAULT_RETRY_DELAYS_MS[attempt];
+        } else {
+          throw networkError(target);
+        }
       } finally { target?.release(); }
+      await retryDelay(waitMs, options.signal);
+      options.signal?.throwIfAborted();
     }
   }
   async function stream(method, path, body, onEvent, signal, options = {}) {
     let target;
     const handshake = new AbortController();
-    const timer = setTimeout(() => handshake.abort(), 15000);
+    const timer = setTimeout(() => handshake.abort(), 25000);
     try {
       const combined = signal ? AbortSignal.any([signal, handshake.signal]) : handshake.signal;
       target = await acquire({ ...options, signal: combined, write: method !== 'GET', generation: !!options.generation });

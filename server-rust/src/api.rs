@@ -635,15 +635,98 @@ fn lookup_mac_for_ipv4(_target_ip: &str) -> Option<String> {
     None
 }
 
-fn attach_pc_host_identity(target: &mut Value) {
+const PC_HOST_IDENTITY_TTL: Duration = Duration::from_secs(30);
+pub const TCP_KEEPALIVE_TIME: Duration = Duration::from_secs(20);
+pub const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PcHostIdentity {
+    host_name: String,
+    lan_ip: Option<String>,
+    mac_address: Option<String>,
+}
+
+static PC_HOST_IDENTITY_CACHE: std::sync::OnceLock<
+    std::sync::RwLock<Option<(std::time::Instant, PcHostIdentity)>>,
+> = std::sync::OnceLock::new();
+
+fn pc_host_identity_cache() -> &'static std::sync::RwLock<Option<(std::time::Instant, PcHostIdentity)>> {
+    PC_HOST_IDENTITY_CACHE.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+fn detect_pc_host_identity() -> PcHostIdentity {
     let host_name = detect_pc_hostname();
-    target["hostName"] = json!(host_name);
-    if let Some(ip) = detect_primary_lan_ipv4() {
-        if let Some(mac) = lookup_mac_for_ipv4(&ip) {
+    let lan_ip = detect_primary_lan_ipv4();
+    let mac_address = lan_ip.as_deref().and_then(lookup_mac_for_ipv4);
+    PcHostIdentity {
+        host_name,
+        lan_ip,
+        mac_address,
+    }
+}
+
+fn get_or_refresh_identity(
+    cache: &std::sync::RwLock<Option<(std::time::Instant, PcHostIdentity)>>,
+    ttl: Duration,
+    detect: impl FnOnce() -> PcHostIdentity,
+) -> PcHostIdentity {
+    if let Ok(guard) = cache.read()
+        && let Some((at, ref identity)) = *guard
+        && at.elapsed() < ttl
+    {
+        return identity.clone();
+    }
+    if let Ok(mut guard) = cache.write() {
+        if let Some((at, ref identity)) = *guard
+            && at.elapsed() < ttl
+        {
+            return identity.clone();
+        }
+        let identity = detect();
+        *guard = Some((std::time::Instant::now(), identity.clone()));
+        return identity;
+    }
+    detect()
+}
+
+fn cached_pc_host_identity() -> PcHostIdentity {
+    get_or_refresh_identity(
+        pc_host_identity_cache(),
+        PC_HOST_IDENTITY_TTL,
+        detect_pc_host_identity,
+    )
+}
+
+fn attach_pc_host_identity(target: &mut Value) {
+    let identity = cached_pc_host_identity();
+    target["hostName"] = json!(identity.host_name);
+    if let Some(ip) = identity.lan_ip {
+        if let Some(mac) = identity.mac_address {
             target["macAddress"] = json!(mac);
         }
         target["lanIp"] = json!(ip);
     }
+}
+
+pub fn configure_accepted_tcp(stream: &tokio::net::TcpStream) {
+    let _ = stream.set_nodelay(true);
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(TCP_KEEPALIVE_TIME)
+        .with_interval(TCP_KEEPALIVE_INTERVAL);
+    let _ = socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive);
+}
+
+fn configure_accepted_tcp_mut(stream: &mut tokio::net::TcpStream) {
+    configure_accepted_tcp(stream);
+}
+
+/// Wraps a Tokio `TcpListener` using Axum's `TapIo` so `ConnectInfo<SocketAddr>` keeps working
+/// while every accepted socket gets `TCP_NODELAY` and OS-level TCP keepalive.
+pub fn keepalive_listener(
+    listener: tokio::net::TcpListener,
+) -> axum::serve::TapIo<tokio::net::TcpListener, fn(&mut tokio::net::TcpStream)> {
+    use axum::serve::ListenerExt as _;
+    listener.tap_io(configure_accepted_tcp_mut as fn(&mut tokio::net::TcpStream))
 }
 
 /// True when `event` revokes the device `me` (the authenticated caller of an open event stream).
@@ -1137,7 +1220,7 @@ async fn dispatch(
                     )
                 });
             return Ok(Sse::new(stream)
-                .keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+                .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
                 .into_response());
         }
         ["personas"] if get => json!({"personas":state.store.call(Request::Personas).await?}),
@@ -2084,5 +2167,59 @@ mod tests {
         assert_eq!(pair_body["hostName"], health_body["hostName"]);
 
         state.shutdown().await;
+    }
+
+    #[test]
+    fn pc_host_identity_cache_reuses_value_and_refreshes_after_ttl() {
+        let cache = std::sync::RwLock::new(None);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let detect = || {
+            let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            PcHostIdentity {
+                host_name: format!("HOST-{n}"),
+                lan_ip: Some(format!("192.168.1.{n}")),
+                mac_address: Some("AA:BB:CC:DD:EE:FF".into()),
+            }
+        };
+
+        let first = get_or_refresh_identity(&cache, Duration::from_secs(30), &detect);
+        let second = get_or_refresh_identity(&cache, Duration::from_secs(30), &detect);
+        assert_eq!(first, second);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Simulate TTL expiry and confirm a refresh happens.
+        if let Some((ref mut at, _)) = *cache.write().unwrap() {
+            *at = std::time::Instant::now() - Duration::from_secs(31);
+        }
+        let refreshed = get_or_refresh_identity(&cache, Duration::from_secs(30), &detect);
+        assert_eq!(refreshed.host_name, "HOST-2");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        // Repeated calls through attach_pc_host_identity must stay consistent.
+        let mut a = json!({});
+        let mut b = json!({});
+        attach_pc_host_identity(&mut a);
+        attach_pc_host_identity(&mut b);
+        assert_eq!(a, b);
+        assert!(a["hostName"].as_str().is_some_and(|s| !s.trim().is_empty()));
+    }
+
+    #[tokio::test]
+    async fn keepalive_listener_enables_nodelay_and_tcp_keepalive() {
+        use axum::serve::Listener as _;
+
+        let raw = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = raw.local_addr().unwrap();
+        let mut listener = keepalive_listener(raw);
+
+        let client = tokio::spawn(async move {
+            tokio::net::TcpStream::connect(addr).await.unwrap()
+        });
+        let (server_stream, _peer) = listener.accept().await;
+        let _client_stream = client.await.unwrap();
+
+        assert_eq!(server_stream.nodelay().unwrap(), true);
+        let keepalive = socket2::SockRef::from(&server_stream).keepalive().unwrap();
+        assert!(keepalive, "accepted TCP socket must have SO_KEEPALIVE enabled");
     }
 }

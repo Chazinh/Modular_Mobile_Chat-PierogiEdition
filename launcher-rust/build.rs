@@ -8,12 +8,12 @@ fn main() {
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();
-        res.set("ProductName", "ModularChat 5.0.2");
-        res.set("FileDescription", "ModularChat 5.0.2 — Native Rust Server Manager");
+        res.set("ProductName", "ModularChat 5.0.3");
+        res.set("FileDescription", "ModularChat 5.0.3 — Native Rust Server Manager");
         res.set("CompanyName", "ModularChat (Pierogi Edition)");
         res.set("LegalCopyright", "ModularChat Contributors");
-        res.set("ProductVersion", "5.0.2.0");
-        res.set("FileVersion", "5.0.2.0");
+        res.set("ProductVersion", "5.0.3.0");
+        res.set("FileVersion", "5.0.3.0");
 
         let ico = Path::new("../assets/pierogi.ico");
         if ico.is_file() {

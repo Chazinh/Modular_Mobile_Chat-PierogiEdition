@@ -2496,6 +2496,7 @@ fn resolve_secondary_keys(merged: &mut Value) -> std::result::Result<(), String>
                 keep.push(row.clone());
             }
         }
+        let mut merged_duplicates = 0usize;
         for (_, group) in secondary_groups(merged, table) {
             if group.len() == 1 {
                 keep.push(group[0].clone());
@@ -2515,11 +2516,15 @@ fn resolve_secondary_keys(merged: &mut Value) -> std::result::Result<(), String>
                     repoint_rows(merged, table, &s(loser, "id"), &s(&winner, "id"));
                 }
             }
+            merged_duplicates += group.len() - 1;
+            keep.push(winner);
+        }
+        if merged_duplicates > 0 {
             tracing::warn!(
                 table = %table,
+                duplicates = merged_duplicates,
                 "linhas duplicadas unificadas na mescla"
             );
-            keep.push(winner);
         }
         keep.sort_by(|a, b| s(a, "id").cmp(&s(b, "id")));
         merged[*table] = json!(keep);

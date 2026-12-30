@@ -37,7 +37,7 @@ function createPcFixture(overrides = {}) {
   return { connection, data, statuses, changes, lifecycle };
 }
 
-test('Regressão: PC ativo usa timeout de 3500ms e resiste a oscilações transitórias de Wi-Fi sem cair para local', async () => {
+test('Regressão: PC ativo usa timeout de 5000ms e resiste a oscilações transitórias de Wi-Fi sem cair para local', async () => {
   let now = 0;
   let seq = 0;
   const scheduled = new Map();
@@ -62,13 +62,13 @@ test('Regressão: PC ativo usa timeout de 3500ms e resiste a oscilações transi
   assert.equal((await f.connection.resolveTarget()).kind, 'pc');
   assert.equal(f.changes.length, 1);
 
-  // PC já conectado: timeout de sondagem deve ser 3500ms
+  // PC já conectado: timeout de sondagem deve ser 5000ms
   now = 30000;
   probeOutcome = 'hang';
   const hangingProbe = f.connection.resolveTarget(undefined, { fresh: true });
   assert.equal(scheduled.size, 1);
   const probeTimer = [...scheduled.values()][0];
-  assert.equal(probeTimer.ms, 3500, 'PC ativo deve tolerar latência Wi-Fi de até 3500ms');
+  assert.equal(probeTimer.ms, 5000, 'PC ativo deve tolerar latência Wi-Fi de até 5000ms');
   probeTimer.fn();
 
   // 1ª oscilação: deve manter PC ativo, sem ativar host local, sem disparar onChange nem PC_CONNECTION_LOST

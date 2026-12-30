@@ -239,6 +239,8 @@ test('v5.0.2 #72 (Plum Wine polish) & version bump 5.0.2', async () => {
   ]);
   assert.doesNotMatch(lossModal, /purple-|violet-|indigo-|#7c3aed|#9061f9|124,\s*58,\s*237|167,\s*139,\s*250/i);
   assert.doesNotMatch(modelMgr, /purple-|violet-|indigo-|#7c3aed|#9061f9|124,\s*58,\s*237|167,\s*139,\s*250/i);
-  assert.equal(JSON.parse(rootPkg).version, '5.0.2');
-  assert.equal(JSON.parse(clientPkg).version, '5.0.2');
+  const rootVer = JSON.parse(rootPkg).version;
+  const clientVer = JSON.parse(clientPkg).version;
+  assert.match(rootVer, /^5\.0\.\d+$/);
+  assert.equal(clientVer, rootVer);
 });

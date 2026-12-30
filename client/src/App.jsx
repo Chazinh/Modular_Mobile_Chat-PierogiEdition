@@ -1,7 +1,7 @@
 import { tr, useLanguage } from './i18n.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, config, ApiError, isNative } from './api.js';
-import { connectionSnapshot, invalidateConnection, notifyPcActivity, startConnection } from './server-connection.js';
+import { connectionSnapshot, confirmPcAlive, invalidateConnection, notifyPcActivity, startConnection } from './server-connection.js';
 import { createLatestRequest } from './connection-lifetime.js';
 import { localHost } from './local-host.js';
 import { useLayer, installNativeBack, closeTopLayer } from './nav.js';
@@ -81,6 +81,7 @@ export default function App() {
   const [fontSize, setFontSize] = useFontSize();
   const isDesktop = useIsDesktop(960);
   const refreshTimer = useRef(null);
+  const softRetriedRef = useRef(false);
   const listViewRef = useRef(null);
   listViewRef.current = { archivedView, query };
   const listRequests = useRef(null);
@@ -132,6 +133,7 @@ export default function App() {
       const list = await api.listChats(archivedView, query, { signal, isCurrent });
       if (!isCurrent()) return;
       hasListed.current = true;
+      softRetriedRef.current = false;
       setChats((prev) => shareItems(prev, list));
       setOffline(false);
       setStatus('online');
@@ -139,13 +141,19 @@ export default function App() {
       if (config.kind === 'pc') setConnectionLossOpen(false);
     } catch (e) {
       if (!isCurrent() || signal.aborted || e.code === 'STALE_CONNECTION') return;
+      if (config.kind === 'pc' && hasListed.current && !e.status && !softRetriedRef.current) {
+        softRetriedRef.current = true;
+        clearTimeout(refreshTimer.current);
+        if (document.visibilityState !== 'hidden') {
+          refreshTimer.current = setTimeout(refresh, 2500);
+        }
+        return;
+      }
+      softRetriedRef.current = false;
       setOffline(true);
       setStatus('offline');
       if (e.status !== 401) setError(e.message);
       if (!archivedView && !query) setChats((prev) => (prev.length ? prev : []));
-      if (isNative() && wasOnPcRef.current && config.embeddedReady) {
-        setConnectionLossOpen(true);
-      }
     } finally {
       if (isCurrent()) { switchingRef.current = false; setSwitchingArchived(false); }
     }
@@ -224,6 +232,7 @@ export default function App() {
       listRequests.current.cancel();
       retryHostController.current?.abort(); retryHostController.current = null;
       setRetryingHost(false);
+      softRetriedRef.current = false;
       clearTimeout(refreshTimer.current);
     };
     document.addEventListener('visibilitychange', hidden);
@@ -310,6 +319,11 @@ export default function App() {
       ac?.abort();
       ac = new AbortController();
       api.subscribeEvents((ev) => {
+        if (config.kind === 'pc') {
+          confirmPcAlive();
+          setOffline(false);
+          setStatus((prev) => (prev === 'offline' ? 'online' : prev));
+        }
         if (ev.type === 'hello') return;
         notifyPcActivity();
         window.dispatchEvent(new CustomEvent('mc:event', { detail: ev }));

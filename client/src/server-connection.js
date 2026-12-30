@@ -31,7 +31,8 @@ export async function testPcConnection(value, { httpsOnly = false, signal, fetch
 const PC_HEARTBEAT_MS = 25000;
 const PC_SYNC_INTERVAL_MS = 60000;
 const PC_IDLE_SYNC_INTERVAL_MS = 300000;
-const PC_ACTIVE_TIMEOUT_MS = 3500;
+const PC_ACTIVE_TIMEOUT_MS = 5000;
+const PC_MISS_COOLDOWN_MS = 2500;
 const PC_MAX_MISSES = 3;
 
 export function createServerConnection({ storage, native, token, fetch: probe, now = Date.now, onChange = () => {},
@@ -39,7 +40,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
   let health = null;
   const onStatus = detail => { health = detail; notifyStatus(detail); };
   let active = null, validUntil = 0, syncedUntil = 0, idleSyncedUntil = 0, syncDirty = false, syncRetryAt = 0, epoch = 0, pending = null, boundary = null, stopWatching = null;
-  let preferredKind = 'auto', pcMisses = 0, lastSessionSig = '';
+  let preferredKind = 'auto', pcMisses = 0, lastMissAt = 0, lastProbeAt = 0, lastSessionSig = '';
   const leases = new Map();
   const capturedEpochs = new WeakMap();
   const local = () => mode === 'auto' && native() ? embedded?.target() : null;
@@ -82,7 +83,18 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
   }
   // Gentle invalidation: forces the next health check without bumping epoch or aborting in-flight writes.
   function softInvalidate() {
+    const currentNow = now();
+    if (active?.kind === 'pc' && lastProbeAt > 0 && currentNow - lastProbeAt < 1500 && validUntil > 0) {
+      validUntil = Math.min(validUntil, lastProbeAt + 1500);
+      return;
+    }
     validUntil = 0;
+  }
+  function confirmPcAlive() {
+    if (active?.kind !== 'pc') return;
+    pcMisses = 0;
+    lastMissAt = 0;
+    validUntil = Math.max(validUntil, now() + PC_HEARTBEAT_MS);
   }
   function markSyncDirty() {
     syncDirty = true;
@@ -96,6 +108,8 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
     try { storage.removeItem('mc.server'); } catch { /* The new record takes precedence. */ }
     if (!leases.size) active = local();
     pcMisses = 0;
+    lastMissAt = 0;
+    lastProbeAt = 0;
     pushSessionState();
     invalidate();
     return () => {
@@ -195,11 +209,13 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
         const saved = configured();
         try { lan = normalizePcServer(saved.local, false); remote = normalizePcServer(saved.remote, true); }
         catch (failure) { if (!host || requiredKind === 'pc') throw failure; onStatus({ code: 'INVALID_PC_CONFIG', message: failure.message, kind: 'local' }); }
+        if (lan || remote) lastProbeAt = now();
         if (lan && await available(lan, pcToken, controller.signal)) selected = { server: lan, kind: 'pc' };
         else if (remote && remote !== lan && await available(remote, pcToken, controller.signal)) selected = { server: remote, kind: 'pc' };
         check();
+        if (lan || remote) lastProbeAt = now();
         pcReachable = !!selected;
-        if (pcReachable) pcMisses = 0;
+        if (pcReachable) { pcMisses = 0; lastMissAt = 0; }
       }
       if (desired === 'local' && !host) throw startupFailure || error('LOCAL_HOST_UNAVAILABLE', 'O host Android não está disponível. Tente novamente ou configure o PC.');
       if (host && selected && !pcToken) {
@@ -245,8 +261,13 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       }
       check();
       if (!selected && !requiredKind && active?.kind === 'pc' && !pcReachable) {
-        // Require consecutive probe failures before dropping an active PC session to local host.
-        if (++pcMisses < PC_MAX_MISSES) {
+        // Require consecutive time-spaced probe failures before dropping an active PC session to local host.
+        const currentNow = now();
+        if (pcMisses === 0 || (currentNow - lastMissAt >= PC_MISS_COOLDOWN_MS)) {
+          pcMisses++;
+          lastMissAt = currentNow;
+        }
+        if (pcMisses < PC_MAX_MISSES) {
           selected = active;
         }
       }
@@ -268,7 +289,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       if (startedAt !== epoch || controller.signal.aborted) throw error('STALE_CONNECTION', 'A conexão mudou. Tente novamente.');
       const changed = active?.server !== selected.server || active?.kind !== selected.kind;
       active = selected;
-      if (selected.kind !== 'pc') pcMisses = 0;
+      if (selected.kind !== 'pc') { pcMisses = 0; lastMissAt = 0; }
       write('mc.active_kind', selected.kind);
       pushSessionState();
       validUntil = now() + (pcMisses > 0 ? 3000 : host ? (selected.kind === 'pc' ? PC_HEARTBEAT_MS : 10000) : 30000);
@@ -485,7 +506,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
     if (remote && remote !== lan && await available(remote, pcToken, signal, 2500)) return true;
     return false;
   }
-  return { configured, configure, current, kind, snapshot, health: () => health, hasLocal, hasServer, resolve, resolveTarget, acquireTarget, invalidate, softInvalidate, markSyncDirty, start, switchToLocal, switchToPc, probePc };
+  return { configured, configure, current, kind, snapshot, health: () => health, hasLocal, hasServer, resolve, resolveTarget, acquireTarget, invalidate, softInvalidate, confirmPcAlive, markSyncDirty, start, switchToLocal, switchToPc, probePc };
 }
 
 const native = () => !!(typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.());
@@ -520,6 +541,7 @@ export const connectionHealth = () => connection.health();
 export const hasEmbeddedServer = () => connection.hasLocal();
 export const startConnection = () => connection.start({ window, document, navigator });
 export const invalidateConnection = () => connection.invalidate();
+export const confirmPcAlive = () => connection.confirmPcAlive();
 export const notifyPcActivity = () => connection.markSyncDirty();
 export const connectionFailed = target => {
   if (native() && (!target || target.server === connection.current())) {

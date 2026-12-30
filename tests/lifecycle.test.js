@@ -36,6 +36,9 @@ test('useResume: registra eventos de retomada, reage a visibilidade e limpa ouvi
 
   const originalDoc = globalThis.document;
   const originalWin = globalThis.window;
+  const originalNow = Date.now;
+  let now = 10000;
+  Date.now = () => now;
   globalThis.document = mockDoc;
   globalThis.window = mockWin;
 
@@ -68,26 +71,38 @@ test('useResume: registra eventos de retomada, reage a visibilidade e limpa ouvi
     mockDoc.emit('visibilitychange');
     assert.equal(callCount, 1);
 
-    // 3. Evento mc:resume na window deve invocar o callback
+    // 3. Evento mc:resume imediato (< 400 ms) deve ser coalescido
+    now += 100;
+    mockWin.emit('mc:resume');
+    assert.equal(callCount, 1);
+
+    // 4. Evento mc:resume após >= 400 ms deve invocar o callback novamente
+    now += 300;
     mockWin.emit('mc:resume');
     assert.equal(callCount, 2);
 
-    // 4. Evento online na window deve invocar o callback
+    // 5. Evento online imediato (< 400 ms) deve ser coalescido; após >= 400 ms dispara
+    now += 200;
+    mockWin.emit('online');
+    assert.equal(callCount, 2);
+    now += 200;
     mockWin.emit('online');
     assert.equal(callCount, 3);
 
-    // 5. Cleanup deve remover todos os ouvintes
+    // 6. Cleanup deve remover todos os ouvintes
     cleanup();
     assert.equal(docListeners.get('visibilitychange').size, 0);
     assert.equal(winListeners.get('mc:resume').size, 0);
     assert.equal(winListeners.get('online').size, 0);
 
     // Disparos após cleanup não alteram a contagem
+    now += 1000;
     mockDoc.emit('visibilitychange');
     mockWin.emit('mc:resume');
     mockWin.emit('online');
     assert.equal(callCount, 3);
   } finally {
+    Date.now = originalNow;
     if (originalDoc) globalThis.document = originalDoc;
     else delete globalThis.document;
 

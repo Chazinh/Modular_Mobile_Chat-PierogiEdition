@@ -3,16 +3,25 @@
 import { useEffect } from 'react';
 import { isNative } from './api.js';
 
+const RESUME_COALESCE_MS = 400;
+
 export function useResume(callback) {
   useEffect(() => {
-    const visible = () => { if (document.visibilityState === 'visible') callback(); };
+    let lastAt = -Infinity;
+    const trigger = () => {
+      const now = Date.now();
+      if (now - lastAt < RESUME_COALESCE_MS) return;
+      lastAt = now;
+      callback();
+    };
+    const visible = () => { if (document.visibilityState === 'visible') trigger(); };
     document.addEventListener('visibilitychange', visible);
-    window.addEventListener('mc:resume', callback);
-    window.addEventListener('online', callback);
+    window.addEventListener('mc:resume', trigger);
+    window.addEventListener('online', trigger);
     return () => {
       document.removeEventListener('visibilitychange', visible);
-      window.removeEventListener('mc:resume', callback);
-      window.removeEventListener('online', callback);
+      window.removeEventListener('mc:resume', trigger);
+      window.removeEventListener('online', trigger);
     };
   }, [callback]);
 }

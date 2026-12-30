@@ -134,6 +134,8 @@ async fn run() -> Result<()> {
     app.local.warmup();
     let pairing = app.auth.start().await;
     let listener = tokio::net::TcpListener::bind(config.address).await?;
+    let local_addr = listener.local_addr()?;
+    let listener = api::keepalive_listener(listener);
     let ag_status = app.antigravity.status().await;
     println!(
         "ModularChat Rust {} em http://{}; pareamento={} (15 min); DATA_DIR={}",
@@ -142,7 +144,7 @@ async fn run() -> Result<()> {
         } else {
             "experimental"
         },
-        listener.local_addr()?,
+        local_addr,
         pairing["code"].as_str().unwrap_or_default(),
         config.data_dir.display()
     );
