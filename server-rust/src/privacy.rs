@@ -427,37 +427,15 @@ fn atomic_write(file: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     result
 }
 struct Lock {
-    #[cfg(windows)]
-    path: PathBuf,
-    #[cfg(not(windows))]
     file: fs::File,
 }
 impl Lock {
-    #[cfg(windows)]
-    fn acquire(dir: &Path) -> Result<Self> {
-        let file = dir.join("modularchat.db.vault.lock");
-        safe_file(&file)?;
-        if file.exists() {
-            let pid = fs::read_to_string(&file)?.trim().parse::<u32>().map_err(|_| Error::new(409,"Lock do cofre inválido. Preserve os dados e revise o processo proprietário."))?;
-            if active(pid) {
-                return Err(Error::new(
-                    409,
-                    "O cofre já está aberto por outro servidor. Encerre a instância atual antes de iniciar.",
-                ));
-            }
-            fs::remove_file(&file)?;
-        }
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&file)?;
-        write!(f, "{}", std::process::id())?;
-        f.sync_all()?;
-        Ok(Self { path: file })
-    }
-    #[cfg(not(windows))]
     fn acquire(dir: &Path) -> Result<Self> {
         use std::io::{Seek, SeekFrom};
+        #[cfg(windows)]
+        const BUSY_MSG: &str = "O cofre já está aberto por outro servidor. Encerre a instância atual antes de iniciar.";
+        #[cfg(not(windows))]
+        const BUSY_MSG: &str = "O cofre já está aberto por outro servidor.";
         let path = dir.join("modularchat.db.vault.lock");
         safe_file(&path)?;
         let mut options = fs::OpenOptions::new();
@@ -470,15 +448,16 @@ impl Lock {
         nofollow(&mut options);
         let mut file = options.open(&path)?;
         verify_regular(&path, &file, true)?;
+        #[cfg(windows)]
+        try_lock_windows_sentinel(&file, BUSY_MSG)?;
+        #[cfg(not(windows))]
         file.try_lock().map_err(|e| match e {
-            fs::TryLockError::WouldBlock => {
-                Error::new(409, "O cofre já está aberto por outro servidor.")
-            }
+            fs::TryLockError::WouldBlock => Error::new(409, BUSY_MSG),
             fs::TryLockError::Error(e) => e.into(),
         })?;
-        // Keep compatibility with legacy PID-only locks on desktop Unix. An unlocked file still
-        // belonging to a live legacy writer must not be stolen; a crashed writer's PID can be recovered.
-        // Android has never had legacy PID-only locks; the kernel file lock strictly gates exclusive access.
+        // Keep compatibility with legacy PID-only locks on desktop platforms. An unlocked file
+        // still belonging to a live legacy writer must not be stolen; a dead or recycled PID can
+        // be recovered safely. Android has never had legacy PID-only locks.
         #[cfg(not(target_os = "android"))]
         {
             let mut owner = String::new();
@@ -486,13 +465,30 @@ impl Lock {
                 .take(128)
                 .read_to_string(&mut owner)?;
             if !owner.trim().is_empty() {
-                let pid = owner.trim().parse::<u32>().ok().filter(|p| *p > 0)
-                    .ok_or_else(|| Error::new(409, "Lock do cofre inválido. Preserve os dados e revise o processo proprietário."))?;
-                if pid != std::process::id() && active(pid) {
-                    return Err(Error::new(
-                        409,
-                        "O cofre já está aberto por outro servidor.",
-                    ));
+                let pid = owner
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|p| *p > 0)
+                    .ok_or_else(|| {
+                        Error::new(
+                            409,
+                            "Lock do cofre inválido. Preserve os dados e revise o processo proprietário.",
+                        )
+                    })?;
+                if pid == std::process::id() {
+                    return Err(Error::new(409, BUSY_MSG));
+                }
+                #[cfg(windows)]
+                {
+                    let lock_mtime = file.metadata().ok().and_then(|m| m.modified().ok());
+                    if is_live_legacy_windows_owner(pid, lock_mtime) {
+                        return Err(Error::new(409, BUSY_MSG));
+                    }
+                }
+                #[cfg(not(windows))]
+                if active(pid) {
+                    return Err(Error::new(409, BUSY_MSG));
                 }
             }
         }
@@ -501,25 +497,149 @@ impl Lock {
         file.seek(SeekFrom::Start(0))?;
         write!(file, "{}", std::process::id())?;
         file.sync_all()?;
-        // The inode persists. Unlinking it would let a second writer lock a different inode.
+        // The file persists across releases so concurrent writers always contend on the same file.
         Ok(Self { file })
+    }
+}
+#[cfg(windows)]
+fn try_lock_windows_sentinel(file: &fs::File, busy_msg: &str) -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Foundation::{ERROR_LOCK_VIOLATION, GetLastError, HANDLE},
+        Storage::FileSystem::LockFile,
+    };
+    // Lock a single sentinel byte far past EOF (at 0x7FFF_FFFF_FFFF_FFFE) instead of Rust's
+    // whole-file File::try_lock() so PID bytes at offset 0..128 remain readable for diagnostics
+    // and live-owner inspection, matching Unix advisory flock semantics while staying kernel-
+    // enforced and auto-released on exit, crash, TerminateProcess, Job Object kill, or reboot.
+    const SENTINEL_LOW: u32 = 0xFFFF_FFFE;
+    const SENTINEL_HIGH: u32 = 0x7FFF_FFFF;
+    let ok = unsafe {
+        LockFile(
+            file.as_raw_handle() as HANDLE,
+            SENTINEL_LOW,
+            SENTINEL_HIGH,
+            1,
+            0,
+        )
+    };
+    if ok != 0 {
+        return Ok(());
+    }
+    let err = unsafe { GetLastError() };
+    if err == ERROR_LOCK_VIOLATION {
+        Err(Error::new(409, busy_msg))
+    } else {
+        Err(std::io::Error::from_raw_os_error(err as i32).into())
+    }
+}
+#[cfg(windows)]
+fn filetime_to_system_time(
+    ft: windows_sys::Win32::Foundation::FILETIME,
+) -> Option<std::time::SystemTime> {
+    const WINDOWS_TO_UNIX_EPOCH_100NS: u64 = 116_444_736_000 * 10_000_000;
+    let ticks = (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime);
+    let since_unix = ticks.checked_sub(WINDOWS_TO_UNIX_EPOCH_100NS)?;
+    let secs = since_unix / 10_000_000;
+    let nanos = ((since_unix % 10_000_000) * 100) as u32;
+    std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nanos))
+}
+#[cfg(windows)]
+fn process_started_after_lock(
+    creation_time: std::time::SystemTime,
+    lock_mtime: std::time::SystemTime,
+) -> bool {
+    lock_mtime
+        .checked_add(std::time::Duration::from_secs(2))
+        .is_some_and(|cutoff| creation_time > cutoff)
+}
+#[cfg(windows)]
+fn is_modularchat_lock_owner_image(image_path: &str, current_exe_stem: Option<&str>) -> bool {
+    let file_name = image_path.rsplit(['\\', '/']).next().unwrap_or(image_path);
+    let lower = file_name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    if stem.is_empty() {
+        return false;
+    }
+    if stem.starts_with("modularchat") || stem.starts_with("mc-contract") {
+        return true;
+    }
+    current_exe_stem
+        .map(|cur| cur.to_ascii_lowercase())
+        .is_some_and(|cur| !cur.is_empty() && stem == cur)
+}
+#[cfg(windows)]
+fn current_exe_stem() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    exe.file_stem()?.to_str().map(|s| s.to_ascii_lowercase())
+}
+#[cfg(windows)]
+fn is_live_legacy_windows_owner(pid: u32, lock_mtime: Option<std::time::SystemTime>) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, FILETIME, STILL_ACTIVE},
+        System::Threading::{
+            GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        },
+    };
+    struct HandleGuard(windows_sys::Win32::Foundation::HANDLE);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            // Both ERROR_INVALID_PARAMETER (dead PID) and ERROR_ACCESS_DENIED (protected SYSTEM
+            // process) cannot be our user-mode ModularChat server.
+            return false;
+        }
+        let _guard = HandleGuard(h);
+        let mut code = 0u32;
+        if GetExitCodeProcess(h, &mut code) == 0 || code != STILL_ACTIVE as u32 {
+            return false;
+        }
+        if let Some(lock_mtime) = lock_mtime {
+            let zero = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+            if GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user) != 0
+                && let Some(creation_time) = filetime_to_system_time(created)
+                && process_started_after_lock(creation_time, lock_mtime)
+            {
+                return false;
+            }
+        }
+        let mut buf = vec![0u16; 32768];
+        let mut len = buf.len() as u32;
+        if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) == 0 {
+            return false;
+        }
+        let image = String::from_utf16_lossy(&buf[..len as usize]);
+        let current = current_exe_stem();
+        is_modularchat_lock_owner_image(&image, current.as_deref())
     }
 }
 #[cfg(windows)]
 fn active(pid: u32) -> bool {
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError},
+        Foundation::{CloseHandle, STILL_ACTIVE},
         System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
     };
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
-            return GetLastError() != ERROR_INVALID_PARAMETER;
+            return false;
         }
-        let mut code = 259;
+        let mut code = STILL_ACTIVE as u32;
         let success = GetExitCodeProcess(h, &mut code);
         CloseHandle(h);
-        success == 0 || code == 259
+        success == 0 || code == STILL_ACTIVE as u32
     }
 }
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -563,18 +683,11 @@ fn active(_: u32) -> bool {
 }
 impl Drop for Lock {
     fn drop(&mut self) {
-        #[cfg(windows)]
-        if fs::read_to_string(&self.path).is_ok_and(|p| p.trim() == std::process::id().to_string())
-        {
-            let _ = fs::remove_file(&self.path);
-        }
-        #[cfg(not(windows))]
-        {
-            // Clear our PID while still holding the advisory lock; File's drop releases the lock,
-            // also automatically after SIGKILL. Never remove a live instance's lock file.
-            let _ = self.file.set_len(0);
-            let _ = self.file.sync_all();
-        }
+        // Clear our PID while still holding the OS lock; File's drop releases the lock,
+        // also automatically after crash, TerminateProcess, SIGKILL, or reboot.
+        // Never unlink the lock file while another instance may open it concurrently.
+        let _ = self.file.set_len(0);
+        let _ = self.file.sync_all();
     }
 }
 pub struct Vault {
@@ -931,6 +1044,99 @@ mod tests {
             assert!(Lock::acquire(dir.path()).is_err());
             assert_eq!(fs::read_to_string(&file).unwrap(), owner);
         }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_lock_owner_image_matches_only_modularchat_or_current_exe() {
+        let cur = Some("modularchat_server-deadbeef");
+        assert!(!is_modularchat_lock_owner_image(
+            r"C:\WINDOWS\Explorer.EXE",
+            cur
+        ));
+        assert!(!is_modularchat_lock_owner_image(
+            r"C:\Windows\System32\svchost.exe",
+            cur
+        ));
+        assert!(!is_modularchat_lock_owner_image(
+            r"C:\Windows\System32\cmd.exe",
+            cur
+        ));
+        assert!(!is_modularchat_lock_owner_image("", cur));
+        assert!(is_modularchat_lock_owner_image(
+            r"C:\Users\Admin\AppData\Local\ModularChat\modularchat-server.exe",
+            cur
+        ));
+        assert!(is_modularchat_lock_owner_image(
+            r"D:\ModularChat\mc-contract.exe",
+            cur
+        ));
+        assert!(is_modularchat_lock_owner_image(
+            r"D:\target\debug\deps\modularchat_server-deadbeef.exe",
+            cur
+        ));
+        assert!(is_modularchat_lock_owner_image(
+            r"D:\target\debug\deps\persistence-123456.exe",
+            Some("persistence-123456")
+        ));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_lock_process_started_after_lock_respects_tolerance() {
+        let lock_mtime = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        assert!(!process_started_after_lock(
+            lock_mtime - std::time::Duration::from_secs(10),
+            lock_mtime
+        ));
+        assert!(!process_started_after_lock(lock_mtime, lock_mtime));
+        assert!(!process_started_after_lock(
+            lock_mtime + std::time::Duration::from_secs(2),
+            lock_mtime
+        ));
+        assert!(process_started_after_lock(
+            lock_mtime + std::time::Duration::from_millis(2_001),
+            lock_mtime
+        ));
+        assert!(process_started_after_lock(
+            lock_mtime + std::time::Duration::from_secs(30),
+            lock_mtime
+        ));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn stale_lock_with_recycled_non_modularchat_pid_recovers_cleanly() {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        struct ChildGuard(std::process::Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = Command::new("cmd.exe");
+        command
+            .args(["/c", "ping -n 15 127.0.0.1 >nul"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x08000000); // CREATE_NO_WINDOW
+        let child = ChildGuard(command.spawn().unwrap());
+        let recycled_pid = child.0.id();
+        let lock_file = dir.path().join("modularchat.db.vault.lock");
+        fs::write(&lock_file, recycled_pid.to_string()).unwrap();
+        let lock = Lock::acquire(dir.path()).expect("recycled non-ModularChat PID must recover");
+        assert_eq!(
+            fs::read_to_string(&lock_file).expect("PID bytes must stay readable while locked"),
+            std::process::id().to_string()
+        );
+        let err = match Lock::acquire(dir.path()) {
+            Ok(_) => panic!("second Lock::acquire while held must fail"),
+            Err(e) => e,
+        };
+        assert_eq!(err.status, 409);
+        drop(lock);
+        let _reacquired = Lock::acquire(dir.path()).expect("lock must be acquirable after drop");
     }
     #[test]
     #[ignore = "subprocess fixture invoked only by process_lock_recovers_after_kill"]

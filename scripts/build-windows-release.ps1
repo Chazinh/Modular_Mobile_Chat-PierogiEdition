@@ -1,6 +1,6 @@
-# Builds ModularChat 5.0.3 Windows release binaries:
+# Builds ModularChat 5.0.4 Windows release binaries:
 #   - dist-windows/ModularChat.exe               (Native Rust PC Server Manager)
-#   - dist-windows/ModularChat-5.0.3-Setup.exe   (Native Rust Windows Installer with embedded payload)
+#   - dist-windows/ModularChat-5.0.4-Setup.exe   (Native Rust Windows Installer with embedded payload)
 #
 # CRITICAL SAFETY: NEVER bundles or touches personal data (`data/`, vaults, keys, `.env`, `providers.json`, `remote-llm.json`, `backups/`).
 param(
@@ -181,7 +181,7 @@ with tarfile.open(out_file, 'w:gz', compresslevel=9) as tf:
     Write-Host "Payload archive built cleanly ($payloadMb MB, $($allStaged.Count) files, 0 personal files)." -ForegroundColor Green
 
     # 5. Build native Rust Windows Installer embedding payload.tar.gz
-    Write-Host '[5/5] Building installer-rust -> ModularChat-5.0.3-Setup.exe (release)...' -ForegroundColor Cyan
+    Write-Host '[5/5] Building installer-rust -> ModularChat-5.0.4-Setup.exe (release)...' -ForegroundColor Cyan
     $installerManifest = Join-Path $RepoRoot 'installer-rust\Cargo.toml'
     Invoke-CargoWithMsvc -CargoArgs "build --release --manifest-path `"$installerManifest`"" -ExtraEnv @{ MC_INSTALLER_PAYLOAD = $payloadTarGz }
 
@@ -192,11 +192,11 @@ with tarfile.open(out_file, 'w:gz', compresslevel=9) as tf:
 
     New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
     Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $DistDir 'ModularChat.exe') -Force
-    Copy-Item -LiteralPath $setupExe -Destination (Join-Path $DistDir 'ModularChat-5.0.3-Setup.exe') -Force
+    Copy-Item -LiteralPath $setupExe -Destination (Join-Path $DistDir 'ModularChat-5.0.4-Setup.exe') -Force
 
     Write-Host ''
-    Write-Host '=== ModularChat 5.0.3 Windows Release Artifacts ===' -ForegroundColor Green
-    foreach ($outFile in @((Join-Path $DistDir 'ModularChat.exe'), (Join-Path $DistDir 'ModularChat-5.0.3-Setup.exe'))) {
+    Write-Host '=== ModularChat 5.0.4 Windows Release Artifacts ===' -ForegroundColor Green
+    foreach ($outFile in @((Join-Path $DistDir 'ModularChat.exe'), (Join-Path $DistDir 'ModularChat-5.0.4-Setup.exe'))) {
         $item = Get-Item -LiteralPath $outFile
         $hash = (Get-FileHash -LiteralPath $outFile -Algorithm SHA256).Hash
         $sizeMb = [Math]::Round($item.Length / 1MB, 2)

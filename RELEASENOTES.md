@@ -1,34 +1,33 @@
-# ModularChat 5.0.3 — Pierogi Edition
+# ModularChat 5.0.4 — Pierogi Edition
 
-ModularChat 5.0.3 (Pierogi Edition) is a focused stability release hardening PC-to-mobile connectivity, eliminating false offline modals and reconnect thrashing, enabling TCP keepalive and host-identity caching on the Rust server, and extending timeouts for large (~395 MB) encrypted vaults.
+ModularChat 5.0.4 (Pierogi Edition) permanently fixes the Windows stale-PID vault lock bug that could block server startup with `409` after a PC reboot or hard process stop when Windows recycled the dead server's PID to another process (such as `Explorer.EXE`).
 
 #### Fixes & Improvements
 
-- **Client Connection Resilience & Retry Discipline**
-  - Removed the eager `setConnectionLossOpen(true)` call from `App.jsx` `refresh()` catch blocks so the reconnection modal opens strictly on confirmed `mc:pc-connection-lost` events.
-  - Preserved the loaded chat list on the first transient `!e.status` PC error with a single `2500 ms` soft retry, and restored `'offline' -> 'online'` state via `confirmPcAlive()` on live SSE events (including `hello`).
-  - Raised `PC_ACTIVE_TIMEOUT_MS` from `3500` to `5000 ms`, added `PC_MISS_COOLDOWN_MS = 2500` miss-counting hysteresis, clamped `softInvalidate()` to `lastProbeAt + 1500 ms` after recent probes, and coalesced `useResume` (`visibilitychange`, `mc:resume`, `online`) within `400 ms`.
-  - Raised `request()` and `stream()` handshake timeouts from `15000` to `25000 ms` with fresh per-attempt signals, added up to 2 idempotent `GET` retries with cancellable `[350, 1000]` ms backoff (retrying DOMException `TimeoutError` `code === 23` cleanly while respecting caller aborts and never retrying non-GET/fixed-origin/embedded/`ApiError`/control-code errors), released leases before backoff, and delayed `failed(target)` until retries fail.
-  - Extended `mobile-sync.js` timeouts from `15000` to `45000 ms` for large vaults and added a `1500 ms` silent reload grace in `ChatView.jsx` before flagging transient PC chat load errors offline.
+- **Windows Kernel-Enforced Vault Lock (`server-rust/src/privacy.rs`, `server-rust/Cargo.toml`)**
+  - Added the `Win32_Storage_FileSystem` feature to `windows-sys` (no new crates) and unified `Lock` across platforms to keep `file: fs::File` open without unlinking on drop (truncates to `0` bytes + `sync_all()` while locked, eliminating unlink races).
+  - Acquires a non-blocking Win32 `LockFile` sentinel-byte lock at `0x7FFF_FFFF_FFFF_FFFE` (`ERROR_LOCK_VIOLATION` returns `409`). Windows automatically releases the lock on exit, crash, `TerminateProcess`, Job Object termination, or reboot, while keeping PID bytes (`0..128`) readable while a live instance holds the vault.
 
-- **Rust Server TCP Keepalive, Identity Caching & Large-Vault Startup**
-  - Added `socket2` (`0.6.5`) and wrapped the bound `TcpListener` with `api::keepalive_listener` (`axum::serve::ListenerExt::tap_io`) to enable `TCP_NODELAY` and TCP keepalive (`20 s` idle, `10 s` interval) on accepted connections.
-  - Cached PC host identity (`COMPUTERNAME` / UDP route / `GetAdaptersInfo`) with a `30 s` TTL to avoid repeated OS adapter probes per `/api/health` heartbeat, and tightened `/api/events` SSE keepalive from `20 s` to `15 s`.
-  - Increased `Store::open_for_config` queue timeout from `30 s` to `45 s` for large-vault startup/open resilience, and aggregated duplicate-row unifications in `store/sync.rs` into one summary warning per table.
+- **Recycled-PID Protection for Legacy Lock Files (`server-rust/src/privacy.rs`)**
+  - Opens pre-existing lock files without truncating; invalid or self-PID entries are preserved verbatim with `409`.
+  - Checks legacy unlocked PIDs with `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` (returning `false` for dead and `ERROR_ACCESS_DENIED` SYSTEM PIDs), `GetExitCodeProcess == STILL_ACTIVE`, `GetProcessTimes` (`creation_time <= lock_mtime + 2s`), and `QueryFullProcessImageNameW` (matching only `modularchat*`, `mc-contract*`, or the current executable stem). Recycled non-ModularChat PIDs recover cleanly on startup.
+  - Added 3 `#[cfg(windows)]` anti-regression tests: `windows_lock_owner_image_matches_only_modularchat_or_current_exe`, `windows_lock_process_started_after_lock_respects_tolerance`, and `stale_lock_with_recycled_non_modularchat_pid_recovers_cleanly`.
 
-- **PC Server Manager, Installer & Android Version Bump**
-  - Updated all PC Server Manager, Windows Installer, shortcut, and Android metadata (`versionCode=126`, `versionName="5.0.3"`) with freshly built `client/dist/` (`index-VVwIBSg3.js`), PC Rust server (`modularchat-server.exe`), and ARM64 JNI server library (`libmodularchat_server.so`).
+- **Version Bump & Packaging**
+  - Bumped PC Server Manager, Windows Installer, Desktop/Start Menu shortcuts, and Android metadata (`versionCode=127`, `versionName="5.0.4"`).
+  - Web client (`client/dist/` `index-VVwIBSg3.js`) and ARM64 JNI libraries (`libmodularchat_server.so`, `libllama_server.so`) are unchanged from `5.0.3` with verified SHA-256 parity.
 
 #### Verification Summary
 
-- Client Node.js tests: **120/121** on initial run (only failure was a hardcoded `'5.0.2'` version assertion in `tests/regression-v502-client-ux.test.js`); after updating `tests/regression-v502-client-ux.test.js` and `tests/lifecycle.test.js`, targeted re-run with `tests/regression-v503-connection-stability.test.js` passed **13/13** (0 failed).
-- Rust server (`server-rust`): **212 passed, 0 failed, 3 ignored** (`--lib`: 114, `persistence`: 11, `sync_contracts`: 38, `contracts`: 49).
+- Rust server (`server-rust`): **215 passed, 0 failed, 3 ignored** (`--lib`: 117, `contracts`: 49, `persistence`: 11, `sync_contracts`: 38).
 - PC Server Manager (`launcher-rust`): **22/22 passed**.
-- Windows Installer (`installer-rust`): **5/5 passed**; silent `%TEMP%` sandbox install passed (`0` personal files bundled, `0` temp leftovers, seeded vault intact byte-for-byte, `index-VVwIBSg3.js` confirmed).
-- Android APK (`arm64-v8a`, `versionCode=126`, signed): fresh ARM64 `libmodularchat_server.so` (16 KiB LOAD alignment, C ABI/JNI exports verified), `20/20` `client/dist/` ZIP entries matched by SHA-256 (`0` stale `index-BGeT1p63.js`), signing certificate matched `5.0.2`. (No ADB device was attached during build.)
+- Windows Installer (`installer-rust`): **5/5 passed**; silent `%TEMP%` sandbox install passed (`25` files, `0` personal files bundled, `0` temp leftovers, seeded vault intact byte-for-byte, `index-VVwIBSg3.js` and `modularchat-server.exe` SHA-256 verified).
+- Node.js regression tests (`tests/regression-v502-client-ux.test.js`, `tests/regression-v503-connection-stability.test.js`): **12/12 passed**.
+- Android APK (`arm64-v8a`, `versionCode=127`, signed): exact SHA-256 parity across `assets/public` and `jniLibs/arm64-v8a`, installed in-place via `adb install -r` on `RXCY503028R` (`SM_A566E`), cold launch `441 ms`, `0` crashes in `logcat`.
+- Local PC upgrade (`C:\Users\Administrator\AppData\Local\ModularChat`): `install-manifest.json` `"version": "5.0.4"`, installed `modularchat-server.exe` SHA-256 matches `DA83103705E970A01803E6498196CB33CA2A64F78FACFE2BB5975722F17FA321`, `D:\ModularChat\data` untouched (`2515` files, `20342320054` bytes).
 
 #### Artifacts
 
-- Windows Installer: `ModularChat-5.0.3-Setup.exe` (`SHA256: B0B8F6510D1906A5D0C43DC46E5E3C9DF661115A4DE6E868D538C52EABB556F1`, 11.28 MB)
-- Windows Standalone PC Server Manager: `ModularChat.exe` (`SHA256: B2CA5D7F5D4309BE3B4B356398CE36D9157036940977CA579C41DC02F3E6AA95`, 4.94 MB)
-- Android APK (`arm64-v8a`, `versionCode=126`, signed): `ModularChat-5.0.3-android.apk` (`SHA256: EEB7C772BE549120E3467C0E77A0F7B47CFF3E08EE5A986619591D4253B8933F`, 14.34 MB)
+- Windows Installer: `ModularChat-5.0.4-Setup.exe` (`SHA256: F579B493C8F14A68A4DC3E572752BCED87B3A895A5C2C19EB5BE61C29B8BC9F5`, 11.29 MB, `11833856` bytes)
+- Windows Standalone PC Server Manager: `ModularChat.exe` (`SHA256: C9348207DCDA35F722B89A517C7DD7CE6BD653C7E28733FB707E4D163694FC83`, 4.94 MB, `5179904` bytes)
+- Android APK (`arm64-v8a`, `versionCode=127`, signed): `ModularChat-5.0.4-android.apk` (`SHA256: EB5CDFB9B40485A57DE84B380A4B95C1287D9804AF42A3F5602F65E88DCB8654`, 14.34 MB, `15035860` bytes)

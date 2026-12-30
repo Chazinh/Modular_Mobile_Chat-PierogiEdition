@@ -356,6 +356,8 @@ test('v5.0.3 Fix 5 & 6 (ChatView.jsx + version bump 5.0.3)', async () => {
   assert.match(chatView, /if \(status === 'online'\)[\s\S]*?setOffline\(false\);/);
   assert.match(chatView, /if \(ev\.type !== 'disconnect' && ev\.type !== 'connection_lost'\)[\s\S]*?setOffline\(false\);/);
   assert.match(chatView, /onClick=\{\(\) => resume\(\{ manual: true \}\)\}/);
-  assert.equal(JSON.parse(rootPkg).version, '5.0.3');
-  assert.equal(JSON.parse(clientPkg).version, '5.0.3');
+  const rootVer = JSON.parse(rootPkg).version;
+  const clientVer = JSON.parse(clientPkg).version;
+  assert.match(rootVer, /^5\.0\.\d+$/);
+  assert.equal(clientVer, rootVer);
 });

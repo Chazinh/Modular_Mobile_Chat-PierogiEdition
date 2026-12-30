@@ -7,6 +7,20 @@ implemented features.
 
 ## Released
 
+### ModularChat 5.0.4 (Pierogi Edition): Windows Kernel Vault Lock & Reboot Recovery — 2026-12-30
+
+- **Windows Kernel-Enforced Vault Lock (`server-rust/src/privacy.rs`, `server-rust/Cargo.toml`)**:
+  - Added the `Win32_Storage_FileSystem` feature to `windows-sys` (no new crates) and unified `Lock` across platforms to hold `file: fs::File` without unlinking in `Drop` (truncating to `0` bytes + `sync_all()` while locked to eliminate unlink races).
+  - Replaced Windows' PID-only lock with a non-blocking Win32 `LockFile` lock (`try_lock_windows_sentinel`) on a single sentinel byte at `0x7FFF_FFFF_FFFF_FFFE` (`ERROR_LOCK_VIOLATION` returns `409`). The OS kernel automatically releases the lock on exit, crash, `TerminateProcess`, Job Object termination, or PC reboot, while keeping PID bytes at `0..128` readable during live runs.
+- **Recycled-PID Protection for Legacy Unlocked Lock Files (`server-rust/src/privacy.rs`)**:
+  - Opens pre-existing lock files without truncation; preserves invalid or self-PID lock files verbatim with `409`.
+  - Validates legacy unlocked PIDs via `is_live_legacy_windows_owner(pid, lock_mtime)` using `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` (dead and `ERROR_ACCESS_DENIED` SYSTEM PIDs return `false`), `GetExitCodeProcess == STILL_ACTIVE`, `GetProcessTimes` (`creation_time <= lock_mtime + 2s` via `process_started_after_lock`), and `QueryFullProcessImageNameW` (`is_modularchat_lock_owner_image` matching `modularchat*`, `mc-contract*`, or the current executable stem). Recycled non-ModularChat PIDs (such as `Explorer.EXE` after reboot) recover cleanly instead of blocking startup with `409`.
+  - Updated Windows `active(pid)` to return `false` when `OpenProcess` returns `NULL` and use `STILL_ACTIVE`.
+- **Version Bump & Automated Regression Tests (`package.json`, `client/package.json`, `launcher-rust/`, `installer-rust/`, `scripts/build-windows-release.ps1`, `client/android/`, `server-rust/src/privacy.rs`, `tests/regression-v503-connection-stability.test.js`)**:
+  - Bumped all PC, client, installer, and Android (`versionCode=127`, `versionName="5.0.4"`) version metadata and shortcuts to `5.0.4` (no web client or Android Rust changes since `5.0.3`; reusing `index-VVwIBSg3.js` and ARM64 JNI libraries with exact SHA-256 parity).
+  - Added `#[cfg(windows)]` anti-regression tests: `windows_lock_owner_image_matches_only_modularchat_or_current_exe`, `windows_lock_process_started_after_lock_respects_tolerance`, and `stale_lock_with_recycled_non_modularchat_pid_recovers_cleanly`.
+  - Relaxed the hardcoded `'5.0.3'` version assertion in `tests/regression-v503-connection-stability.test.js` to match `/^5\.0\.\d+$/` and root/client parity (matching `tests/regression-v502-client-ux.test.js`).
+
 ### ModularChat 5.0.3 (Pierogi Edition): Connection Stability & 395 MB Vault Resilience — 2026-12-30
 
 - **Client Connection Resilience & Retry Discipline (`client/src/App.jsx`, `client/src/server-connection.js`, `client/src/api.js`, `client/src/mobile-sync.js`, `client/src/lifecycle.js`, `client/src/components/ChatView.jsx`)**:
