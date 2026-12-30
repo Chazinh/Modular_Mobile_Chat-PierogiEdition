@@ -20,17 +20,18 @@
   --gl-shadow: rgb(calc(6 * var(--mc-tr, 1)) calc(2 * var(--mc-tg, 1)) calc(10 * var(--mc-tb, 1)) / .62);
   --gl-hairline: rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .11);
   --gl-rim-opacity: .38;
-  /* Continuous plum-obsidian ambient gradient used on EVERY full screen so no area falls back to flat gray */
+  /* Continuous plum-obsidian ambient gradient (3 layers — lightweight for 120 Hz mobile GPU) */
   --mc-bg-grad:
     radial-gradient(125% 58% at 4% 0%, rgb(calc(132 * var(--mc-tr, 1)) calc(34 * var(--mc-tg, 1)) calc(90 * var(--mc-tb, 1)) / .28), transparent 64%),
     radial-gradient(110% 56% at 96% 100%, rgb(calc(74 * var(--mc-tr, 1)) calc(28 * var(--mc-tg, 1)) calc(92 * var(--mc-tb, 1)) / .24), transparent 64%),
-    radial-gradient(90% 45% at 50% 48%, rgb(calc(102 * var(--mc-tr, 1)) calc(24 * var(--mc-tg, 1)) calc(68 * var(--mc-tb, 1)) / .10), transparent 72%),
     linear-gradient(175deg, rgb(calc(23 * var(--mc-tr, 1)) calc(15 * var(--mc-tg, 1)) calc(22 * var(--mc-tb, 1))), rgb(calc(17 * var(--mc-tr, 1)) calc(11 * var(--mc-tg, 1)) calc(16 * var(--mc-tb, 1))) 48%, rgb(calc(21 * var(--mc-tr, 1)) calc(14 * var(--mc-tg, 1)) calc(23 * var(--mc-tb, 1))));
 }
 
-/* Continuous plum gradient on EVERY full-screen surface */
+/* Solid base on html/body avoids 3x stacked full-screen gradient overdraw; active screen surfaces paint --mc-bg-grad once */
 html,
-body,
+body {
+  background-color: rgb(calc(16 * var(--mc-tr, 1)) calc(11 * var(--mc-tg, 1)) calc(16 * var(--mc-tb, 1)));
+}
 .bg-bgDark,
 .mc-list,
 .mc-chat,
@@ -58,11 +59,11 @@ body,
     0 10px 26px -12px var(--gl-shadow);
 }
 
-/* Floating islands & sheets: smoked acrylic blur (disabled during active drag/pop for 90/120 Hz) */
+/* Floating islands & sheets: smoked acrylic blur tuned to 12px (~64% fewer GPU blur samples than 20px at 120 Hz) */
 .mc-glass-pill,
 .mc-glass {
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
-  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
 }
 .mc-glass-pill:not(.fixed):not(.absolute):not(.sticky),
 .mc-bubble:not(.fixed):not(.absolute),
@@ -281,21 +282,31 @@ button.mc-glass-pill:active::after { opacity: .6; }
   display: flex;
   justify-content: center;
   pointer-events: none;
+  visibility: hidden;
   transform: translate3d(0, calc(-100% - var(--sat) - 16px), 0);
   opacity: 0;
-  will-change: transform, opacity;
-  transition: transform .30s cubic-bezier(.22, 1.18, .36, 1), opacity .2s ease;
+  transition: transform .30s cubic-bezier(.22, 1.18, .36, 1), opacity .2s ease, visibility 0s linear .24s;
 }
 .mc-bar-peek-shell.mc-bar-peek-visible {
+  visibility: visible;
   transform: translate3d(0, 0, 0);
   opacity: 1;
+  will-change: transform, opacity;
+  transition: transform .30s cubic-bezier(.22, 1.18, .36, 1), opacity .2s ease, visibility 0s linear 0s;
 }
 .mc-bar-peek-shell.mc-bar-peek-visible .mc-bar-handle:not(.mc-bar-open) { pointer-events: auto; }
+.mc-bar-peek-shell:not(.mc-bar-peek-visible) .mc-bar-handle {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 .mc-bar-peek-shell.mc-bar-open .mc-bar-handle,
 .mc-bar-handle.mc-bar-handle-animating {
   pointer-events: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+.mc-bar-handle.mc-bar-handle-animating {
+  will-change: transform, opacity;
 }
 .mc-bar-handle {
   position: relative;
@@ -312,7 +323,6 @@ button.mc-glass-pill:active::after { opacity: .6; }
   touch-action: none;
   pointer-events: none;
   transition: none !important;
-  will-change: transform, opacity;
 }
 .mc-bar-handle.mc-bar-open { pointer-events: none; }
 .mc-bar-handle-label {
@@ -359,7 +369,7 @@ button.mc-glass-pill:active::after { opacity: .6; }
   .mc-pull { transition: none; }
 }
 
-/* Soap bubble & pop ring moved by top-bar-motion.js */
+/* Soap bubble & pop ring moved by top-bar-motion.js (no permanent will-change layer at rest) */
 .mc-bar-bubble,
 .mc-bar-ring {
   position: fixed;
@@ -371,7 +381,6 @@ button.mc-glass-pill:active::after { opacity: .6; }
   pointer-events: none;
   opacity: 0;
   transform-origin: center;
-  will-change: transform, opacity;
 }
 .mc-glass-pill.mc-bar-bubble-face {
   border-radius: inherit;

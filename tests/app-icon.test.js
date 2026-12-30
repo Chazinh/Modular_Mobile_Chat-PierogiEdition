@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { APP_ICONS, getSelectedAppIcon, applyAppIcon, initAppIcon } from '../client/src/app-icon.js';
+import { APP_ICONS, ICON_VERSION, faviconHref, getSelectedAppIcon, applyAppIcon, initAppIcon } from '../client/src/app-icon.js';
 
 test('APP_ICONS: integridade dos ícones configurados', () => {
   assert.ok(Array.isArray(APP_ICONS));
@@ -92,8 +92,9 @@ test('applyAppIcon e initAppIcon: atualizam armazenamento e gerenciam link no DO
     const appleLink = links.find((l) => l.rel === 'apple-touch-icon');
     assert.ok(iconLink, 'link rel=icon criado');
     assert.ok(appleLink, 'link rel=apple-touch-icon criado');
-    assert.equal(iconLink.href, '/icons/pierogi-light-192.png');
-    assert.equal(appleLink.href, '/icons/pierogi-light-192.png');
+    assert.equal(iconLink.href, faviconHref(APP_ICONS[1]));
+    assert.equal(appleLink.href, faviconHref(APP_ICONS[1]));
+    assert.equal(iconLink.href, `/icons/pierogi-light-tile-192.png?v=${ICON_VERSION}`);
 
     // Inicialização carrega o selecionado e sincroniza
     const initId = await initAppIcon();
@@ -102,7 +103,7 @@ test('applyAppIcon e initAppIcon: atualizam armazenamento e gerenciam link no DO
     // Aplicação com fallback em ID inexistente
     const fallbackRes = await applyAppIcon('inexistente');
     assert.equal(fallbackRes.id, 'pierogi_dark');
-    assert.equal(iconLink.href, '/icons/pierogi-dark-192.png');
+    assert.equal(iconLink.href, `/icons/pierogi-dark-tile-192.png?v=${ICON_VERSION}`);
   } finally {
     if (originalStorage) {
       globalThis.localStorage = originalStorage;

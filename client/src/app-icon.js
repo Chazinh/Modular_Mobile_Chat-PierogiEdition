@@ -32,8 +32,16 @@ export function getSelectedAppIcon() {
   }
 }
 
+export const ICON_VERSION = '5.0.5';
+
+export function faviconHref(icon) {
+  const base = icon?.tile || icon?.preview || '/icons/pierogi-dark-tile-192.png';
+  return `${base}?v=${ICON_VERSION}`;
+}
+
 function setFavicon(icon) {
   if (typeof document === 'undefined') return;
+  const href = faviconHref(icon);
   for (const rel of ['icon', 'apple-touch-icon']) {
     let link = document.querySelector(`link[rel='${rel}']`);
     if (!link) {
@@ -41,7 +49,7 @@ function setFavicon(icon) {
       link.rel = rel;
       document.head.appendChild(link);
     }
-    link.href = icon.preview;
+    link.href = href;
   }
 }
 

@@ -82,13 +82,11 @@
 }
 .mc-drawer-panel .mc-stair-free::-webkit-scrollbar { display: none; }
 
-/* ---- grouped acrylic blocks inside drawer (5-block staircase) ---- */
+/* ---- grouped acrylic blocks inside drawer (5-block staircase; dense body over scrim needs no GPU blur) ---- */
 .mc-drawer-group {
   border-radius: 22px;
   margin-bottom: 9px;
   overflow: hidden;
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
-  backdrop-filter: blur(20px) saturate(145%);
 }
 .mc-group-item {
   position: relative;

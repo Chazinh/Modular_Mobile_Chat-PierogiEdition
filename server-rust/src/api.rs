@@ -636,8 +636,9 @@ fn lookup_mac_for_ipv4(_target_ip: &str) -> Option<String> {
 }
 
 const PC_HOST_IDENTITY_TTL: Duration = Duration::from_secs(30);
-pub const TCP_KEEPALIVE_TIME: Duration = Duration::from_secs(20);
-pub const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+pub const TCP_KEEPALIVE_TIME: Duration = Duration::from_secs(45);
+pub const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+pub const EVENTS_SSE_KEEPALIVE: Duration = Duration::from_secs(45);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PcHostIdentity {
@@ -1220,7 +1221,7 @@ async fn dispatch(
                     )
                 });
             return Ok(Sse::new(stream)
-                .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+                .keep_alive(KeepAlive::new().interval(EVENTS_SSE_KEEPALIVE))
                 .into_response());
         }
         ["personas"] if get => json!({"personas":state.store.call(Request::Personas).await?}),
@@ -2221,5 +2222,12 @@ mod tests {
         assert_eq!(server_stream.nodelay().unwrap(), true);
         let keepalive = socket2::SockRef::from(&server_stream).keepalive().unwrap();
         assert!(keepalive, "accepted TCP socket must have SO_KEEPALIVE enabled");
+    }
+
+    #[test]
+    fn battery_friendly_keepalive_intervals_avoid_aggressive_radio_wakeups() {
+        assert!(TCP_KEEPALIVE_TIME >= Duration::from_secs(45));
+        assert!(TCP_KEEPALIVE_INTERVAL >= Duration::from_secs(15));
+        assert!(EVENTS_SSE_KEEPALIVE >= Duration::from_secs(45));
     }
 }

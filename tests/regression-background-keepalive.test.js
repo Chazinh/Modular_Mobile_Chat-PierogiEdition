@@ -239,7 +239,7 @@ test('Regressão: contratos nativos Android e App.jsx para sessão ativa em segu
   assert.match(app, /notifyPcActivity\(\);/, 'eventos SSE do PC devem sinalizar mudança para habilitar sync periódico');
 });
 
-test('Regressão: PC ocioso sem escrita/evento pula sync completo de 60s e só sincroniza por atividade ou teto de 5 min', async () => {
+test('Regressão: PC ocioso sem escrita/evento pula sync completo de 10 min e só sincroniza por atividade ou teto de 30 min', async () => {
   const f = createBackgroundFixture({ withNativeBg: false });
   const win = new EventTarget();
   const doc = new EventTarget();
@@ -251,30 +251,30 @@ test('Regressão: PC ocioso sem escrita/evento pula sync completo de 60s e só s
   assert.equal(f.connection.kind(), 'pc');
   assert.equal(f.getSyncs(), 1);
 
-  // 70s e 150s ocioso (nenhuma escrita nem evento SSE): verifica /api/health, mas NÃO roda mobileSync
-  f.setNow(71000);
+  // 2 min e 12 min ocioso (nenhuma escrita nem evento SSE): verifica /api/health, mas NÃO roda mobileSync
+  f.setNow(121000);
   await f.runTimer(25000);
-  assert.equal(f.getSyncs(), 1, 'sem atividade no PC, tick de 60s não deve acordar SQLite/sync');
+  assert.equal(f.getSyncs(), 1, 'sem atividade no PC, tick intermediário não deve acordar SQLite/sync');
 
-  f.setNow(150000);
+  f.setNow(720000);
   await f.runTimer(25000);
-  assert.equal(f.getSyncs(), 1, 'leitura ociosa até 5 min não deve disparar full sync');
+  assert.equal(f.getSyncs(), 1, 'leitura ociosa abaixo de 30 min não deve disparar full sync');
 
-  // Evento SSE ou escrita no PC marca syncDirty -> próximo tick após 60s sincroniza e limpa flag
+  // Evento SSE ou escrita no PC marca syncDirty -> próximo tick após 10 min sincroniza e limpa flag
   f.connection.markSyncDirty();
-  f.setNow(175000);
+  f.setNow(750000);
   await f.runTimer(25000);
-  assert.equal(f.getSyncs(), 2, 'atividade no PC deve disparar sync espelhado no próximo ciclo');
+  assert.equal(f.getSyncs(), 2, 'atividade no PC deve disparar sync espelhado no próximo ciclo após 10 min');
 
-  // Novo período ocioso volta a pular sync em 60s
-  f.setNow(240000);
+  // Novo período ocioso volta a pular sync em 10 min (750000 + 610000 = 1360000)
+  f.setNow(1360000);
   await f.runTimer(25000);
   assert.equal(f.getSyncs(), 2, 'após convergir, volta a pular sync enquanto ocioso');
 
-  // Teto de segurança ocioso (5 min = 300000ms após último sync em 175000 -> 475000) executa 1 sync
-  f.setNow(476000);
+  // Teto de segurança ocioso (30 min = 1800000ms após último sync em 750000 -> 2550000) executa 1 sync
+  f.setNow(2551000);
   await f.runTimer(25000);
-  assert.equal(f.getSyncs(), 3, 'teto de segurança de 5 min mantém cópia offline eventualmente sincronizada');
+  assert.equal(f.getSyncs(), 3, 'teto de segurança de 30 min mantém cópia offline eventualmente sincronizada');
 
   stop();
 });

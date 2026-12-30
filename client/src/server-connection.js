@@ -29,8 +29,8 @@ export async function testPcConnection(value, { httpsOnly = false, signal, fetch
 
 // Dependencies are explicit so network changes and concurrent probes can be verified in isolation.
 const PC_HEARTBEAT_MS = 25000;
-const PC_SYNC_INTERVAL_MS = 60000;
-const PC_IDLE_SYNC_INTERVAL_MS = 300000;
+const PC_SYNC_INTERVAL_MS = 600000;
+const PC_IDLE_SYNC_INTERVAL_MS = 1800000;
 const PC_ACTIVE_TIMEOUT_MS = 5000;
 const PC_MISS_COOLDOWN_MS = 2500;
 const PC_MAX_MISSES = 3;
@@ -40,7 +40,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
   let health = null;
   const onStatus = detail => { health = detail; notifyStatus(detail); };
   let active = null, validUntil = 0, syncedUntil = 0, idleSyncedUntil = 0, syncDirty = false, syncRetryAt = 0, epoch = 0, pending = null, boundary = null, stopWatching = null;
-  let preferredKind = 'auto', pcMisses = 0, lastMissAt = 0, lastProbeAt = 0, lastSessionSig = '';
+  let preferredKind = 'auto', pcMisses = 0, lastMissAt = 0, lastProbeAt = 0, lastAliveAt = 0, lastSessionSig = '';
   const leases = new Map();
   const capturedEpochs = new WeakMap();
   const local = () => mode === 'auto' && native() ? embedded?.target() : null;
@@ -76,7 +76,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
     return { local: read('mc.server').replace(/\/+$/, ''), remote: '' };
   }
   function invalidate() {
-    validUntil = 0; syncedUntil = 0; idleSyncedUntil = 0; syncRetryAt = 0; epoch++;
+    validUntil = 0; syncedUntil = 0; idleSyncedUntil = 0; syncRetryAt = 0; lastAliveAt = 0; epoch++;
     const previous = pending;
     pending = null;
     previous?.controller.abort(error('STALE_CONNECTION', 'A conexão mudou. Tente novamente.'));
@@ -92,9 +92,11 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
   }
   function confirmPcAlive() {
     if (active?.kind !== 'pc') return;
+    const currentNow = now();
     pcMisses = 0;
     lastMissAt = 0;
-    validUntil = Math.max(validUntil, now() + PC_HEARTBEAT_MS);
+    lastAliveAt = currentNow;
+    validUntil = Math.max(validUntil, currentNow + PC_HEARTBEAT_MS);
   }
   function markSyncDirty() {
     syncDirty = true;
@@ -289,7 +291,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       if (startedAt !== epoch || controller.signal.aborted) throw error('STALE_CONNECTION', 'A conexão mudou. Tente novamente.');
       const changed = active?.server !== selected.server || active?.kind !== selected.kind;
       active = selected;
-      if (selected.kind !== 'pc') { pcMisses = 0; lastMissAt = 0; }
+      if (selected.kind !== 'pc') { pcMisses = 0; lastMissAt = 0; lastAliveAt = 0; }
       write('mc.active_kind', selected.kind);
       pushSessionState();
       validUntil = now() + (pcMisses > 0 ? 3000 : host ? (selected.kind === 'pc' ? PC_HEARTBEAT_MS : 10000) : 30000);
@@ -369,6 +371,9 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
         if (shouldCheckBg && active?.kind === 'pc' && typeof embedded?.backgroundState === 'function') {
           const bg = await Promise.resolve(embedded.backgroundState()).catch(() => null);
           if (stopped || !foreground() || cycle !== watchEpoch) return;
+          if (bg?.keepAliveExpired) {
+            embedded?.invalidateLifecycle?.();
+          }
           if (bg?.pcAlive === true) {
             // Native Foreground Service heartbeat kept the PC link alive while backgrounded:
             // verify /api/health without blocking return on standby + full vault sync.
@@ -382,7 +387,20 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
             embedded?.invalidateLifecycle?.();
           }
         }
-        if (!leases.size) await resolveTarget(undefined, { fresh: true, skipPeriodicSync: skipSyncOnProbe });
+        if (!leases.size) {
+          const currentNow = now();
+          const periodicSyncDue = !skipSyncOnProbe && (syncDirty ? currentNow >= syncedUntil : currentNow >= idleSyncedUntil);
+          const confirmedRecently = !shouldCheckBg
+            && active?.kind === 'pc'
+            && pcMisses === 0
+            && !periodicSyncDue
+            && lastAliveAt > 0
+            && (currentNow - lastAliveAt) < PC_HEARTBEAT_MS
+            && currentNow < validUntil;
+          if (!confirmedRecently) {
+            await resolveTarget(undefined, { fresh: true, skipPeriodicSync: skipSyncOnProbe });
+          }
+        }
       }
       catch (failure) { if (!stopped && failure.code !== 'STALE_CONNECTION') onStatus({ code: failure.code || 'CONNECTION_FAILED', message: failure.message, kind: kind(), selectionFailed: true }); }
       finally { if (!stopped && foreground() && cycle === watchEpoch) timer = timers.setTimeout(tick, nextDelay()); }
@@ -394,6 +412,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       if (doc && doc.visibilityState === 'hidden') {
         hiddenAt = now();
         lastResumeAt = -1;
+        lastAliveAt = 0;
         timers.clearTimeout(timer);
         timer = null;
         pushSessionState();

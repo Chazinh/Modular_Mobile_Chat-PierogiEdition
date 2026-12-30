@@ -143,6 +143,18 @@ export function savePcHostMeta(patch, storage) {
     remote: patch.remote !== undefined ? normalizeText(patch.remote || '', 256) : (base.remote || ''),
     updatedAt: Date.now(),
   };
+  // Skip redundant synchronous localStorage writes on periodic /api/health polls when metadata is unchanged.
+  if (
+    prev
+    && !serverChanged
+    && prev.name === next.name
+    && prev.lanIp === next.lanIp
+    && prev.mac === next.mac
+    && prev.server === next.server
+    && prev.remote === next.remote
+  ) {
+    return prev;
+  }
   try {
     store?.setItem(PC_HOST_META_KEY, JSON.stringify(next));
   } catch { /* optional metadata cache */ }

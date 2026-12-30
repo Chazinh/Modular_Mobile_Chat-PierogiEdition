@@ -959,7 +959,7 @@ mod tests {
         assert_eq!(UI_HTML.matches("id=\"ov-qr-box\"").count(), 1);
         assert_eq!(UI_HTML.matches("id=\"qr-zoom-modal\"").count(), 1);
         assert_eq!(UI_HTML.matches("id=\"qr-zoom-box\"").count(), 1);
-        assert!(UI_HTML.contains("ModularChat 5.0.4"));
+        assert!(UI_HTML.contains("ModularChat 5.0.5"));
 
         // Verify widened rail & enlarged QR CSS dimensions (>= 168px sidebar, >= 280px zoom).
         let extract_px = |selector: &str, prop: &str| -> u32 {

@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "modularchat-launcher"
-version = "5.0.4"
+version = "5.0.5"
 dependencies = [
  "axum",
  "base64 0.23.1",

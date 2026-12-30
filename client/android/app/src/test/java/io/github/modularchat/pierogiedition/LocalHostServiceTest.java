@@ -102,24 +102,32 @@ public class LocalHostServiceTest {
         assertFalse(LocalHostService.isKeepAliveWindowExpired(start, start + LocalHostService.IDLE_KEEPALIVE_MAX_MS + 60_000L, true));
         assertTrue(LocalHostService.isKeepAliveWindowExpired(start, start + LocalHostService.GENERATING_KEEPALIVE_MAX_MS, true));
 
-        // WifiLock is held only during the initial 2-minute hot-switch grace window (or while generating).
-        assertTrue(LocalHostService.shouldHoldWifiLock(start, start + 60_000L, false));
+        // WifiLock is held only during the initial 45-second hot-switch grace window (or while generating).
+        assertTrue(LocalHostService.WIFI_LOCK_IDLE_GRACE_MS <= 60_000L);
+        assertTrue(LocalHostService.IDLE_KEEPALIVE_MAX_MS <= 5L * 60L * 1000L);
+        assertTrue(LocalHostService.shouldHoldWifiLock(start, start + 20_000L, false));
         assertFalse(LocalHostService.shouldHoldWifiLock(start, start + LocalHostService.WIFI_LOCK_IDLE_GRACE_MS, false));
         assertTrue(LocalHostService.shouldHoldWifiLock(start, start + LocalHostService.WIFI_LOCK_IDLE_GRACE_MS + 60_000L, true));
         assertFalse(LocalHostService.shouldHoldWifiLock(start, start + LocalHostService.GENERATING_KEEPALIVE_MAX_MS, true));
 
-        // Adaptive heartbeat backs off from 20s -> 45s after 2 minutes idle; stays 15s while generating.
+        // Adaptive heartbeat backs off from 30s -> 60s after 45s idle; stays 15s while generating.
         assertEquals(LocalHostService.HEARTBEAT_HOT_INTERVAL_MS,
-            LocalHostService.nextHeartbeatDelayMs(start, start + 30_000L, false));
+            LocalHostService.nextHeartbeatDelayMs(start, start + 20_000L, false));
         assertEquals(LocalHostService.HEARTBEAT_WARM_INTERVAL_MS,
             LocalHostService.nextHeartbeatDelayMs(start, start + LocalHostService.WIFI_LOCK_IDLE_GRACE_MS, false));
         assertEquals(LocalHostService.HEARTBEAT_GENERATING_INTERVAL_MS,
             LocalHostService.nextHeartbeatDelayMs(start, start + LocalHostService.WIFI_LOCK_IDLE_GRACE_MS + 60_000L, true));
 
-        assertTrue(LocalHostService.isPcHeartbeatFresh(50_000L, 105_000L, 0));
-        assertTrue(LocalHostService.isPcHeartbeatFresh(50_000L, 110_000L, 0));
-        assertFalse(LocalHostService.isPcHeartbeatFresh(50_000L, 110_001L, 0));
+        assertTrue(LocalHostService.isPcHeartbeatFresh(50_000L, 50_000L + LocalHostService.PC_ALIVE_FRESHNESS_MS - 5_000L, 0));
+        assertTrue(LocalHostService.isPcHeartbeatFresh(50_000L, 50_000L + LocalHostService.PC_ALIVE_FRESHNESS_MS, 0));
+        assertFalse(LocalHostService.isPcHeartbeatFresh(50_000L, 50_000L + LocalHostService.PC_ALIVE_FRESHNESS_MS + 1L, 0));
         assertFalse(LocalHostService.isPcHeartbeatFresh(50_000L, 60_000L, 1));
         assertFalse(LocalHostService.isPcHeartbeatFresh(0L, 60_000L, 0));
+
+        // Idle background expiry must park embedded local host (stopping llama-server/jobs while screen is off).
+        assertTrue(LocalHostService.shouldRequestLocalStandbyOnExpiry(true, false, true));
+        assertFalse(LocalHostService.shouldRequestLocalStandbyOnExpiry(true, true, true));
+        assertFalse(LocalHostService.shouldRequestLocalStandbyOnExpiry(false, false, true));
+        assertFalse(LocalHostService.shouldRequestLocalStandbyOnExpiry(true, false, false));
     }
 }

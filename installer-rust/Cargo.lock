@@ -1429,7 +1429,7 @@ dependencies = [
 
 [[package]]
 name = "modularchat-installer"
-version = "5.0.4"
+version = "5.0.5"
 dependencies = [
  "axum",
  "flate2",

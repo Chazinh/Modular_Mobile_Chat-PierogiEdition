@@ -301,14 +301,25 @@ export default function App() {
   // server events: sync the list and notify the open chat
   useEffect(() => {
     if (needsServer || unpaired || (isNative() && !config.embeddedReady && kind !== 'pc')) return undefined;
-    let ac, hiddenAt = 0, lastSubAt = 0;
+    const BG_SSE_GRACE_MS = 90000;
+    let ac, bgAbortTimer = null, hiddenAt = 0, lastSubAt = 0;
+    const clearBgAbort = () => {
+      if (bgAbortTimer) { clearTimeout(bgAbortTimer); bgAbortTimer = null; }
+    };
     const subscribe = ({ force = false } = {}) => {
       if (document.visibilityState === 'hidden') {
-        // On Android native, LocalHostService keeps the process active in background;
-        // keeping /api/events open avoids tearing down the live TCP socket on brief app switches.
+        // On Android native, keep /api/events open briefly for quick app switches (up to 90s),
+        // then close the stream so the Wi-Fi radio can sleep when backgrounded longer.
         if (!isNative()) { ac?.abort(); ac = null; }
+        else if (ac && !ac.signal.aborted && !bgAbortTimer) {
+          bgAbortTimer = setTimeout(() => {
+            bgAbortTimer = null;
+            if (document.visibilityState === 'hidden') { ac?.abort(); ac = null; }
+          }, BG_SSE_GRACE_MS);
+        }
         return;
       }
+      clearBgAbort();
       const now = Date.now();
       if (!force && ac && !ac.signal.aborted && (now - lastSubAt < 1000 || (hiddenAt > 0 && now - hiddenAt < 45000))) {
         hiddenAt = 0;
@@ -348,6 +359,7 @@ export default function App() {
     window.addEventListener('online', forceSubscribe);
     window.addEventListener('mc:connection-change', forceSubscribe);
     return () => {
+      clearBgAbort();
       ac?.abort();
       clearTimeout(refreshTimer.current);
       document.removeEventListener('visibilitychange', visible);
@@ -494,7 +506,7 @@ export default function App() {
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-                <img src="/icons/pierogi-dark-192.png" alt="" className="mb-4 h-16 w-16 rounded-2xl opacity-90 shadow-xl" />
+                <img src="/icons/pierogi-dark-tile-192.png?v=5.0.5" alt="" className="mb-4 h-16 w-16 rounded-2xl opacity-90 shadow-xl" />
                 <h2 className="text-lg font-semibold text-white">{tr("ModularChat")}</h2>
                 <p className="mt-1 max-w-xs text-sm text-textMuted">
                   {tr("Selecione uma conversa na barra lateral ou inicie um novo chat.")}

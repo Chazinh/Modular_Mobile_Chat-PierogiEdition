@@ -48,10 +48,11 @@ input {
   min-width: 0;
   max-width: 100%;
 }
+/* Opaque smoked-plum composite (matches prior alpha .68 over plum bg) so Chromium/Skia enables occlusion culling at 120 Hz */
 .mc-assistant-card {
   border-radius: 22px;
   padding: 14px 16px;
-  background: rgb(calc(30 * var(--mc-tr, 1)) calc(19 * var(--mc-tg, 1)) calc(27 * var(--mc-tb, 1)) / .68);
+  background: rgb(calc(26 * var(--mc-tr, 1)) calc(16 * var(--mc-tg, 1)) calc(23 * var(--mc-tb, 1)));
   border: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .085);
   box-shadow: inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .07);
 }
@@ -68,7 +69,7 @@ input {
   border-top: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .08);
 }
 .mc-user-bubble {
-  background: rgb(calc(130 * var(--mc-tr, 1)) calc(34 * var(--mc-tg, 1)) calc(87 * var(--mc-tb, 1)) / .34);
+  background: rgb(calc(57 * var(--mc-tr, 1)) calc(19 * var(--mc-tg, 1)) calc(41 * var(--mc-tb, 1)));
   border: 1px solid rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .28);
   box-shadow: inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .14);
 }
@@ -243,8 +244,8 @@ textarea::placeholder,
   background:
     linear-gradient(145deg, rgb(calc(255 * var(--mc-tr, 1)) calc(255 * var(--mc-tg, 1)) calc(255 * var(--mc-tb, 1)) / 0.065), transparent 38%, rgb(calc(199 * var(--mc-tr, 1)) calc(178 * var(--mc-tg, 1)) calc(242 * var(--mc-tb, 1)) / 0.025) 80%),
     linear-gradient(125deg, rgb(calc(44 * var(--mc-tr, 1)) calc(57 * var(--mc-tg, 1)) calc(64 * var(--mc-tb, 1)) / 0.78), rgb(calc(44 * var(--mc-tr, 1)) calc(39 * var(--mc-tg, 1)) calc(60 * var(--mc-tb, 1)) / 0.83) 58%, rgb(calc(50 * var(--mc-tr, 1)) calc(36 * var(--mc-tg, 1)) calc(61 * var(--mc-tb, 1)) / 0.8));
-  backdrop-filter: blur(22px) saturate(120%);
-  -webkit-backdrop-filter: blur(22px) saturate(120%);
+  backdrop-filter: blur(12px) saturate(120%);
+  -webkit-backdrop-filter: blur(12px) saturate(120%);
 }
 .mc-list {
   /* plain background (no gradient strip at the top) */
@@ -308,8 +309,8 @@ textarea::placeholder,
   padding: 12px 20px;
   border-bottom: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .08);
   background: rgb(calc(24 * var(--mc-tr, 1)) calc(15 * var(--mc-tg, 1)) calc(22 * var(--mc-tb, 1)) / .45);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
 }
 .mc-desktop-composer-wrap {
   flex-shrink: 0;

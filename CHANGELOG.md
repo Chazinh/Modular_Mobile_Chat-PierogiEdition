@@ -7,6 +7,29 @@ implemented features.
 
 ## Released
 
+### ModularChat 5.0.5 (Pierogi Edition): 120 Hz Battery Optimization & Web Plum Pierogi Favicon — 2026-12-30
+
+- **120 Hz Mobile GPU & WebView Battery Optimization (`client/src/glass.css`, `client/src/drawer.css`, `client/src/index.css`, `client/index.html`)**:
+  - Removed stacked full-screen `--mc-bg-grad` background images from `html` and `<body>` (dropped `bg-bgDark` from `<body>`) and simplified `--mc-bg-grad` from 4 layers to 3, eliminating 3× full-screen gradient overdraw while preserving the continuous plum ambient backdrop on every active screen.
+  - Switched `.mc-assistant-card` and `.mc-user-bubble` to opaque pre-composited smoked-plum RGB tones matching their translucent equivalents so Chromium/Skia enables opaque occlusion culling during 120 Hz scrolling.
+  - Reduced `backdrop-filter` blur radius on floating islands, sheets, and desktop headers from `20px`/`22px`/`18px` to `12px` (~64% fewer GPU blur samples per pixel), and removed redundant `backdrop-filter` from the 5 stacked `.mc-drawer-group` cards over the dark drawer scrim.
+  - Added `visibility: hidden` and `backdrop-filter: none` to the hidden top-bar handle at rest and removed permanent idle `will-change: transform, opacity` layers on inactive top-bar overlays.
+- **Large-Vault Mirror Sync Throttle & Screen-Off Local-Host Standby (`client/src/server-connection.js`, `client/android/.../LocalHostService.java`)**:
+  - Increased active PC-to-phone mirror sync interval from `60 s` to `10 min` (`PC_SYNC_INTERVAL_MS = 600000`) and idle sync cap from `5 min` to `30 min` (`PC_IDLE_SYNC_INTERVAL_MS = 1800000`) — cutting repeated full-snapshot Wi-Fi transfers and full-vault (~400 MB) AES-256-GCM re-encryptions on the phone by 10× during active PC sessions while preserving instant sync on host switch.
+  - Added `requestLocalStandby()` (`POST http://127.0.0.1:3011/api/local/standby`) in `LocalHostService` when the idle background keep-alive window expires (not generating), stopping embedded `libllama_server.so` and parking background jobs so they never burn CPU with the screen off; invalidates cached JS lifecycle state on resume when `keepAliveExpired` is reported.
+- **Wi-Fi Radio, Keepalive & Storage I/O Efficiency (`client/src/hosting-pairing.js`, `client/src/App.jsx`, `client/src/server-connection.js`, `client/src/api.js`, `client/android/.../LocalHostService.java`, `server-rust/src/api.rs`)**:
+  - Updated `savePcHostMeta` / `mergePcHealthMeta` to skip synchronous `localStorage.setItem` writes when PC hostname, LAN IP, MAC, and URLs are unchanged across periodic `/api/health` checks.
+  - Bounded Android background `/api/events` SSE retention to a `90 s` grace window (`BG_SSE_GRACE_MS`) instead of keeping the stream open indefinitely after the app is minimized, allowing the Wi-Fi radio to sleep on longer background periods while keeping quick app switches warm.
+  - Skipped redundant foreground `25 s` `/api/health` polls in `server-connection.js` when recent PC API traffic or SSE events already confirmed reachability via `confirmPcAlive()` (wired into successful PC responses in `api.js`), without altering resume probes or periodic sync schedules.
+  - Tuned `LocalHostService` background keep-alive parameters for lower battery draw (`WIFI_LOCK_IDLE_GRACE_MS`: `120 s -> 45 s`, `IDLE_KEEPALIVE_MAX_MS`: `10 min -> 5 min`, `HEARTBEAT_HOT_INTERVAL_MS`: `20 s -> 30 s`, `HEARTBEAT_WARM_INTERVAL_MS`: `45 s -> 60 s`, `PC_ALIVE_FRESHNESS_MS`: `60 s -> 75 s`).
+  - Spaced Rust server idle keepalives in `server-rust/src/api.rs` (`TCP_KEEPALIVE_TIME`: `20 s -> 45 s`, `TCP_KEEPALIVE_INTERVAL`: `10 s -> 15 s`, `/api/events` SSE `EVENTS_SSE_KEEPALIVE`: `15 s -> 45 s`; active generation streams remain `15 s`).
+- **Web Favicon & PWA Manifest Refresh (`client/public/favicon.ico`, `client/index.html`, `client/public/manifest.json`, `client/src/app-icon.js`, `client/src/App.jsx`)**:
+  - Added the multi-resolution Plum Pierogi `client/public/favicon.ico` (previously missing, causing browsers to hit the HTML fallback and retain stale cached icons) and added cache-busted `?v=5.0.5` links pointing to the borderless `pierogi-dark-tile-192.png` icon across `index.html`, `manifest.json`, `app-icon.js`, and the desktop empty state.
+  - Fixed UTF-8 encoding and updated `manifest.json` `background_color` / `theme_color` to `#100b10`.
+- **Version Bump & Automated Regression Tests (`package.json`, `client/package.json`, `launcher-rust/`, `installer-rust/`, `scripts/build-windows-release.ps1`, `client/android/`, `tests/`)**:
+  - Bumped all PC, client, installer, and Android (`versionCode=128`, `versionName="5.0.5"`) version metadata and shortcuts to `5.0.5`.
+  - Added automated anti-regression tests in `tests/regression-v505-battery-and-web-favicon.test.js`, `server-rust/src/api.rs` (`battery_friendly_keepalive_intervals_avoid_aggressive_radio_wakeups`), and updated `tests/app-icon.test.js` and `LocalHostServiceTest.java`.
+
 ### ModularChat 5.0.4 (Pierogi Edition): Windows Kernel Vault Lock & Reboot Recovery — 2026-12-30
 
 - **Windows Kernel-Enforced Vault Lock (`server-rust/src/privacy.rs`, `server-rust/Cargo.toml`)**:

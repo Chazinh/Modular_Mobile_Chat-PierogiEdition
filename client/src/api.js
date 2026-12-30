@@ -6,7 +6,7 @@ import { createCacheWriter } from './storage-writes.js';
 import { createLatestRequest } from './connection-lifetime.js';
 import { canDeleteHostEntry } from './hosting-pairing.js';
 import { currentServer, configuredConnection, configureConnection, setConfiguredServer, hasConfiguredServer,
-  acquireTarget, selectedKind, hasEmbeddedServer, invalidateConnection, connectionFailed,
+  acquireTarget, selectedKind, hasEmbeddedServer, invalidateConnection, confirmPcAlive, connectionFailed,
   switchToLocal, switchToPc, probePc, connectionSnapshot, resolveTarget } from './server-connection.js';
 
 const LS_TOKEN = 'mc.token';
@@ -104,7 +104,7 @@ function waitRetry(ms, signal) {
 }
 
 export function createApiTransport({ acquire = acquireTarget, fetch: send = (...args) => fetch(...args), failed = connectionFailed, auth = handleAuth,
-  retryDelay = (ms, signal) => waitRetry(ms, signal) } = {}) {
+  alive = confirmPcAlive, retryDelay = (ms, signal) => waitRetry(ms, signal) } = {}) {
   const networkError = target => new ApiError(target?.kind === 'local' ? 'Sem conexão com o host Android.' : 'Sem conexão com o PC.', 0, { offline: true });
   async function request(method, path, body, options = {}) {
     const maxRetries = method === 'GET' && !options.origin && options.pc === undefined && !options.embedded
@@ -122,6 +122,7 @@ export function createApiTransport({ acquire = acquireTarget, fetch: send = (...
           credentials: target.server ? 'omit' : 'same-origin' });
         const data = await res.json();
         if (!res.ok) { auth(res, data, target); throw new ApiError(data.error || `HTTP ${res.status}`, res.status, data); }
+        if (target?.kind === 'pc') alive?.();
         options.onTarget?.(target, data);
         return data;
       } catch (error) {

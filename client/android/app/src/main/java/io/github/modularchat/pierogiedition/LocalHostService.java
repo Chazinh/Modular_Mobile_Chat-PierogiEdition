@@ -37,13 +37,13 @@ public class LocalHostService extends Service {
     private static final String LEGACY_CHANNEL = "mc_local_host";
     static final String CHANNEL = "mc_active_session";
     private static final int NOTIFICATION_ID = 3011;
-    static final long HEARTBEAT_HOT_INTERVAL_MS = 20_000L;
-    static final long HEARTBEAT_WARM_INTERVAL_MS = 45_000L;
+    static final long HEARTBEAT_HOT_INTERVAL_MS = 30_000L;
+    static final long HEARTBEAT_WARM_INTERVAL_MS = 60_000L;
     static final long HEARTBEAT_GENERATING_INTERVAL_MS = 15_000L;
-    static final long WIFI_LOCK_IDLE_GRACE_MS = 2L * 60L * 1000L;
-    static final long IDLE_KEEPALIVE_MAX_MS = 10L * 60L * 1000L;
+    static final long WIFI_LOCK_IDLE_GRACE_MS = 45_000L;
+    static final long IDLE_KEEPALIVE_MAX_MS = 5L * 60L * 1000L;
     static final long GENERATING_KEEPALIVE_MAX_MS = 30L * 60L * 1000L;
-    static final long PC_ALIVE_FRESHNESS_MS = 60_000L;
+    static final long PC_ALIVE_FRESHNESS_MS = 75_000L;
     private static final int HEARTBEAT_TIMEOUT_MS = 4_000;
     private static final int HEALTH_MAX_BYTES = 1024;
 
@@ -171,6 +171,10 @@ public class LocalHostService extends Service {
         return (nowMs - backgroundSinceMs) < WIFI_LOCK_IDLE_GRACE_MS
             ? HEARTBEAT_HOT_INTERVAL_MS
             : HEARTBEAT_WARM_INTERVAL_MS;
+    }
+
+    static boolean shouldRequestLocalStandbyOnExpiry(boolean inBackground, boolean generating, boolean keepAliveExpired) {
+        return inBackground && !generating && keepAliveExpired;
     }
 
     static boolean isPcHeartbeatFresh(long lastHeartbeatOkMs, long nowMs, int consecutiveFailures) {
@@ -431,6 +435,7 @@ public class LocalHostService extends Service {
 
     private void runLocalIdleExpiry() {
         boolean demoted = false;
+        boolean shouldStandby = false;
         long now = SystemClock.elapsedRealtime();
         synchronized (stateLock) {
             heartbeatTask = null;
@@ -438,10 +443,12 @@ public class LocalHostService extends Service {
             if (isKeepAliveWindowExpired(backgroundSinceMs, now, generating)) {
                 keepAliveExpired = true;
                 demoted = true;
+                shouldStandby = shouldRequestLocalStandbyOnExpiry(inBackground, generating, keepAliveExpired);
             } else {
                 scheduleLocalIdleExpiryLocked(now);
             }
         }
+        if (shouldStandby) requestLocalStandby();
         if (demoted) refreshNotificationIfChanged();
     }
 
@@ -475,6 +482,7 @@ public class LocalHostService extends Service {
 
     private void runHeartbeatTick() {
         String url;
+        boolean shouldStandby = false;
         long now = SystemClock.elapsedRealtime();
         synchronized (stateLock) {
             heartbeatTask = null;
@@ -485,6 +493,7 @@ public class LocalHostService extends Service {
             if (isKeepAliveWindowExpired(backgroundSinceMs, now, generating)) {
                 keepAliveExpired = true;
                 releaseWifiLockLocked();
+                shouldStandby = shouldRequestLocalStandbyOnExpiry(inBackground, generating, keepAliveExpired);
                 url = null;
             } else {
                 if (shouldHoldWifiLock(backgroundSinceMs, now, generating)) {
@@ -496,6 +505,7 @@ public class LocalHostService extends Service {
             }
         }
         if (url == null) {
+            if (shouldStandby) requestLocalStandby();
             refreshNotificationIfChanged();
             return;
         }
@@ -515,6 +525,34 @@ public class LocalHostService extends Service {
                 }
                 scheduleNextHeartbeatLocked(nextHeartbeatDelayMs(backgroundSinceMs, completedAt, generating));
             }
+        }
+    }
+
+    /**
+     * Places the embedded loopback host into standby after the idle background window expires so
+     * local GGUF/llama-server processes and memory jobs never burn CPU while the screen is off.
+     */
+    private void requestLocalStandby() {
+        HttpURLConnection conn = null;
+        byte[] tokenBytes = null;
+        try {
+            tokenBytes = NativeHostToken.get(this);
+            if (tokenBytes == null || tokenBytes.length == 0) return;
+            String auth = "Bearer " + new String(tokenBytes, StandardCharsets.UTF_8);
+            conn = (HttpURLConnection) new URL(NativeHost.BASE_URL + "/api/local/standby").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(3_000);
+            conn.setReadTimeout(3_000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Authorization", auth);
+            conn.setRequestProperty("Content-Length", "0");
+            conn.getResponseCode();
+        } catch (Exception ignored) {
+            // Best-effort battery guard: if the loopback host is not running yet, there is nothing to park.
+        } finally {
+            if (tokenBytes != null) java.util.Arrays.fill(tokenBytes, (byte) 0);
+            if (conn != null) conn.disconnect();
         }
     }
 
