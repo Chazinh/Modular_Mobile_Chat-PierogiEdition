@@ -1,7 +1,10 @@
-/* Side menu and sheets: the menu has no background panel; each item is a glass bubble (glass.css) floating over the scrim.
-   Motion (drag, spring, rubber band, deformation) is written to transform/opacity by drawer-motion.js. */
+/* Side menu and sheets (ModularChat 5.0):
+   - Adaptive smoked-plum acrylic blocks animated by a lightweight staircase (top->bottom open, bottom->top close).
+   - Static horizontal bleed on the scroller prevents clipping of both opening overshoot and reverse-closing trails
+     with zero mid-gesture relayout.
+   - Disables backdrop-filter ONLY during active drag/animation (.mc-drawer-moving) to sustain 90/120 Hz. */
 :root {
-  --mc-gap: 12px;
+  --mc-gap: 10px;
 }
 
 /* NATIVE scrolling in the chat and list: the horizontal gesture is left to the drawer (see gestures.js). */
@@ -19,20 +22,22 @@
 .mc-drawer .mc-scrim {
   position: absolute;
   inset: 0;
-  background: rgb(calc(6 * var(--mc-tr, 1)) calc(5 * var(--mc-tg, 1)) calc(22 * var(--mc-tb, 1)) / .72);
+  background:
+    radial-gradient(100% 70% at 100% 10%, rgb(calc(72 * var(--mc-tr, 1)) calc(18 * var(--mc-tg, 1)) calc(52 * var(--mc-tb, 1)) / .32), transparent 65%),
+    rgb(calc(8 * var(--mc-tr, 1)) calc(4 * var(--mc-tg, 1)) calc(9 * var(--mc-tb, 1)) / .64);
   opacity: 0;
   animation: none;
 }
 .mc-drawer .mc-drawer-panel {
   position: absolute;
-  right: var(--mc-gap);
+  right: 0;
   top: calc(var(--sat) + var(--mc-gap));
   bottom: calc(var(--sab) + var(--mc-gap));
-  width: min(86vw, 420px);
+  width: clamp(284px, 84vw, 356px);
   display: flex;
   flex-direction: column;
-  padding: 4px 0 2px;
-  border-radius: 34px;
+  padding: 2px 0;
+  border-radius: 26px;
   background: transparent;
   overflow: visible;
   transform: translate3d(calc(100% + 24px), 0, 0); /* hidden until JS takes over (no flash) */
@@ -44,45 +49,83 @@
   box-shadow: none;
 }
 .mc-drawer .mc-drawer-panel.mc-dragging { cursor: grabbing; }
-/* touch-action only applies up to the first scrollable ancestor: without this the browser takes the horizontal gesture
-   over inner lists (pointercancel) and the drawer stops following the finger. */
 .mc-drawer-panel,
 .mc-drawer-panel * { touch-action: pan-y; }
-/* Content of the menu/sheet pages: a permanent compositor layer, so the elastic stretch (elastic.js) only moves it
-   and never re-creates the layer mid-gesture (that re-raster made the glass bubbles flicker). The inner list does
-   not chain its scroll to the chat behind nor show the native overscroll on top of the elastic one. */
+
+/* Disable expensive blur only while panel is actively sliding/dragging to keep 90/120 Hz on Android WebView */
+.mc-drawer-panel.mc-drawer-moving .mc-drawer-group,
+.mc-drawer-panel.mc-drawer-moving .mc-bubble {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .mc-elastic-wrapper { backface-visibility: visible; }
-/* Plain box around each menu item (StairList in SettingsDrawer.jsx): the staircase moves this box, never the bubble.
-   flow-root keeps the item's own margins inside the box, so the spacing is the same as before the box existed. */
 .mc-stair { display: flow-root; }
+.mc-drawer-main-scroller {
+  margin-left: -440px;
+  margin-right: -64px;
+  padding: 2px 74px 8px 452px;
+  overflow-x: hidden;
+  pointer-events: none;
+}
+.mc-drawer-main-scroller > .mc-elastic-wrapper {
+  pointer-events: auto;
+}
 .mc-drawer-panel .overflow-y-auto { overscroll-behavior: contain; scrollbar-width: none; }
 .mc-drawer-panel .overflow-y-auto::-webkit-scrollbar { display: none; }
-.mc-drawer-panel .mc-new-chat-button { width: calc(100% - 20px); margin-bottom: 10px; }
-.mc-subpage-scroller { border-radius: 26px; }
-/* While the rows move in a staircase (drawer-motion.js), the scroller's clipping box is widened far beyond the panel
-   (negative margin + equal padding: the content box and the layout of the rows do not change), so rows trailing to
-   the left or right of the panel are not cut by a straight line across the screen. */
+.mc-drawer-panel .mc-new-chat-button { width: 100%; margin: 2px 0 8px; }
+.mc-subpage-scroller { border-radius: 22px; }
+
+/* Safe non-relayouting hook kept for Staircase compatibility (overflow/bleed is static on .mc-drawer-main-scroller) */
 .mc-drawer-panel .mc-stair-free {
-  margin-inline: -100vw;
-  padding-inline: 100vw;
-  overflow-x: hidden;
-  scrollbar-width: none; /* the widened box would draw its scrollbar at the screen edge */
+  scrollbar-width: none;
 }
 .mc-drawer-panel .mc-stair-free::-webkit-scrollbar { display: none; }
 
-/* ---- glass rows and button ---- */
+/* ---- grouped acrylic blocks inside drawer (5-block staircase) ---- */
+.mc-drawer-group {
+  border-radius: 22px;
+  margin-bottom: 9px;
+  overflow: hidden;
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: blur(20px) saturate(145%);
+}
+.mc-group-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  background: transparent;
+  color: var(--mc-white, #f4edf2);
+  transition: background-color .14s ease, transform .14s ease;
+}
+.mc-group-item + .mc-group-item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 54px;
+  right: 12px;
+  height: 1px;
+  background: rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .075);
+}
+.mc-group-item:hover { background: rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .045); }
+.mc-group-item:active { background: rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .11); }
+
+/* ---- legacy standalone glass rows & pills (kept compact for non-grouped callers) ---- */
 .mc-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  width: calc(100% - 20px);
-  margin: 0 10px 10px;
-  padding: 10px 16px 10px 10px;
-  border-radius: 999px;
+  gap: 11px;
+  width: 100%;
+  margin: 0 0 9px;
+  padding: 10px 14px 10px 10px;
+  border-radius: 20px;
   text-align: left;
-  transition: transform .15s ease;
 }
-.mc-pill { border-radius: 999px; transition: transform .15s ease; }
+.mc-pill { border-radius: 999px; }
 
 /* ---- bottom sheet (same language; dragged by the handle) ---- */
 .mc-sheet-overlay {
@@ -94,26 +137,25 @@
   justify-content: center;
   animation: none;
 }
-.mc-sheet-overlay .mc-sheet-scrim { position: absolute; inset: 0; background: rgb(calc(6 * var(--mc-tr, 1)) calc(5 * var(--mc-tg, 1)) calc(22 * var(--mc-tb, 1)) / .62); opacity: 0; }
+.mc-sheet-overlay .mc-sheet-scrim { position: absolute; inset: 0; background: rgb(calc(8 * var(--mc-tr, 1)) calc(4 * var(--mc-tg, 1)) calc(10 * var(--mc-tb, 1)) / .64); opacity: 0; }
 .mc-sheet {
   position: relative;
   display: flex;
   flex-direction: column;
   width: calc(100% - 20px);
-  max-width: 620px;
+  max-width: 600px;
   max-height: 88%;
   margin-bottom: calc(var(--sab) + 10px);
-  border-radius: 32px;
+  border-radius: 28px;
   overflow: hidden;
   transform: translate3d(0, 120%, 0);
   transform-origin: center bottom;
   will-change: transform;
 }
 .mc-sheet.mc-sheet-full { height: 92%; max-height: 92%; }
-/* Compact control sheets need a denser glass body so controls behind them cannot bleed through. */
 .mc-sheet.mc-control-sheet, .mc-choice-listbox {
-  background: radial-gradient(130% 120% at 50% 45%, transparent 58%, var(--gl-lens) 100%),
-    linear-gradient(180deg, rgb(calc(33 * var(--mc-tr, 1)) calc(32 * var(--mc-tg, 1)) calc(45 * var(--mc-tb, 1)) / .98), rgb(calc(26 * var(--mc-tr, 1)) calc(25 * var(--mc-tg, 1)) calc(35 * var(--mc-tb, 1)) / .98));
+  background:
+    linear-gradient(180deg, rgb(calc(36 * var(--mc-tr, 1)) calc(21 * var(--mc-tg, 1)) calc(33 * var(--mc-tb, 1)) / .98), rgb(calc(22 * var(--mc-tr, 1)) calc(13 * var(--mc-tg, 1)) calc(21 * var(--mc-tb, 1)) / .98));
 }
 .mc-choice-listbox {
   position: fixed;
@@ -124,24 +166,22 @@
   overscroll-behavior: contain;
   touch-action: pan-y;
   padding: 8px;
-  border-radius: 22px;
-  /* Computed pixel insets also constrain the portal to the visual viewport. */
+  border-radius: 20px;
   scroll-padding: max(8px, var(--sat)) max(8px, env(safe-area-inset-right, 0px)) max(8px, var(--sab)) max(8px, env(safe-area-inset-left, 0px));
 }
 .mc-sheet-grab { flex: none; touch-action: none; cursor: grab; padding: 10px 8px 4px; }
-.mc-grabber { display: block; width: 38px; height: 5px; margin: 0 auto 8px; border-radius: 3px; background: rgba(var(--mc-white-rgb, 255, 255, 255), .3); }
+.mc-grabber { display: block; width: 38px; height: 5px; margin: 0 auto 8px; border-radius: 3px; background: rgba(var(--mc-white-rgb, 255, 255, 255), .28); }
 .mc-sheet-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px calc(var(--sab) + 12px); touch-action: pan-y; }
 
 @media (prefers-reduced-motion: reduce) {
-  .mc-row, .mc-pill { transition: none; }
+  .mc-row, .mc-pill, .mc-group-item { transition: none; }
 }
 
-/* Fixed footer of menu subpages (e.g. "Use <model>"): only the button bubble, no background strip. */
-.mc-subfooter { flex: none; padding: 8px 10px 4px; }
+.mc-subfooter { flex: none; padding: 6px 0 4px; }
 
-/* Generative bubble: its height follows the content in real time (AutoBubble in SettingsDrawer.jsx measures and animates). */
-.mc-auto-bubble { overflow: hidden; transition: height .34s cubic-bezier(.22, 1, .36, 1); }
-.mc-auto-bubble > .mc-auto-inner { transition: opacity .2s ease; }
+/* Generative bubble */
+.mc-auto-bubble { overflow: hidden; transition: height .30s cubic-bezier(.22, 1, .36, 1); }
+.mc-auto-bubble > .mc-auto-inner { transition: opacity .18s ease; }
 .mc-auto-bubble.mc-changing > .mc-auto-inner { opacity: .35; }
 @media (prefers-reduced-motion: reduce) { .mc-auto-bubble, .mc-auto-bubble > .mc-auto-inner { transition: none; } }
 
@@ -150,16 +190,27 @@
   to { opacity: 1; }
 }
 @keyframes rpModalScaleIn {
-  from { opacity: 0; transform: scale(0.92) translate3d(0, 8px, 0); }
+  from { opacity: 0; transform: scale(0.94) translate3d(0, 8px, 0); }
   to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
 }
 .mc-modal-backdrop {
   animation: rpModalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .mc-modal-card {
-  animation: rpModalScaleIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rpModalScaleIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Desktop drawer refinements */
+@media (min-width: 960px) {
+  .mc-drawer .mc-drawer-panel {
+    width: 364px;
+    top: 14px;
+    bottom: 14px;
+  }
+  .mc-drawer .mc-scrim {
+    background: rgb(calc(8 * var(--mc-tr, 1)) calc(4 * var(--mc-tg, 1)) calc(10 * var(--mc-tb, 1)) / .42);
+  }
+}
 
 /* Text fields own their scroll; it cannot chain into the surrounding glass page. */
 textarea, [contenteditable="true"] { overscroll-behavior: contain; touch-action: pan-y; }

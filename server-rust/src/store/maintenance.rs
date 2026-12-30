@@ -242,22 +242,156 @@ impl Database {
         }
         Ok(changed)
     }
-    fn purge_part(&self, id: &str) -> Result<()> {
+}
+
+#[derive(Default)]
+struct FtsPurgeBatch {
+    chunks: Vec<String>,
+    memories: Vec<String>,
+    episodes: Vec<String>,
+    users: Vec<String>,
+    assts: Vec<String>,
+}
+impl FtsPurgeBatch {
+    fn flush(&self, db: &Database) -> Result<()> {
+        db.flush_fts_owners("chunk", &self.chunks)?;
+        db.flush_fts_owners("memory", &self.memories)?;
+        db.flush_fts_owners("episode", &self.episodes)?;
+        db.flush_fts_owners("user", &self.users)?;
+        db.flush_fts_owners("asst", &self.assts)?;
+        Ok(())
+    }
+}
+
+impl Database {
+    /// Batched FTS5 owner deletions to avoid O(N × FTS_SIZE) full virtual-table scans
+    /// during single-batch or full-trash purges.
+    fn flush_fts_owners(&self, kind: &str, owners: &[String]) -> Result<()> {
+        if owners.is_empty() {
+            return Ok(());
+        }
+        for chunk in owners.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut args = Vec::with_capacity(chunk.len() + 1);
+            args.push(json!(kind));
+            args.extend(chunk.iter().map(|id| json!(id)));
+            self.exec(
+                &format!("DELETE FROM search_fts WHERE kind=? AND owner_id IN ({marks})"),
+                &args,
+            )?;
+        }
+        Ok(())
+    }
+    fn unindex_deferred(&self, kind: &str, owner: &str, fts: &mut FtsPurgeBatch) -> Result<()> {
+        if matches!(kind, "user" | "asst") {
+            let chunk_ids: Vec<String> = self
+                .rows(
+                    "SELECT id FROM text_chunks WHERE kind=? AND owner_id=?",
+                    &[json!(kind), json!(owner)],
+                )?
+                .into_iter()
+                .map(|r| s(&r, "id"))
+                .collect();
+            if !chunk_ids.is_empty() {
+                self.exec(
+                    "DELETE FROM embeddings WHERE owner_type='chunk' AND owner_id IN (SELECT id FROM text_chunks WHERE kind=? AND owner_id=?)",
+                    &[json!(kind), json!(owner)],
+                )?;
+                fts.chunks.extend(chunk_ids);
+                self.exec(
+                    "DELETE FROM text_chunks WHERE kind=? AND owner_id=?",
+                    &[json!(kind), json!(owner)],
+                )?;
+            }
+            if kind == "user" {
+                fts.users.push(owner.to_owned());
+            } else {
+                fts.assts.push(owner.to_owned());
+            }
+        } else if kind == "memory" {
+            fts.memories.push(owner.to_owned());
+        } else if kind == "episode" {
+            fts.episodes.push(owner.to_owned());
+        } else {
+            self.exec(
+                "DELETE FROM search_fts WHERE kind=? AND owner_id=?",
+                &[json!(kind), json!(owner)],
+            )?;
+        }
+        Ok(())
+    }
+    fn delete_derived_deferred(&self, i: &str, fts: &mut FtsPurgeBatch) -> Result<()> {
+        self.exec(
+            "UPDATE relationships SET superseded_by=NULL,status='current' WHERE superseded_by IN (SELECT id FROM relationships WHERE source_interaction_id=?)",
+            &[json!(i)],
+        )?;
+        for m in self.rows(
+            "SELECT id FROM memories WHERE source_interaction_id=?",
+            &[json!(i)],
+        )? {
+            let mid = s(&m, "id");
+            self.unindex_deferred("memory", &mid, fts)?;
+            for (table, col) in [
+                ("memory_knowledge", "memory_id"),
+                ("knowledge_events", "memory_id"),
+                ("embeddings", "owner_id"),
+            ] {
+                self.exec(&format!("DELETE FROM {table} WHERE {col}=?"), &[json!(mid)])?;
+            }
+            self.exec(
+                "DELETE FROM memory_replacements WHERE old_id=? OR new_id=?",
+                &[json!(mid), json!(mid)],
+            )?;
+            self.exec("DELETE FROM memories WHERE id=?", &[json!(mid)])?;
+        }
+        for (table, col) in [
+            ("knowledge_events", "source_interaction_id"),
+            ("scene_states", "interaction_id"),
+            ("character_states", "interaction_id"),
+            ("relationships", "source_interaction_id"),
+            ("threads", "opened_interaction_id"),
+            ("interaction_notes", "interaction_id"),
+        ] {
+            self.exec(&format!("DELETE FROM {table} WHERE {col}=?"), &[json!(i)])?;
+        }
+        self.exec(
+            "DELETE FROM characters WHERE first_interaction_id=?1 AND source='narrative' AND confirmed=0 AND kind!='user' AND NOT EXISTS(SELECT 1 FROM character_states cs JOIN interactions ix ON ix.id=cs.interaction_id WHERE cs.conv_id=characters.conv_id AND cs.entity_key=characters.name_key AND cs.interaction_id!=?1 AND ix.deleted_at IS NULL)",
+            &[json!(i)],
+        )?;
+        self.exec(
+            "UPDATE threads SET resolved_interaction_id=NULL,status='open' WHERE resolved_interaction_id=?",
+            &[json!(i)],
+        )?;
+        for e in self.rows(
+            "SELECT id FROM episodes WHERE conv_id=(SELECT conv_id FROM interactions WHERE id=?1) AND EXISTS(SELECT 1 FROM json_each(episodes.interaction_ids_json) j WHERE j.value=?1)",
+            &[json!(i)],
+        )? {
+            let eid = s(&e, "id");
+            self.unindex_deferred("episode", &eid, fts)?;
+            self.exec(
+                "DELETE FROM embeddings WHERE owner_type='episode' AND owner_id=?",
+                &[json!(eid)],
+            )?;
+            self.exec("DELETE FROM episodes WHERE id=?", &[json!(eid)])?;
+        }
+        Ok(())
+    }
+    fn purge_part_deferred(&self, id: &str, fts: &mut FtsPurgeBatch) -> Result<()> {
         for v in self.rows("SELECT id FROM versions WHERE part_id=?", &[json!(id)])? {
             let vid = s(&v, "id");
-            self.unindex("asst", &vid)?;
+            self.unindex_deferred("asst", &vid, fts)?;
             self.exec("DELETE FROM review_flags WHERE version_id=?", &[json!(vid)])?;
         }
         self.exec("DELETE FROM versions WHERE part_id=?", &[json!(id)])?;
         self.exec("DELETE FROM parts WHERE id=?", &[json!(id)])?;
         Ok(())
     }
-    fn purge_interaction(&self, id: &str) -> Result<()> {
+    fn purge_interaction_deferred(&self, id: &str, fts: &mut FtsPurgeBatch) -> Result<()> {
         for part in self.rows("SELECT id FROM parts WHERE interaction_id=?", &[json!(id)])? {
-            self.purge_part(&s(&part, "id"))?;
+            self.purge_part_deferred(&s(&part, "id"), fts)?;
         }
-        self.delete_derived(id)?;
-        self.unindex("user", id)?;
+        self.delete_derived_deferred(id, fts)?;
+        self.unindex_deferred("user", id, fts)?;
         self.exec("DELETE FROM interactions WHERE id=?", &[json!(id)])?;
         Ok(())
     }
@@ -317,12 +451,26 @@ impl Database {
         )?;
         Ok(next)
     }
-    /// Permanently deletes every row of a conversation (already in the trash).
+    /// Permanently deletes every row of a conversation (already in the trash) using
+    /// set-based bulk deletes instead of per-interaction loops.
     fn purge_conversation_rows(&self, c: &str) -> Result<()> {
+        self.purge_conversation_rows_inner(c, false)
+    }
+    fn purge_conversation_rows_inner(&self, c: &str, skip_fts: bool) -> Result<()> {
         self.ensure_idle(c)?;
-        for inter in self.rows("SELECT id FROM interactions WHERE conv_id=?", &[json!(c)])? {
-            self.purge_interaction(&s(&inter, "id"))?;
-        }
+        self.exec(
+            "DELETE FROM memory_knowledge WHERE memory_id IN (SELECT id FROM memories WHERE conv_id=?)",
+            &[json!(c)],
+        )?;
+        self.exec(
+            "DELETE FROM versions WHERE part_id IN (SELECT p.id FROM parts p JOIN interactions i ON i.id=p.interaction_id WHERE i.conv_id=?)",
+            &[json!(c)],
+        )?;
+        self.exec(
+            "DELETE FROM parts WHERE interaction_id IN (SELECT id FROM interactions WHERE conv_id=?)",
+            &[json!(c)],
+        )?;
+        self.exec("DELETE FROM interactions WHERE conv_id=?", &[json!(c)])?;
         for table in [
             "character_revisions",
             "generations",
@@ -345,11 +493,36 @@ impl Database {
         ] {
             self.exec(&format!("DELETE FROM {table} WHERE conv_id=?"), &[json!(c)])?;
         }
-        self.exec("DELETE FROM search_fts WHERE conv_id=?", &[json!(c)])?;
+        if !skip_fts {
+            self.exec("DELETE FROM search_fts WHERE conv_id=?", &[json!(c)])?;
+        }
+        // Must run last so the AFTER DELETE trigger `sync_purge` writes the tombstone and
+        // clears `sync_removed`/`sync_retained` populated by the child deletes above.
         self.exec("DELETE FROM conversations WHERE id=?", &[json!(c)])?;
+        self.timeline_cache.borrow_mut().retain(|t| !t.is_for(c));
         Ok(())
     }
-    fn purge_interaction_detached(&self, i: &Value) -> Result<()> {
+    fn purge_conversations_batch(&self, conv_ids: &[String]) -> Result<usize> {
+        if conv_ids.is_empty() {
+            return Ok(0);
+        }
+        for cid in conv_ids {
+            self.ensure_idle(cid)?;
+        }
+        for chunk in conv_ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let args: Vec<Value> = chunk.iter().map(|c| json!(c)).collect();
+            self.exec(
+                &format!("DELETE FROM search_fts WHERE conv_id IN ({marks})"),
+                &args,
+            )?;
+        }
+        for cid in conv_ids {
+            self.purge_conversation_rows_inner(cid, true)?;
+        }
+        Ok(conv_ids.len())
+    }
+    fn purge_interaction_detached_deferred(&self, i: &Value, fts: &mut FtsPurgeBatch) -> Result<()> {
         // Re-read the parent: purging an earlier deleted interaction of the same chain (P→A→B→C) has just
         // repointed this one. Using the parent read before the loop relinked C to the purged A, cutting off
         // P and everything before it from context, UI and export.
@@ -362,25 +535,28 @@ impl Database {
             "UPDATE conversations SET head_interaction_id=? WHERE head_interaction_id=?",
             &[parent, i["id"].clone()],
         )?;
-        self.purge_interaction(&s(i, "id"))
+        self.purge_interaction_deferred(&s(i, "id"), fts)
     }
     /// PERMANENTLY deletes trash items (one item or everything). Only touches rows that are already deleted.
     pub(super) fn purge_trash(&self, p: &Value) -> Result<Value> {
         let (mut conversations, mut interactions, mut parts) = (0, 0, 0);
+        let mut fts = FtsPurgeBatch::default();
         if p["all"] == true {
-            for conv in self.rows(
-                "SELECT id FROM conversations WHERE deleted_at IS NOT NULL",
-                &[],
-            )? {
-                self.purge_conversation_rows(&s(&conv, "id"))?;
-                conversations += 1;
-            }
+            let conv_ids: Vec<String> = self
+                .rows(
+                    "SELECT id FROM conversations WHERE deleted_at IS NOT NULL",
+                    &[],
+                )?
+                .into_iter()
+                .map(|r| s(&r, "id"))
+                .collect();
+            conversations = self.purge_conversations_batch(&conv_ids)?;
             for i in self.rows(
                 "SELECT id,conv_id,parent_id FROM interactions WHERE deleted_at IS NOT NULL",
                 &[],
             )? {
                 self.ensure_idle(&s(&i, "conv_id"))?;
-                self.purge_interaction_detached(&i)?;
+                self.purge_interaction_detached_deferred(&i, &mut fts)?;
                 interactions += 1;
             }
             for part in self.rows(
@@ -388,7 +564,7 @@ impl Database {
                 &[],
             )? {
                 self.ensure_idle(&s(&part, "conv_id"))?;
-                self.purge_part(&s(&part, "id"))?;
+                self.purge_part_deferred(&s(&part, "id"), &mut fts)?;
                 parts += 1;
             }
         } else {
@@ -413,7 +589,7 @@ impl Database {
                             "SELECT id,conv_id,parent_id FROM interactions WHERE conv_id=? AND deleted_batch=? AND deleted_at IS NOT NULL",
                             &[json!(conv), json!(batch)],
                         )? {
-                            self.purge_interaction_detached(&i)?;
+                            self.purge_interaction_detached_deferred(&i, &mut fts)?;
                             interactions += 1;
                         }
                     } else {
@@ -421,7 +597,7 @@ impl Database {
                             "SELECT p.id FROM parts p JOIN interactions i ON i.id=p.interaction_id WHERE i.conv_id=? AND p.deleted_batch=? AND p.deleted_at IS NOT NULL",
                             &[json!(conv), json!(batch)],
                         )? {
-                            self.purge_part(&s(&part, "id"))?;
+                            self.purge_part_deferred(&s(&part, "id"), &mut fts)?;
                             parts += 1;
                         }
                     }
@@ -429,6 +605,7 @@ impl Database {
                 _ => return Err(Error::new(400, "Item da lixeira inválido.")),
             }
         }
+        fts.flush(self)?;
         Ok(json!({"conversations":conversations,"interactions":interactions,"parts":parts}))
     }
     pub(super) fn purge_expired(&self, p: &Value) -> Result<Value> {
@@ -439,30 +616,33 @@ impl Database {
         let cutoff = chrono::DateTime::from_timestamp_millis(current - days * 86400000)
             .ok_or_else(|| Error::new(400, "Data inválida."))?
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let mut conversations = 0;
-        for conv in self.rows(
-            "SELECT id FROM conversations WHERE deleted_at IS NOT NULL AND deleted_at<?",
-            &[json!(cutoff)],
-        )? {
-            self.purge_conversation_rows(&s(&conv, "id"))?;
-            conversations += 1;
-        }
+        let conv_ids: Vec<String> = self
+            .rows(
+                "SELECT id FROM conversations WHERE deleted_at IS NOT NULL AND deleted_at<?",
+                &[json!(cutoff)],
+            )?
+            .into_iter()
+            .map(|r| s(&r, "id"))
+            .collect();
+        let conversations = self.purge_conversations_batch(&conv_ids)?;
         // A conversation that is generating right now is skipped (next run takes it), never the whole purge.
+        let mut fts = FtsPurgeBatch::default();
         let (mut interactions, mut parts) = (0, 0);
         for i in self.rows("SELECT id,conv_id,parent_id FROM interactions WHERE deleted_at IS NOT NULL AND deleted_at<?",&[json!(cutoff)])? {
             if self.ensure_idle(&s(&i, "conv_id")).is_err() {
                 continue;
             }
-            self.purge_interaction_detached(&i)?;
+            self.purge_interaction_detached_deferred(&i, &mut fts)?;
             interactions += 1;
         }
         for p in self.rows("SELECT p.id,i.conv_id FROM parts p JOIN interactions i ON i.id=p.interaction_id WHERE p.deleted_at IS NOT NULL AND p.deleted_at<?",&[json!(cutoff)])? {
             if self.ensure_idle(&s(&p, "conv_id")).is_err() {
                 continue;
             }
-            self.purge_part(&s(&p, "id"))?;
+            self.purge_part_deferred(&s(&p, "id"), &mut fts)?;
             parts += 1;
         }
+        fts.flush(self)?;
         Ok(json!({"conversations":conversations,"interactions":interactions,"parts":parts}))
     }
     pub(super) fn summary(&self, c: &str) -> Result<Value> {

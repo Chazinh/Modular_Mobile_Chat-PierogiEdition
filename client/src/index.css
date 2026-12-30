@@ -20,9 +20,9 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  background-color: rgb(calc(27 * var(--mc-tr, 1)) calc(27 * var(--mc-tg, 1)) calc(29 * var(--mc-tb, 1)));
-  color: var(--mc-text, #e7e7ea);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  background-color: rgb(calc(16 * var(--mc-tr, 1)) calc(11 * var(--mc-tg, 1)) calc(16 * var(--mc-tb, 1)));
+  color: var(--mc-text, #f4edf2);
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
   overscroll-behavior: none;
@@ -42,47 +42,63 @@ input {
   overflow-wrap: anywhere;
 }
 
-/* The finished reply keeps the font preference; geometry: 78% width, 8% on the left and ~14% on the right (more room on the right). */
+/* Balanced editorial reading geometry (replaces lopsided 78%/8% offset). */
 .mc-assistant {
-  width: 78%;
-  margin-left: 8%;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
 }
-.mc-scroll { overflow-anchor: none; scroll-behavior: auto; }
-@media (max-width: 640px) {
-  .mc-assistant {
-    /* Compensates the container's 12px; margins of 8% (left) and 14% (right) of the screen, scrollbar included. */
-    width: 78vw;
-    margin-left: calc(8vw - 12px);
-    max-width: none;
-  }
+.mc-assistant-card {
+  border-radius: 22px;
+  padding: 14px 16px;
+  background: rgb(calc(30 * var(--mc-tr, 1)) calc(19 * var(--mc-tg, 1)) calc(27 * var(--mc-tb, 1)) / .68);
+  border: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .085);
+  box-shadow: inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .07);
 }
+.mc-assistant-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .08);
+}
+.mc-user-bubble {
+  background: rgb(calc(130 * var(--mc-tr, 1)) calc(34 * var(--mc-tg, 1)) calc(87 * var(--mc-tb, 1)) / .34);
+  border: 1px solid rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .28);
+  box-shadow: inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .14);
+}
+.mc-scroll { overflow-anchor: none; scroll-behavior: auto; }
 .mc-chat-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 2px;
-  margin-top: 6px;
+  margin-left: auto;
 }
 .mc-chat-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  color: var(--mc-text, #e7e7ea);
-  border-radius: 8px;
+  width: 36px;
+  height: 36px;
+  color: var(--mc-muted, #a995a3);
+  border-radius: 11px;
   touch-action: manipulation;
 }
-.mc-chat-action:enabled:hover,
+.mc-chat-action:enabled:hover {
+  background: rgba(var(--mc-white-rgb, 255, 255, 255), .06);
+  color: var(--mc-white, #f4edf2);
+}
 .mc-chat-action:enabled:active { background: transparent; }
-/* Tap feedback: shrinks and gains an accent ring (no flashing white background). */
-.mc-chat-action { transition: transform .12s ease, box-shadow .12s ease, color .12s ease; }
-.mc-chat-action:enabled:active { transform: scale(.86); box-shadow: inset 0 0 0 2px rgb(calc(167 * var(--mc-tr, 1)) calc(139 * var(--mc-tg, 1)) calc(250 * var(--mc-tb, 1))); border-radius: 14px; }
+/* Tap feedback: shrinks and gains a soft plum ring */
+.mc-chat-action { transition: transform .12s ease, box-shadow .12s ease, color .12s ease, background-color .12s ease; }
+.mc-chat-action:enabled:active { transform: scale(.88); box-shadow: inset 0 0 0 2px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1))); border-radius: 12px; }
 /* Stopping: the button stays "pressed" (ring and accent color) until the reply really stops. */
-.mc-chat-action.mc-stopping:disabled { opacity: 1; transform: scale(.9); color: rgb(calc(167 * var(--mc-tr, 1)) calc(139 * var(--mc-tg, 1)) calc(250 * var(--mc-tb, 1))); box-shadow: inset 0 0 0 2px rgb(calc(167 * var(--mc-tr, 1)) calc(139 * var(--mc-tg, 1)) calc(250 * var(--mc-tb, 1))); border-radius: 14px; }
+.mc-chat-action.mc-stopping:disabled { opacity: 1; transform: scale(.9); color: rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1))); box-shadow: inset 0 0 0 2px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1))); border-radius: 12px; }
 .mc-chat-action:disabled { opacity: 0.35; }
-.mc-chat-action:focus-visible { outline: 2px solid rgb(calc(167 * var(--mc-tr, 1)) calc(139 * var(--mc-tg, 1)) calc(250 * var(--mc-tb, 1))); outline-offset: 2px; }
+.mc-chat-action:focus-visible { outline: 2px solid rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1))); outline-offset: 2px; }
 .mc-col {
   width: 100%;
   max-width: 760px;
@@ -125,7 +141,7 @@ select { caret-color: var(--mc-text, #e7e7ea); }
 input::placeholder,
 textarea::placeholder,
 ::placeholder { color: var(--mc-muted, #9a9aa3); opacity: 1; }
-::selection { background: rgb(calc(124 * var(--mc-tr, 1)) calc(58 * var(--mc-tg, 1)) calc(237 * var(--mc-tb, 1)) / 0.5); color: var(--mc-white, #ffffff); }
+::selection { background: rgb(calc(130 * var(--mc-tr, 1)) calc(34 * var(--mc-tg, 1)) calc(87 * var(--mc-tb, 1)) / 0.55); color: var(--mc-white, #ffffff); }
 
 @keyframes cursor-pulse {
   0%,
@@ -141,7 +157,7 @@ textarea::placeholder,
   width: 6px;
   height: 15px;
   margin-left: 2px;
-  background-color: rgb(calc(167 * var(--mc-tr, 1)) calc(139 * var(--mc-tg, 1)) calc(250 * var(--mc-tb, 1)));
+  background-color: rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)));
   animation: cursor-pulse 0.8s infinite;
   vertical-align: middle;
 }
@@ -196,7 +212,7 @@ textarea::placeholder,
 /* The height follows the text without measuring scrollHeight in JS (the Composer only measures when the browser lacks support). */
 .mc-composer-input { field-sizing: content; }
 /* Off-screen list rows skip layout/paint; the typical height avoids scrollbar jumps. */
-.mc-list-row { content-visibility: auto; contain-intrinsic-size: auto 76px; }
+.mc-list-row { content-visibility: auto; contain-intrinsic-size: auto 84px; }
 .mc-generation {
   display: flex;
   align-items: center;
@@ -232,11 +248,63 @@ textarea::placeholder,
   -webkit-backdrop-filter: none;
 }
 .mc-list-row {
-  /* every conversation is a glass bubble (glass.css), detached from the edges */
+  /* smoked-plum acrylic card detached from the edges */
   width: calc(100% - 20px);
   margin: 0 10px 10px;
-  border-radius: 28px;
-  transition: transform .15s ease;
+  border-radius: 20px;
+  transition: transform .15s ease, background-color .15s ease;
+}
+
+/* Desktop / PC 2-column layout (>= 960px): sidebar on the left + dedicated chat workspace */
+.mc-desktop-shell {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+.mc-desktop-sidebar {
+  width: 316px;
+  flex-shrink: 0;
+  position: relative;
+  height: 100%;
+  border-right: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .09);
+  background: rgb(calc(22 * var(--mc-tr, 1)) calc(13 * var(--mc-tg, 1)) calc(20 * var(--mc-tb, 1)) / .52);
+}
+.mc-desktop-main {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.mc-desktop-list {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  height: 100%;
+  width: 100%;
+  background: transparent;
+}
+.mc-desktop-chat {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  height: 100%;
+  width: 100%;
+  background: transparent;
+}
+.mc-desktop-header {
+  flex-shrink: 0;
+  padding: 12px 20px;
+  border-bottom: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .08);
+  background: rgb(calc(24 * var(--mc-tr, 1)) calc(15 * var(--mc-tg, 1)) calc(22 * var(--mc-tb, 1)) / .45);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+.mc-desktop-composer-wrap {
+  flex-shrink: 0;
+  padding: 10px 20px 16px;
 }
 .sheet-anim {
   border-top: 1px solid var(--mc-glass-edge);

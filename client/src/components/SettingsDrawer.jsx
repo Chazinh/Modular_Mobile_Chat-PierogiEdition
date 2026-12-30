@@ -1,7 +1,7 @@
 import { useConfirm } from './ConfirmProvider.jsx';
 import { tr, useLanguage, currentLanguage } from '../i18n.js';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronRight, ChevronLeft, Trash2, MessageSquarePlus, Upload, Check, Users, Camera, Copy, Cpu, UserRound, Pencil, FileText, Layers, SlidersHorizontal, History } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Trash2, MessageSquarePlus, Upload, Check, Users, Camera, Copy, Cpu, UserRound, Pencil, FileText, Layers, SlidersHorizontal, History, Sparkles, X } from 'lucide-react';
 import { api, publicPresets, mergeWithDefaults } from '../api.js';
 import { DEFAULT_PRESETS } from '../default-presets.js';
 import { notifyProviderCatalog } from '../provider-catalog.js';
@@ -47,6 +47,10 @@ export function isReasoningModel(preset) {
   if (!preset) return false;
   if (preset.id === 'mobile-local' || preset.id === 'generic' || preset.family === 'local') return false;
   return Boolean((Array.isArray(preset.efforts) && preset.efforts.length > 0) || (preset.thinking && preset.thinking !== 'none'));
+}
+
+export function showEffortSelector(preset) {
+  return Array.isArray(preset?.efforts) && preset.efforts.length > 1;
 }
 
 // Side drawer with the conversation settings.
@@ -219,43 +223,71 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
           <>
             <div className="mc-drawer-main-scroller min-h-0 flex-1 overflow-y-auto">
               <StairList className="min-h-full">
-                <div className="mc-bubble mx-[10px] mb-[10px] mt-1 flex items-center gap-3 rounded-[30px] py-3 pl-3 pr-[18px]">
+                {/* Bloco 1: Identidade */}
+                <div className="mc-bubble mc-drawer-group flex items-center gap-2.5 px-3 py-2.5">
                   <button onClick={() => fileRef.current?.click()} className="relative shrink-0" aria-label={tr("Trocar avatar")}>
                     <GlassAvatar name={chat.name} avatar={chat.avatar} />
                     <span className="mc-tile-mini absolute -bottom-1 -right-1">
-                      <Camera size={12} />
+                      <Camera size={11} />
                     </span>
                   </button>
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold">{chat.name}</p>
-                    <p className="text-xs text-textMuted">{tr("Avatar guardado neste aparelho e no servidor de origem")}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[14.5px] font-semibold">{chat.name}</p>
+                    <p className="truncate text-[11.5px] text-textMuted">{tr("Avatar guardado neste aparelho e no servidor de origem")}</p>
                   </div>
+                  <button type="button" onClick={close} aria-label={tr("Fechar")} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-textMuted hover:bg-white/5 hover:text-white">
+                    <X size={15} />
+                  </button>
                   <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && pickAvatar(e.target.files[0])} />
                 </div>
-                <Row lead={<Cpu size={20} />} label={tr("Modelo e esforço")} value={`${preset?.label || chat.routeId}${chat.effort ? ` · ${chat.effort}` : ''}`} onClick={() => setPage('model')} />
-                {isReasoningModel(preset) && preset?.thinkingCanDisable === true && (
-                  <div className="mc-bubble mx-[10px] mb-[10px] rounded-[26px] px-[18px] py-3.5">
-                    <button role="switch" aria-label={tr("Modo pensamento profundo")} aria-checked={thinkingOn} disabled={busy || thinkingSaving} onClick={async () => { setThinkingSaving(true); try { await save({ settings: { thinkingEnabled: !thinkingOn } }); } finally { setThinkingSaving(false); } }} className="flex w-full items-center justify-between gap-3 text-left disabled:opacity-50">
-                      <span><span className="block font-medium">{tr("Modo pensamento profundo")}</span><span className="block text-xs text-textMuted">{thinkingSaving ? tr("Salvando…") : thinkingOn ? tr("Ligado") : tr("Desligado")}{tr(" · nesta conversa")}</span></span>
+
+                {/* Bloco 2: Modelo e raciocínio */}
+                <div className="mc-bubble mc-drawer-group">
+                  <GroupRow lead={<Cpu size={16} />} label={tr("Modelo e esforço")} value={`${preset?.label || chat.routeId}${chat.effort ? ` · ${chat.effort}` : ''}`} valueAccent onClick={() => setPage('model')} />
+                  {isReasoningModel(preset) && preset?.thinkingCanDisable === true && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label={tr("Modo pensamento profundo")}
+                      aria-checked={thinkingOn}
+                      disabled={busy || thinkingSaving}
+                      onClick={async () => { setThinkingSaving(true); try { await save({ settings: { thinkingEnabled: !thinkingOn } }); } finally { setThinkingSaving(false); } }}
+                      className="mc-group-item disabled:opacity-50"
+                    >
+                      <span className="mc-tile"><Sparkles size={16} /></span>
+                      <span className="min-w-0 flex-1 leading-tight">
+                        <span className="block truncate text-[14px] font-medium">{tr("Modo pensamento profundo")}</span>
+                        <span className="mt-0.5 block truncate text-[12px] text-textMuted">{thinkingSaving ? tr("Salvando…") : thinkingOn ? tr("Ligado") : tr("Desligado")}{tr(" · nesta conversa")}</span>
+                      </span>
                       <Switch on={thinkingOn} />
                     </button>
-                    <p className="mt-2 text-xs text-textMuted">{tr("Vale na próxima resposta. O esforço escolhido fica guardado para quando você ligar novamente.")}</p>
-                  </div>
-                )}
-                {error && <p role="alert" className="mx-4 text-xs text-red-400">{tr(error)}</p>}
-                <Row lead={<UserRound size={20} />} label={tr("Persona")} value={chat.persona || '—'} onClick={() => setPersonaOpen(true)} />
-                <Row lead={<FileText size={20} />} label={tr("Personalização (.txt)")} value={chat.prompt?.trim() ? tr("definida") : tr("vazia")} onClick={() => setPage('prompt')} />
-                <Row lead={<Users size={20} />} label={tr("Elenco")} value={tr("conferir e corrigir")} onClick={onOpenCast} />
-                <Row lead={<Layers size={20} />} label={tr("Contexto")} value={tr("{0} pares (~{1} msgs)", [ctxPairs, ctxPairs * 2])} onClick={() => setPage('context')} />
-                <Row lead={<SlidersHorizontal size={20} />} label={tr("Estilo e limites (global)")} value={gs ? tr('{0}% falas · {1} car.', [gs.dialoguePct, Number(gs.botChars).toLocaleString(currentLanguage())]) : '—'} onClick={() => setPage('style')} />
-                <Row lead={<History size={20} />} label={tr("Histórico")} value={tr("{0} msgs", [chat.history?.length || 0])} onClick={() => setPage('history')} />
+                  )}
+                </div>
 
-                <AutoBubble className="mx-[10px] mb-[10px] rounded-[26px]">
-                  <SamplingInfo preset={preset} chat={chat} temp={temp} thinkingOn={thinkingOn} onTemp={changeTemp} />
-                </AutoBubble>
-                {error && <p className="mx-4 mt-3 text-sm text-red-400">{tr(error)}</p>}
-                <button onClick={handleCreate} className="mc-new-chat-button mc-bubble mc-glass-accent mx-[10px] mt-1 flex items-center justify-center gap-2 overflow-hidden rounded-full py-[18px] font-semibold">
-                  <MessageSquarePlus size={20} />{tr(" Novo Chat")}</button>
+                {/* Bloco 3: Narrativa e contexto */}
+                <div className="mc-bubble mc-drawer-group">
+                  <GroupRow lead={<UserRound size={16} />} label={tr("Persona")} value={chat.persona || '—'} onClick={() => setPersonaOpen(true)} />
+                  <GroupRow lead={<FileText size={16} />} label={tr("Personalização (.txt)")} value={chat.prompt?.trim() ? tr("definida") : tr("vazia")} onClick={() => setPage('prompt')} />
+                  <GroupRow lead={<Users size={16} />} label={tr("Elenco")} value={tr("conferir e corrigir")} onClick={onOpenCast} />
+                  <GroupRow lead={<Layers size={16} />} label={tr("Contexto")} value={tr("{0} pares (~{1} msgs)", [ctxPairs, ctxPairs * 2])} onClick={() => setPage('context')} />
+                </div>
+
+                {/* Bloco 4: Ajustes e registro */}
+                <div className="mc-bubble mc-drawer-group">
+                  <GroupRow lead={<SlidersHorizontal size={16} />} label={tr("Estilo e limites (global)")} value={gs ? tr('{0}% falas · {1} car.', [gs.dialoguePct, Number(gs.botChars).toLocaleString(currentLanguage())]) : '—'} onClick={() => setPage('style')} />
+                  <GroupRow lead={<History size={16} />} label={tr("Histórico")} value={tr("{0} msgs", [chat.history?.length || 0])} onClick={() => setPage('history')} />
+                  {preset?.sampling === 'temperature' && (
+                    <div className="border-t border-borderDark px-3.5 py-3">
+                      <SamplingInfo preset={preset} chat={chat} temp={temp} thinkingOn={thinkingOn} onTemp={changeTemp} />
+                    </div>
+                  )}
+                </div>
+
+                {error && <p role="alert" className="mb-2 rounded-2xl border border-red-400/25 bg-red-500/15 px-3 py-2 text-xs text-red-200">{tr(error)}</p>}
+
+                {/* Bloco 5: CTA principal */}
+                <button onClick={handleCreate} className="mc-new-chat-button mc-bubble mc-glass-accent flex h-[46px] items-center justify-center gap-2 overflow-hidden rounded-full text-[14.5px] font-semibold">
+                  <MessageSquarePlus size={18} />{tr(" Novo Chat")}</button>
                 {hostStatus && <div className="my-2">{hostStatus}</div>}
               </StairList>
             </div>
@@ -281,7 +313,7 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
         {page === 'prompt' && <PromptPage chat={chat} onBack={() => setPage(null)} onSaved={onSaved} onClosePage={() => setPage(null)} />}
         {page === 'context' && (
           <SubPage title={tr("Contexto enviado ao modelo")} onBack={() => { flushPairs(); setPage(null); }}>
-            <div className="mc-bubble mx-[10px] space-y-3 rounded-[26px] px-4 py-4 text-sm text-textMuted">
+            <div className="mc-bubble space-y-3 rounded-[26px] px-4 py-4 text-sm text-textMuted">
               <p>{tr("\n                A conversa inteira fica guardada no servidor de origem (PC ou aparelho). A cada resposta o modelo recebe: regras, personalização, persona, cena atual, quem sabe o quê, threads, até 8 memórias relevantes e os últimos ")}<b className="text-white">{ctxPairs}</b>{tr(" pares completos (~{0} msgs).\n              ", [ctxPairs * 2])}</p>
               <label className="block">
                 <span className="mb-1 flex justify-between">
@@ -291,7 +323,7 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
                 <input
                   type="range" min="8" max="50" step="1" value={ctxPairs}
                   onChange={(e) => changePairs(e.target.value)}
-                  className="w-full accent-[#7c3aed]"
+                  className="w-full accent-accentPurple"
                 />
               </label>
               <label className="flex items-center justify-between gap-3 rounded-[20px] bg-composer px-3.5 py-3 text-white">
@@ -314,7 +346,7 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
         )}
         {page === 'history' && (
           <SubPage title={tr("Histórico")} onBack={() => setPage(null)}>
-            <div className="mc-bubble mx-[10px] space-y-2 rounded-[26px] px-4 py-3.5 text-sm text-textMuted">
+            <div className="mc-bubble space-y-2 rounded-[26px] px-4 py-3.5 text-sm text-textMuted">
               <p>{chat.history?.length || 0}{tr(" mensagens no caminho ativo, salvas no servidor de origem (PC ou aparelho) e em cache neste aparelho.")}</p>
               <p>{tr("Apagar e excluir vão para a lixeira por 30 dias (configurações do app → Lixeira).")}</p>
             </div>
@@ -369,10 +401,21 @@ function ModelPage({ chat, presets, error, onBack, onPick }) {
   });
   const savedThinking = chat.thinkingEnabled ?? chat.settings?.thinkingEnabled !== false;
   const [sel, setSel] = useState({ presetId: chat.presetId, routeId: chat.routeId, effort: chat.effort, thinkingEnabled: savedThinking });
+  const [saving, setSaving] = useState(false);
   const cur = list.find((p) => p.id === sel.presetId);
   const curCanDisable = isReasoningModel(cur) && cur?.thinkingCanDisable === true;
   const dirty = sel.presetId !== chat.presetId || sel.routeId !== chat.routeId || sel.effort !== chat.effort || (curCanDisable && sel.thinkingEnabled !== savedThinking);
   const selectedPatch = () => ({ presetId: sel.presetId, routeId: sel.routeId, effort: sel.effort, ...(curCanDisable ? { settings: { thinkingEnabled: sel.thinkingEnabled } } : {}) });
+
+  async function submitPick() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onPick(selectedPatch());
+    } finally {
+      setSaving(false);
+    }
+  }
 
   function choosePreset(p) {
     const route = (p.groupRoute && p.routes.find((r) => r.id === p.groupRoute))
@@ -393,22 +436,40 @@ function ModelPage({ chat, presets, error, onBack, onPick }) {
     <SubPage
       title={tr("Modelo e esforço")}
       onBack={onBack}
-      action={<button onClick={() => onPick(selectedPatch())} className="px-3 py-1 font-semibold text-accentPurpleLight">{tr("Salvar")}</button>}
-      footer={dirty ? <button onClick={() => onPick(selectedPatch())} className="mc-bubble mc-glass-accent w-full rounded-full px-4 py-3.5 font-semibold">{tr("Usar ")}{cur?.label}</button> : null}
+      action={
+        <button
+          type="button"
+          disabled={saving}
+          onClick={submitPick}
+          className="rounded-full bg-accentPurpleLight/15 px-3 py-1 text-[13px] font-semibold text-accentPurpleLight disabled:opacity-50"
+        >
+          {saving ? tr("Salvando…") : tr("Salvar")}
+        </button>
+      }
+      footer={(dirty || error) ? (
+        <div className="space-y-2">
+          {error && <p role="alert" className="rounded-2xl border border-red-400/25 bg-red-500/15 px-3 py-2 text-xs text-red-200">{tr(error)}</p>}
+          {dirty && (
+            <button type="button" disabled={saving} onClick={submitPick} className="mc-bubble mc-glass-accent w-full rounded-full px-4 py-3 font-semibold disabled:opacity-50">
+              {saving ? tr("Salvando…") : `${tr("Usar ")}${cur?.label || ''}`}
+            </button>
+          )}
+        </div>
+      ) : null}
     >
       {list.length === 0 && <p className="px-5 text-sm text-textMuted">{tr("Carregando presets do servidor ativo…")}</p>}
-      <p className="mc-bubble mx-[10px] mb-[10px] rounded-[22px] px-4 py-2.5 text-xs text-textMuted">{tr("Em uso: ")}{(list.find(p => p.id === chat.presetId) || list.find(p => p.groupRoute && p.groupRoute === chat.routeId) || list.find(p => p.routes?.some(r => r.id === chat.routeId)))?.label || chat.routeId}{tr(". Selecione abaixo e salve para aplicar às próximas respostas.")}</p>
+      <p className="mc-bubble mb-[10px] rounded-[22px] px-4 py-2.5 text-xs text-textMuted">{tr("Em uso: ")}{(list.find(p => p.id === chat.presetId) || list.find(p => p.groupRoute && p.groupRoute === chat.routeId) || list.find(p => p.routes?.some(r => r.id === chat.routeId)))?.label || chat.routeId}{tr(". Selecione abaixo e salve para aplicar às próximas respostas.")}</p>
       {error && <p role="alert" className="mx-5 mb-3 text-sm text-red-400">{tr(error)}</p>}
       {list.map((p) => {
         const usable = p.available !== false && p.routes.length > 0;
         return (
           <React.Fragment key={p.id}>
-            <div className={`mc-bubble mx-[10px] mb-[10px] rounded-[26px] ${sel.presetId === p.id ? 'mc-selected' : ''}`}>
+            <div className={`mc-bubble mb-[10px] rounded-[22px] ${sel.presetId === p.id ? 'mc-selected' : ''}`}>
               <button disabled={!usable} onClick={() => choosePreset(p)} className="flex w-full items-center justify-between px-4 py-3 text-left disabled:opacity-50">
                 <span>
                   <span className="block font-medium">{p.label}</span>
                   <span className="block text-xs text-textMuted">
-                    {usable ? `${p.efforts.length ? tr("esforço padrão: {0}", [p.defaultEffort]) : tr("sem controle de esforço")} · ${tr(thinkingText(p))}${p.thinkingDefault === false ? tr(" (começa desligado)") : ''}` : tr('rota não exposta pelos provedores')}
+                    {usable ? `${p.efforts.length > 1 ? tr("esforço padrão: {0}", [p.defaultEffort]) : p.efforts.length === 1 ? tr("esforço {0}", [p.defaultEffort]) : tr("sem controle de esforço")} · ${tr(thinkingText(p))}${p.thinkingDefault === false ? tr(" (começa desligado)") : ''}` : tr('rota não exposta pelos provedores')}
                   </span>
                 </span>
                 {sel.presetId === p.id && <Check size={18} className="text-accentPurpleLight" />}
@@ -416,13 +477,13 @@ function ModelPage({ chat, presets, error, onBack, onPick }) {
               {sel.presetId === p.id && (
                 <div className="border-t border-borderDark px-4 pb-3 pt-2">
                   {isReasoningModel(p) && p.thinkingCanDisable === true ? (
-                    <button role="switch" aria-label={tr("Modo pensamento profundo")} aria-checked={sel.thinkingEnabled} onClick={() => setSel(s => ({ ...s, thinkingEnabled: !s.thinkingEnabled }))} className="mb-3 flex w-full items-center justify-between gap-3 rounded-full bg-composer px-3.5 py-2 text-left">
+                    <button role="switch" aria-label={tr("Modo pensamento profundo")} aria-checked={sel.thinkingEnabled} onClick={() => setSel(s => ({ ...s, thinkingEnabled: !s.thinkingEnabled }))} className={`${showEffortSelector(p) ? 'mb-3 ' : ''}flex w-full items-center justify-between gap-3 rounded-full bg-composer px-3.5 py-2 text-left`}>
                       <span>{tr("Modo pensamento profundo")}</span><Switch on={sel.thinkingEnabled} />
                     </button>
                   ) : isReasoningModel(p) ? (
-                    <p className="mb-3 text-xs text-textMuted">{p.thinking === 'none' ? tr("Esta rota usa o menor pensamento disponível e não permite desligá-lo.") : tr("Pensamento sempre ativo neste modelo.")}</p>
+                    <p className={`${showEffortSelector(p) ? 'mb-3 ' : ''}text-xs text-textMuted`}>{p.thinking === 'none' ? tr("Esta rota usa o menor pensamento disponível e não permite desligá-lo.") : tr("Pensamento sempre ativo neste modelo.")}</p>
                   ) : null}
-                  {p.efforts.length > 0 && (
+                  {showEffortSelector(p) && (
                     <>
                       <p className="mb-1 mt-1 text-xs text-textMuted">{curCanDisable && !sel.thinkingEnabled ? tr("Esforço guardado para quando o pensamento estiver ligado") : tr("Nível de esforço")}</p>
                       <div className="flex flex-wrap gap-2">
@@ -468,113 +529,12 @@ function ModelPage({ chat, presets, error, onBack, onPick }) {
                 </div>
               )}
             </div>
-            {p.id === 'gemini-helium' && <AntigravityCliConfig />}
             {p.id === 'gemma-4' && <RemoteColabConfig />}
           </React.Fragment>
         );
       })}
-      {!list.some((p) => p.id === 'gemini-helium') && <AntigravityCliConfig />}
       {!list.some((p) => p.id === 'gemma-4') && <RemoteColabConfig />}
     </SubPage>
-  );
-}
-
-function AntigravityCliConfig() {
-  useLanguage();
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [loggingIn, setLoggingIn] = useState(false);
-  const [status, setStatus] = useState(null);
-  const [message, setMessage] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-
-  async function refreshStatus() {
-    setLoading(true);
-    setErrorMsg('');
-    try {
-      const res = await api.antigravityStatus();
-      setStatus(res);
-      if (res?.authenticated) notifyProviderCatalog();
-    } catch (e) {
-      setErrorMsg(e?.message || tr('Não foi possível consultar o Antigravity CLI.'));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (!open || status !== null) return;
-    refreshStatus();
-  }, [open, status]);
-
-  async function startLogin() {
-    setLoggingIn(true);
-    setErrorMsg('');
-    setMessage('');
-    try {
-      const res = await api.antigravityLogin();
-      setMessage(res?.message || tr('Login iniciado no navegador do PC.'));
-      await refreshStatus();
-    } catch (e) {
-      setErrorMsg(e?.message || tr('Não foi possível iniciar o login no Antigravity CLI.'));
-    } finally {
-      setLoggingIn(false);
-    }
-  }
-
-  return (
-    <div className="mc-bubble mx-[10px] mb-[10px] rounded-[22px]">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-medium text-accentPurpleLight"
-      >
-        <span>{tr('Conexão Antigravity CLI (Helium)')}</span>
-        <ChevronRight size={15} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
-      </button>
-      {open && (
-        <div className="space-y-2.5 border-t border-borderDark px-4 pb-3.5 pt-2.5 text-xs">
-          {loading && !status && <p className="text-textMuted">{tr('Carregando…')}</p>}
-          {status && (
-            <p role="status" className={status.authenticated ? 'text-emerald-400' : 'text-amber-300'}>
-              {!status.available
-                ? tr('Antigravity CLI (agy) não encontrado no servidor do PC.')
-                : status.authenticated
-                  ? tr('Conectado via CLI (agy{0})', [status.version ? ` ${status.version}` : ''])
-                  : status.loginInProgress
-                    ? tr('Aguardando confirmação do login Google no navegador do PC…')
-                    : tr('CLI pronto, mas falta conectar sua conta Google no PC.')}
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              disabled={loading || loggingIn}
-              onClick={refreshStatus}
-              className="rounded-full bg-composer px-3.5 py-1.5 font-medium text-white disabled:opacity-40"
-            >
-              {loading ? tr('Atualizando…') : tr('Atualizar status')}
-            </button>
-            <button
-              type="button"
-              disabled={loggingIn || (status && !status.available)}
-              onClick={startLogin}
-              className="mc-bubble mc-glass-accent rounded-full px-4 py-1.5 font-semibold text-white disabled:opacity-40"
-            >
-              {loggingIn ? tr('Abrindo login…') : tr('Conectar conta Google (CLI)')}
-            </button>
-          </div>
-          {status?.authUrl && (
-            <p className="break-all text-[11px] text-textMuted">{status.authUrl}</p>
-          )}
-          {message && <p role="status" className="text-emerald-400">{tr(message)}</p>}
-          {(errorMsg || status?.error) && (
-            <p role="alert" className="text-red-400">{tr(errorMsg || status?.error)}</p>
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -667,7 +627,7 @@ function RemoteColabConfig() {
   }
 
   return (
-    <div className="mc-bubble mx-[10px] mb-[10px] rounded-[22px]">
+    <div className="mc-bubble mb-[10px] rounded-[22px]">
       <button
         type="button"
         aria-expanded={open}
@@ -762,17 +722,32 @@ function RemoteColabConfig() {
   );
 }
 
-// Glass bubble with the icon in a glass drop; label on top and the current value below (no line wrap).
+// Compact grouped item inside a smoked-plum acrylic drawer block (1px hairline dividers, 32px clean icon).
+export function GroupRow({ lead, label, value, valueAccent = false, onClick }) {
+  useLanguage();
+  return (
+    <button type="button" onClick={onClick} className="mc-group-item">
+      <span className="mc-tile">{lead}</span>
+      <span className="min-w-0 flex-1 leading-tight">
+        <span className="block truncate text-[14px] font-medium">{label}</span>
+        {value && <span className={`mt-0.5 block truncate text-[12px] ${valueAccent ? 'text-accentPurpleLight' : 'text-textMuted'}`}>{value}</span>}
+      </span>
+      <ChevronRight size={16} className="shrink-0 text-textMuted" />
+    </button>
+  );
+}
+
+// Standalone glass row (kept for compatibility with callers outside grouped blocks).
 export function Row({ lead, label, value, onClick }) {
   useLanguage();
   return (
-    <button onClick={onClick} className="mc-row">
+    <button type="button" onClick={onClick} className="mc-row">
       <span className="mc-tile">{lead}</span>
       <span className="min-w-0 flex-1 leading-tight">
-        <span className="block truncate text-[15.5px]">{label}</span>
-        {value && <span className="mt-0.5 block truncate text-[12.5px] text-textMuted">{value}</span>}
+        <span className="block truncate text-[14.5px] font-medium">{label}</span>
+        {value && <span className="mt-0.5 block truncate text-[12px] text-textMuted">{value}</span>}
       </span>
-      <ChevronRight size={18} className="shrink-0 text-textMuted" />
+      <ChevronRight size={16} className="shrink-0 text-textMuted" />
     </button>
   );
 }
@@ -842,7 +817,7 @@ function SamplingInfo({ preset, chat, temp, thinkingOn, onTemp }) {
             <span className="font-medium">{tr("Temperatura")}</span>
             <span className="rounded-full bg-composer px-2.5 py-0.5 font-mono text-sm text-accentPurpleLight">{Number(temp).toLocaleString(currentLanguage(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
           </div>
-          <input type="range" min="0" max="2" step="0.05" value={temp} onChange={(e) => onTemp(Number(e.target.value))} className="w-full accent-[#7c3aed]" aria-label={tr("Temperatura")} />
+          <input type="range" min="0" max="2" step="0.05" value={temp} onChange={(e) => onTemp(Number(e.target.value))} className="w-full accent-accentPurple" aria-label={tr("Temperatura")} />
         </div>
       ) : (
         <p className="mt-2 text-xs leading-relaxed text-textMuted">{tr("\n          Este preset usa a amostragem padrão da rota; a temperatura anterior\n          ")}{chat.temperature != null ? ` (${Number(chat.temperature).toFixed(2)})` : ''}{tr(" fica guardada, mas não é enviada.\n        ")}</p>
@@ -851,12 +826,12 @@ function SamplingInfo({ preset, chat, temp, thinkingOn, onTemp }) {
   );
 }
 
-// Glass avatar: photo with a glass rim, or the initial in a translucent tile (no colorful gradient).
+// Glass avatar: photo with a glass rim, or the initial in a plum-tinted tile.
 function GlassAvatar({ name, avatar }) {
   useLanguage();
-  if (avatar) return <Avatar name={name} avatar={avatar} size={56} />;
+  if (avatar) return <Avatar name={name} avatar={avatar} size={46} />;
   const initial = [...(name || '?').trim()][0]?.toUpperCase() || '?';
-  return <span className="mc-tile mc-tile-lg text-[22px] font-semibold">{initial}</span>;
+  return <span className="mc-tile mc-tile-lg text-[18px] font-semibold">{initial}</span>;
 }
 
 export function SubPage({ title, onBack, children, action, footer }) {
@@ -864,10 +839,10 @@ export function SubPage({ title, onBack, children, action, footer }) {
   return (
     <div className="mc-drawer-main-scroller min-h-0 flex-1 overflow-y-auto">
       <StairList className="min-h-full">
-        <div className="sticky top-0 z-20 px-[10px] pb-[10px] pt-1">
-          <div className="mc-bubble flex h-11 items-center gap-2 rounded-full px-3">
-            <button onClick={onBack} className="p-1" aria-label={tr("Voltar")}><ChevronLeft size={22} /></button>
-            <h2 className="flex-1 truncate text-[15px] font-semibold">{title}</h2>
+        <div className="sticky top-0 z-20 pb-2.5 pt-0.5">
+          <div className="mc-bubble flex h-11 items-center gap-2 rounded-full px-2.5">
+            <button type="button" onClick={onBack} className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/5" aria-label={tr("Voltar")}><ChevronLeft size={20} /></button>
+            <h2 className="flex-1 truncate text-[14.5px] font-semibold">{title}</h2>
             {action}
           </div>
         </div>
@@ -881,9 +856,15 @@ export function SubPage({ title, onBack, children, action, footer }) {
 function TextPage({ title, initial, placeholder, onBack, onSave }) {
   useLanguage();
   const [v, setV] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  async function submit() {
+    if (saving) return;
+    setSaving(true);
+    try { await onSave(v); } finally { setSaving(false); }
+  }
   return (
-    <SubPage title={title} onBack={onBack} action={<button onClick={() => onSave(v)} className="px-3 py-1 font-semibold text-accentPurpleLight">{tr("Salvar")}</button>}>
-      <div className="mc-bubble mx-[10px] rounded-[30px] p-2">
+    <SubPage title={title} onBack={onBack} action={<button type="button" disabled={saving} onClick={submit} className="rounded-full bg-accentPurpleLight/15 px-3 py-1 text-[13px] font-semibold text-accentPurpleLight disabled:opacity-50">{saving ? tr("Salvando…") : tr("Salvar")}</button>}>
+      <div className="mc-bubble rounded-[22px] p-2">
         <input
           autoFocus
           value={v}
@@ -905,10 +886,13 @@ function PromptPage({ chat, onBack, onSaved, onClosePage }) {
   const [v, setV] = useState(chat.prompt || '');
   const [conflict, setConflict] = useState(null);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const fileRef = useRef(null);
 
   async function submit(force = false) {
+    if (saving) return;
     setError('');
+    setSaving(true);
     try {
       const updated = await api.updateChat(chat.id, { prompt: v, baseCharacterRev: force ? undefined : chat.characterRev });
       onSaved(updated);
@@ -916,13 +900,19 @@ function PromptPage({ chat, onBack, onSaved, onClosePage }) {
     } catch (e) {
       if (e.code === 'CHARACTER_CONFLICT') setConflict(e.data.current);
       else setError(e.message);
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
-    <SubPage title={tr("Personalização")} onBack={onBack} action={<button onClick={() => submit(false)} className="px-3 py-1 font-semibold text-accentPurpleLight">{tr("Salvar")}</button>}>
-      {error && <p role="alert" className="mx-4 mb-3 text-sm text-red-300">{tr(error)}</p>}
-      <div className="mc-bubble mx-[10px] mb-2 flex h-full flex-col rounded-[26px] px-3 pb-3 pt-3">
+    <SubPage
+      title={tr("Personalização")}
+      onBack={onBack}
+      action={<button type="button" disabled={saving} onClick={() => submit(false)} className="rounded-full bg-accentPurpleLight/15 px-3 py-1 text-[13px] font-semibold text-accentPurpleLight disabled:opacity-50">{saving ? tr("Salvando…") : tr("Salvar")}</button>}
+    >
+      {error && <p role="alert" className="mb-2.5 rounded-2xl border border-red-400/25 bg-red-500/15 px-3 py-2 text-xs text-red-200">{tr(error)}</p>}
+      <div className="mc-bubble mb-2 flex h-full flex-col rounded-[22px] px-3 pb-3 pt-3">
         <p className="mb-2 text-xs text-textMuted">{tr("\n          Características, regras de mundo e personalidade. A ficha fica criptografada no servidor de origem (PC ou aparelho). Para editá-la por fora, importe um arquivo .txt; cada alteração cria uma nova revisão.\n        ")}</p>
         {conflict && (
           <div className="mb-2 rounded-xl bg-yellow-500/10 p-3 text-sm text-yellow-200">{tr("\n            O texto foi alterado em outro lugar (revisão ")}{conflict.characterRev}).

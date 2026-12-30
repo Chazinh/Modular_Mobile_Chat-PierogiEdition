@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 /// Version of the preset definitions; every generation records it.
-pub const PRESET_VERSION: u32 = 14;
+pub const PRESET_VERSION: u32 = 15;
 // Keep historical request contracts for existing chats, but do not offer these narrative models.
 const HIDDEN_NARRATIVE_PRESETS: &[&str] = &[
     "minimax-m31",

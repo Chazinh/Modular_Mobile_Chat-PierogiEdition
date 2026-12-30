@@ -3,8 +3,17 @@ import { tr, useLanguage } from '../i18n.js';
 import ChoiceField from './ChoiceField.jsx';
 import React, { useEffect, useState } from 'react';
 import { Trash2, Lock, Globe, Plus, RefreshCw, Cpu, Pin, FileText } from 'lucide-react';
-import { api } from '../api.js';
+import { api, config } from '../api.js';
 import { Screen, Sheet } from './Sheet.jsx';
+
+// Only warn about a missing local mobile memory model when the active host really IS the
+// embedded Android host (`local`) and memory is not delegated/deferred to the PC.
+export function shouldShowLocalMemoryWarning({ hostKind, local }) {
+  if (hostKind !== 'local') return false;
+  if (!local?.chat || local.chat.ok) return false;
+  if (local.memoryPolicy?.mode === 'deferred' || local.activated === false) return false;
+  return true;
+}
 
 const TABS = [['scene', 'Cena e dias'], ['memories', 'Memórias'], ['story', 'Relações e threads'], ['state', 'Processamento']];
 const KIND = { CHARACTER_FACT: 'personagem', USER_FACT: 'usuário', RELATIONSHIP: 'relação', EVENT: 'evento', SECRET: 'segredo', PROMISE: 'promessa', PREFERENCE: 'preferência', WORLD_FACT: 'mundo', OBJECT: 'objeto', LOCATION: 'local', OPEN_THREAD: 'thread' };
@@ -36,7 +45,7 @@ export default function MemoryScreen({ chatId, onClose }) {
   }, [chatId]);
 
   const local = data?.local;
-  const degraded = local?.chat && !local.chat.ok;
+  const degraded = shouldShowLocalMemoryWarning({ hostKind: config.kind, local });
 
   return (
     <Screen
@@ -101,7 +110,7 @@ function Scene({ data, chatId }) {
           {(day.blocks || []).map(block => (
             <div key={`${block.sourceId}:${block.start}`} className="border-t border-borderDark pt-2">
               <span className="text-xs text-textMuted">{tr("Turno ")}{block.seq} · {block.role === 'user' ? tr("mensagem enviada") : tr("resposta")}</span>
-              <button className="ml-3 text-xs text-accentLight" onClick={async () => {
+              <button className="ml-3 text-xs text-accentPurpleLight" onClick={async () => {
                 const original = await api.source(chatId, block.interactionId);
                 const text = original.sources?.find(s => s.id === block.sourceId)?.text;
                 setSource({ ...original, text: text == null ? 'A fonte mudou; atualize a memória para consultar o trecho atual.' : text.slice(block.start, block.end), block });
@@ -210,7 +219,7 @@ function State({ chatId, data, onChanged }) {
         <Line k={tr("Pendentes")} v={String((j.pending || 0) + (j.running || 0))} />
         <Line k={tr("Falharam")} v={String(j.failed || 0)} />
         <Line k={tr("Concluídos")} v={String(j.done || 0)} />
-        <Line k={tr("Modelo de memória (GPU sob demanda)")} v={l.chat?.ok ? (l.chat.model || tr("Disponível")) : tr("indisponível")} />
+        <Line k={tr("Modelo de memória (GPU sob demanda)")} v={l.chat?.ok ? (l.chat.model || tr("Disponível")) : config.kind !== 'local' ? tr("gerenciado pelo PC") : tr("indisponível")} />
         <Line k={tr("Embeddings (CPU)")} v={l.embed?.ok ? (l.embed.model || tr("Disponível")) : tr("indisponível")} />
       </div>
       {(j.failed || 0) > 0 && (

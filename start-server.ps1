@@ -460,6 +460,13 @@ if ($Upstream) { $env:MC_UPSTREAM_URL = $Upstream.TrimEnd('/') }
 $env:MC_LOCAL_MODELS_ENABLED = if ($LocalModels -or -not $Sandbox) { '1' } else { '0' }
 $env:LOCAL_CHAT_PORT = if ($Sandbox) { '20581' } else { '20481' }
 $env:LOCAL_EMBED_PORT = if ($Sandbox) { '20582' } else { '20482' }
+foreach ($modelEnv in @('LOCAL_CHAT_MODEL', 'LOCAL_EMBED_MODEL', 'LLAMA_SERVER')) {
+  $val = [Environment]::GetEnvironmentVariable($modelEnv, 'Process')
+  if ($val -and -not (Test-Path -LiteralPath $val -PathType Leaf)) {
+    Write-Warning "Variavel $modelEnv apontava para arquivo ausente ($val); limpando para usar deteccao automatica."
+    Remove-Item -LiteralPath "Env:$modelEnv" -ErrorAction SilentlyContinue
+  }
+}
 Remove-Item Env:MC_TEST_LOCAL_URL -ErrorAction SilentlyContinue
 
 Write-Host "ModularChat on port $Port. Vault: $vault"

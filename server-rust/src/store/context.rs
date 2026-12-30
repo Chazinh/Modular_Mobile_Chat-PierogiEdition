@@ -435,6 +435,41 @@ impl Database {
                 for r in self.rows(&format!("{owners} SELECT * FROM owners WHERE kind='memory' AND lower(coalesce(subject,'')||' '||text) LIKE ?5 LIMIT 256"),&[json!(ids),json!(c),json!(start),json!(before),json!(format!("%{entity}%"))])?{metadata.entry(format!("memory:{}",s(&r,"owner_id"))).or_insert(r);}
             }
         }
+        // Ambient active-scene NPCs (passed separately from `entityKeys` so rare-anchor detection
+        // stays intact) seed high-importance memories when the user writes a brief contextual reply.
+        let direct_entity_keys: HashSet<String> = entities
+            .iter()
+            .filter_map(Value::as_str)
+            .map(rules::key)
+            .filter(|k| !k.is_empty())
+            .collect();
+        let mut scene_entities = Vec::<String>::new();
+        let mut seen_scene_ent = HashSet::new();
+        for se in p["sceneEntities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let k = rules::key(se);
+            if k.len() >= 2 && !direct_entity_keys.contains(&k) && seen_scene_ent.insert(k.clone())
+            {
+                scene_entities.push(k);
+                if scene_entities.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        for se in &scene_entities {
+            for r in self.rows(
+                &format!("{owners} SELECT * FROM owners WHERE kind='memory' AND lower(coalesce(subject,'')||' '||text) LIKE ?5 ORDER BY importance DESC, seq DESC LIMIT 32"),
+                &[json!(ids), json!(c), json!(start), json!(before), json!(format!("%{se}%"))],
+            )? {
+                metadata
+                    .entry(format!("memory:{}", s(&r, "owner_id")))
+                    .or_insert(r);
+            }
+        }
         let mut anchor_by_key: HashMap<String, (String, f64)> = HashMap::new();
         let mut synthetic_memories: Vec<Value> = Vec::new();
         if eligible.seq.len() >= 8 && !explicit_entities && !content_qt.is_empty() {
@@ -619,11 +654,16 @@ impl Database {
                 .unwrap_or(&0.0);
             let sem = lex.max(if dense >= 0.4 { dense } else { 0.0 });
             let text = format!("{} {}", s(r, "subject"), s(r, "text"));
+            let text_key = rules::key(&text);
             let ent = if entities
                 .iter()
-                .any(|e| e.as_str().is_some_and(|e| rules::key(&text).contains(e)))
+                .any(|e| e.as_str().is_some_and(|e| text_key.contains(e)))
             {
                 1.0
+            } else if kind == "memory"
+                && scene_entities.iter().any(|e| text_key.contains(e.as_str()))
+            {
+                0.45
             } else {
                 0.0
             };
@@ -639,6 +679,8 @@ impl Database {
                     r["importance"].as_f64().unwrap_or(0.5),
                     eligible.max_seq - n(r, "seq"),
                 )
+            } else if kind == "episode" {
+                (0.7 * sem + 0.3 * overlap + 0.12 * ent).min(1.0)
             } else {
                 0.7 * sem + 0.3 * overlap
             };

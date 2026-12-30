@@ -5,6 +5,9 @@ client/node_modules/
 # Compiled server executables, libraries & build artifacts (Rust / C++ / Native)
 target/
 server-rust/target/
+launcher-rust/target/
+installer-rust/target/
+dist-windows/
 server/
 bin/
 modularchat-server
@@ -65,6 +68,7 @@ modularchat.db*
 
 # Personal configuration, secrets, tokens & catalogs
 providers.json
+remote-llm.json
 route-validation.json
 jwt-secret
 model-catalog*.json

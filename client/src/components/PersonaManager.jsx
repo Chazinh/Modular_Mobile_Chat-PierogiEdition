@@ -12,6 +12,7 @@ export default function PersonaManager({ chat, onClose, onChosen }) {
   const [list, setList] = useState(null);
   const [edit, setEdit] = useState(null);
   const [error, setError] = useState('');
+  const [choosingId, setChoosingId] = useState(null);
 
   async function reload() {
     try {
@@ -27,12 +28,16 @@ export default function PersonaManager({ chat, onClose, onChosen }) {
   const activeId = chat?.settings?.personaId;
 
   async function choose(p) {
-    if (!chat) return;
+    if (!chat || choosingId) return;
+    setChoosingId(p.id);
+    setError('');
     try {
       const updated = await api.updateChat(chat.id, { personaId: p.id });
       onChosen?.(updated);
     } catch (e) {
       setError(e.message);
+    } finally {
+      setChoosingId(null);
     }
   }
 
@@ -56,7 +61,7 @@ export default function PersonaManager({ chat, onClose, onChosen }) {
         {error && <p className="text-sm text-red-300">{tr(error)}</p>}
         {list?.map((p) => (
           <div key={p.id} className={`mc-bubble flex items-start gap-3 rounded-[28px] p-3 ${activeId === p.id ? 'mc-selected' : ''}`}>
-            <button onClick={() => choose(p)} className="flex min-w-0 flex-1 items-start gap-3 text-left" disabled={!chat}>
+            <button onClick={() => choose(p)} className="flex min-w-0 flex-1 items-start gap-3 text-left disabled:opacity-60" disabled={!chat || !!choosingId}>
               <Avatar name={p.name} avatar={p.avatar} size={48} round />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
@@ -95,25 +100,39 @@ function EditPersona({ p, onClose, onSaved, onError }) {
   const [description, setDescription] = useState(p.description || '');
   const [avatar, setAvatar] = useState(p.avatar || null);
   const [isDefault, setIsDefault] = useState(!!p.isDefault);
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState('');
   const fileRef = useRef(null);
 
   async function save() {
+    if (saving || !name.trim()) return;
+    setSaving(true);
+    setLocalError('');
     try {
       const body = { name, description, avatar, isDefault };
       if (p.id) await api.updatePersona(p.id, body);
       else await api.createPersona(body);
       onSaved();
     } catch (e) {
+      setLocalError(e.message);
       onError(e.message);
+    } finally {
+      setSaving(false);
     }
   }
   async function remove() {
+    if (saving) return;
     if (!await confirm(tr("Apagar o perfil \"{0}\"? Conversas que o usam mantêm o nome e a descrição atuais.", [p.name]))) return;
+    setSaving(true);
+    setLocalError('');
     try {
       await api.deletePersona(p.id);
       onSaved();
     } catch (e) {
+      setLocalError(e.message);
       onError(e.message);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -134,9 +153,10 @@ function EditPersona({ p, onClose, onSaved, onError }) {
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />{tr(" Padrão para chats novos\n        ")}</label>
-        <button onClick={save} disabled={!name.trim()} className="mc-bubble mc-glass-accent w-full rounded-full py-3.5 font-semibold text-white disabled:opacity-40">{tr("\n          Salvar\n        ")}</button>
+        {localError && <p role="alert" className="rounded-xl bg-red-500/15 px-3 py-2 text-xs text-red-200">{tr(localError)}</p>}
+        <button onClick={save} disabled={saving || !name.trim()} className="mc-bubble mc-glass-accent w-full rounded-full py-3.5 font-semibold text-white disabled:opacity-40">{saving ? tr("Salvando…") : tr("Salvar")}</button>
         {p.id && (
-          <button onClick={remove} className="flex w-full items-center justify-center gap-2 rounded-full bg-red-500/15 py-3 text-sm text-red-300">
+          <button onClick={remove} disabled={saving} className="flex w-full items-center justify-center gap-2 rounded-full bg-red-500/15 py-3 text-sm text-red-300 disabled:opacity-40">
             <Trash2 size={16} />{tr(" Apagar perfil\n          ")}</button>
         )}
       </div>

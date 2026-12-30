@@ -67,6 +67,21 @@ export function createLocalHost({ native, available, plugin, fetch: send }) {
     activate: signal => transition('activate', signal),
     standby: signal => transition('standby', signal),
     status: signal => request('status', 'GET', { signal }),
+    async syncSessionState(state) {
+      if (!supported() || typeof plugin?.updateSessionState !== 'function') return null;
+      try {
+        return await plugin.updateSessionState({
+          kind: state?.kind === 'pc' ? 'pc' : 'local',
+          server: state?.kind === 'pc' && typeof state?.server === 'string' ? state.server : '',
+          generating: !!state?.generating,
+        });
+      } catch { return null; }
+    },
+    async backgroundState() {
+      if (!supported() || typeof plugin?.backgroundState !== 'function') return null;
+      try { return await plugin.backgroundState(); }
+      catch { return null; }
+    },
   };
 }
 

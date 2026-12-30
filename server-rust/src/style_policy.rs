@@ -371,6 +371,82 @@ pub fn instruction_settings(before: &Value, pct: f64, settings: &Value) -> Strin
     out
 }
 
+pub fn ceiling_edit_instruction(
+    raw_before: &Value,
+    hard_ceiling: usize,
+    pct: f64,
+    settings: &Value,
+) -> String {
+    let size = rules::reply_size(settings);
+    let (min_chars, stretch_chars, _) = rules::reply_bounds(settings);
+    let raw_chars = raw_before["characters"]
+        .as_u64()
+        .unwrap_or(hard_ceiling as u64);
+    let margin = if min_chars > 0 {
+        format!(
+            "A margem estipulada pelo usuário é de {min_chars} a {stretch_chars} unidades UTF-16 (alvo em torno de {size}, estritamente abaixo do teto de {hard_ceiling})."
+        )
+    } else {
+        format!(
+            "O limite estipulado pelo usuário é de no máximo {stretch_chars} unidades UTF-16, terminando em uma frase completa."
+        )
+    };
+    let format = if pct == 0.0 {
+        "Use somente narração entre *asteriscos*.".to_owned()
+    } else if pct == 100.0 {
+        "Use somente falas \"Nome: fala\", sem narração nem asteriscos.".to_owned()
+    } else {
+        format!(
+            "Mantenha o formato narração entre *asteriscos* e falas \"Nome: fala\" (referência aproximada de {pct:.0}% falas e {:.0}% narração).",
+            100.0 - pct
+        )
+    };
+    format!(
+        "[EDIÇÃO POR ESTOURO DO TETO — devolva somente o texto final editado]\nO rascunho acima bateu o teto de {hard_ceiling} unidades UTF-16 (chegou a {raw_chars} caracteres) e foi cortado. {margin} Analise internamente o texto que deu problema (identifique excessos, repetições, descrições redundantes, falas inchadas e o corte no final) e edite esse mesmo texto para caber dentro da margem estipulada, fechando a cena de forma natural em uma frase completa. Preserve os mesmos acontecimentos, falas essenciais, voz dos personagens, fatos, autoria, limites de conhecimento e agência do usuário. Não invente eventos novos, não recapitule nem avance a história além do rascunho. Escreva integralmente em português do Brasil (pt-BR). {format} Não mostre sua análise, contagem de caracteres nem explicações — devolva apenas a narrativa final editada."
+    )
+}
+
+/// Focused editorial pass for a draft that hit the hard length ceiling (`bot_limit`, e.g. 2,700).
+/// Sends only the problematic draft and editing constraints instead of replaying card/history context.
+pub fn ceiling_edit_body(
+    body: &Value,
+    problematic_text: &str,
+    persona: &str,
+    instruction: &str,
+) -> Value {
+    let mut repair = body.clone();
+    repair["stream"] = json!(false);
+    repair.as_object_mut().unwrap().remove("stream_options");
+    let persona = if persona.trim().is_empty() {
+        "o usuário"
+    } else {
+        persona.trim()
+    };
+    let editor_system = format!(
+        "Você é um editor narrativo em português do Brasil (pt-BR). Sua única tarefa é analisar o rascunho que bateu o teto de tamanho e editá-lo para caber na margem estipulada pelo usuário, preservando os acontecimentos, fatos, vozes dos personagens e o formato original. Nunca escreva ações, falas, pensamentos ou decisões por {persona}. Nunca exiba análise, comentários ou explicações; responda apenas com o texto final editado."
+    );
+    let user_prompt = format!(
+        "[TEXTO COM PROBLEMA — bateu o teto de tamanho]\n{problematic_text}\n[FIM DO TEXTO]\n\n{instruction}"
+    );
+    let uses_system = body["messages"]
+        .as_array()
+        .is_none_or(|m| m.first().is_none_or(|first| first["role"] == "system"));
+    let messages = if uses_system {
+        vec![
+            json!({"role": "system", "content": editor_system}),
+            json!({"role": "user", "content": user_prompt}),
+        ]
+    } else {
+        vec![
+            json!({"role": "user", "content": format!("[INSTRUÇÕES DO EDITOR]\n{editor_system}")}),
+            json!({"role": "assistant", "content": "Entendido. Devolverei somente o texto final editado."}),
+            json!({"role": "user", "content": user_prompt}),
+        ]
+    };
+    repair["messages"] = json!(messages);
+    repair
+}
+
 /// Editing uses the stable rules, current scene and immediate exchange. The
 /// supplied draft is the source of truth; this call must not advance the story.
 pub fn repair_body(body: &Value, visible: &str, instruction: &str) -> Value {
@@ -425,17 +501,20 @@ pub fn accept_repair(
 ) -> bool {
     let hard = rules::reply_bounds(settings).2 as u64;
     let within_hard = after["characters"].as_u64().unwrap_or(u64::MAX) <= hard;
+    let clean_finish = finish_reason.is_none_or(|r| !matches!(r, "length" | "max_tokens"));
+    if candidate.is_empty() || after["languageOk"] != true || !within_hard || !clean_finish {
+        return false;
+    }
+    if server_capped {
+        // After hitting the hard ceiling (e.g. 2,700), accept any clean editorial pass that
+        // fits inside the user's stipulated margin (`sizeOk`) and respects extreme 0%/100% mode.
+        let extreme_ratio_ok = !(pct == 0.0 || pct == 100.0) || after["ratioOk"] == true;
+        return (after["sizeOk"] == true && extreme_ratio_ok) || after["ok"] == true;
+    }
     let no_size_regression = before["sizeOk"] != true || after["sizeOk"] == true;
     let no_monologue_regression = before["monologueOk"] != true || after["monologueOk"] == true;
-    let improved = score(after, size, pct) < score(before, size, pct)
-        || (server_capped && after["ok"] == true);
-    !candidate.is_empty()
-        && after["languageOk"] == true
-        && within_hard
-        && no_size_regression
-        && no_monologue_regression
-        && finish_reason.is_none_or(|r| !matches!(r, "length" | "max_tokens"))
-        && improved
+    let improved = score(after, size, pct) < score(before, size, pct);
+    no_size_regression && no_monologue_regression && improved
 }
 
 #[cfg(test)]
@@ -696,5 +775,137 @@ mod tests {
         });
         assert_eq!(effective_monologue_limit(&target_settings, Some(1)), 1400);
         assert_eq!(effective_monologue_limit(&target_settings, Some(2)), 700);
+    }
+
+    #[test]
+    fn ceiling_edit_targets_problematic_draft_and_accepts_margin_fit() {
+        let target_settings = json!({
+            "botChars": 2000,
+            "dialoguePct": 65,
+            "monologueChars": 300,
+            "lengthMode": "target"
+        });
+        let raw_draft = format!(
+            "*Ela caminha pelo corredor silencioso.* Lia: {}",
+            "Precisamos revisar todos os detalhes do mapa antes de partir. ".repeat(44)
+        );
+        let raw_before = assess_settings(&raw_draft, 2000, 65.0, &target_settings);
+        let instr = ceiling_edit_instruction(&raw_before, 2700, 65.0, &target_settings);
+        assert!(instr.contains("2700"), "{instr}");
+        assert!(instr.contains("1700 a 2500"), "{instr}");
+        assert!(instr.contains("Analise internamente o texto que deu problema"), "{instr}");
+
+        let body = json!({
+            "messages": [
+                {"role": "system", "content": "HUGE_CHARACTER_CARD_DO_NOT_REPLAY"},
+                {"role": "user", "content": "OLD_TURN_1"},
+                {"role": "assistant", "content": "OLD_REPLY_1"},
+                {"role": "user", "content": "CURRENT_USER"}
+            ],
+            "stream": true,
+            "stream_options": {"include_usage": true},
+            "max_tokens": 3000
+        });
+        let edit_req = ceiling_edit_body(&body, &raw_draft, "Alex", &instr);
+        let msgs = edit_req["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["role"], "system");
+        assert!(msgs[0]["content"].as_str().unwrap().contains("Alex"));
+        assert!(!msgs[0]["content"].as_str().unwrap().contains("HUGE_CHARACTER_CARD_DO_NOT_REPLAY"));
+        assert!(msgs[1]["content"].as_str().unwrap().contains(&raw_draft));
+        assert_eq!(edit_req["stream"], false);
+        assert!(edit_req.get("stream_options").is_none());
+
+        // User-prefix models keep alternating user/assistant framing without system role.
+        let user_prefix_body = json!({
+            "messages": [
+                {"role": "user", "content": "SYSTEM_AS_USER"},
+                {"role": "assistant", "content": "Entendido."},
+                {"role": "user", "content": "Oi"}
+            ]
+        });
+        let up_req = ceiling_edit_body(&user_prefix_body, &raw_draft, "Alex", &instr);
+        let up_msgs = up_req["messages"].as_array().unwrap();
+        assert_eq!(up_msgs.len(), 3);
+        assert_eq!(up_msgs[0]["role"], "user");
+        assert_eq!(up_msgs[1]["role"], "assistant");
+        assert_eq!(up_msgs[2]["role"], "user");
+
+        // Edited candidate inside 1700..=2500 margin is accepted on server_capped even when ratioOk is false.
+        let trimmed_before = json!({
+            "characters": 2450,
+            "minCharacters": 1700,
+            "maxCharacters": 2500,
+            "dialoguePct": 48.0,
+            "sizeOk": true,
+            "ratioOk": false,
+            "languageOk": true,
+            "monologueOk": true,
+            "ok": false
+        });
+        let edited_in_margin = json!({
+            "characters": 2050,
+            "minCharacters": 1700,
+            "maxCharacters": 2500,
+            "dialoguePct": 45.0,
+            "sizeOk": true,
+            "ratioOk": false,
+            "languageOk": true,
+            "monologueOk": true,
+            "ok": false
+        });
+        assert!(accept_repair(
+            &trimmed_before,
+            &edited_in_margin,
+            "Lia: Texto editado na margem.",
+            Some("stop"),
+            2000,
+            65.0,
+            &target_settings,
+            true
+        ));
+
+        // Candidate still outside user's stipulated margin (2600 > 2500 or 1200 < 1700) is rejected.
+        let mut still_too_long = edited_in_margin.clone();
+        still_too_long["characters"] = json!(2600);
+        still_too_long["sizeOk"] = json!(false);
+        assert!(!accept_repair(
+            &trimmed_before,
+            &still_too_long,
+            "Lia: Ainda longo demais.",
+            Some("stop"),
+            2000,
+            65.0,
+            &target_settings,
+            true
+        ));
+
+        let mut too_short = edited_in_margin.clone();
+        too_short["characters"] = json!(1200);
+        too_short["sizeOk"] = json!(false);
+        assert!(!accept_repair(
+            &trimmed_before,
+            &too_short,
+            "Lia: Curto demais.",
+            Some("stop"),
+            2000,
+            65.0,
+            &target_settings,
+            true
+        ));
+
+        // Extreme 0%/100% formatting violation is still rejected on ceiling edit.
+        let mut extreme_miss = edited_in_margin.clone();
+        extreme_miss["ratioOk"] = json!(false);
+        assert!(!accept_repair(
+            &trimmed_before,
+            &extreme_miss,
+            "Lia: Fala indevida em modo 0%.",
+            Some("stop"),
+            2000,
+            0.0,
+            &target_settings,
+            true
+        ));
     }
 }

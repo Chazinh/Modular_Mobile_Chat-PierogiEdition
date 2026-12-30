@@ -388,7 +388,11 @@ async fn nickname_and_origin_context_recalled_80_messages_later_in_crowded_corpu
 async fn unextracted_nickname_recovers_paired_original_turn_80_messages_later_under_32k_budget() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
-    let cid = create_conv(&store, json!({})).await;
+    let cid = create_conv(
+        &store,
+        json!({"settings": {"context": {"hardLimit": 32000}}}),
+    )
+    .await;
 
     let mut early_ids = Vec::new();
     for i in 1..=45 {

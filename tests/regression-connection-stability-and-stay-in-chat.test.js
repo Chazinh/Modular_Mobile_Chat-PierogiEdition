@@ -37,7 +37,7 @@ function createPcFixture(overrides = {}) {
   return { connection, data, statuses, changes, lifecycle };
 }
 
-test('Regressão: PC ativo usa timeout de 2500ms e resiste a oscilação única de Wi-Fi sem cair para local', async () => {
+test('Regressão: PC ativo usa timeout de 3500ms e resiste a oscilações transitórias de Wi-Fi sem cair para local', async () => {
   let now = 0;
   let seq = 0;
   const scheduled = new Map();
@@ -62,13 +62,13 @@ test('Regressão: PC ativo usa timeout de 2500ms e resiste a oscilação única 
   assert.equal((await f.connection.resolveTarget()).kind, 'pc');
   assert.equal(f.changes.length, 1);
 
-  // PC já conectado: timeout de sondagem deve ser 2500ms (não 400ms)
-  now = 15000;
+  // PC já conectado: timeout de sondagem deve ser 3500ms
+  now = 30000;
   probeOutcome = 'hang';
   const hangingProbe = f.connection.resolveTarget(undefined, { fresh: true });
   assert.equal(scheduled.size, 1);
   const probeTimer = [...scheduled.values()][0];
-  assert.equal(probeTimer.ms, 2500, 'PC ativo deve tolerar latência Wi-Fi de até 2500ms');
+  assert.equal(probeTimer.ms, 3500, 'PC ativo deve tolerar latência Wi-Fi de até 3500ms');
   probeTimer.fn();
 
   // 1ª oscilação: deve manter PC ativo, sem ativar host local, sem disparar onChange nem PC_CONNECTION_LOST
@@ -81,17 +81,19 @@ test('Regressão: PC ativo usa timeout de 2500ms e resiste a oscilação única 
 
   // PC responde de volta: zera contador de falhas
   probeOutcome = 'ok';
-  now = 19000;
+  now = 34000;
   assert.equal((await f.connection.resolveTarget(undefined, { fresh: true })).kind, 'pc');
 
-  // Nova falha isolada ainda não derruba porque o contador foi zerado
+  // 1ª e 2ª falhas consecutivas ainda não derrubam o PC ativo
   probeOutcome = 'fail';
-  now = 30000;
+  now = 65000;
+  assert.equal((await f.connection.resolveTarget(undefined, { fresh: true })).kind, 'pc');
+  now = 69000;
   assert.equal((await f.connection.resolveTarget(undefined, { fresh: true })).kind, 'pc');
   assert.equal(f.statuses.some((s) => s.code === 'PC_CONNECTION_LOST'), false);
 
-  // 2ª falha consecutiva confirma perda real e alterna para host local
-  now = 34000;
+  // 3ª falha consecutiva confirma perda real e alterna para host local
+  now = 73000;
   assert.equal((await f.connection.resolveTarget(undefined, { fresh: true })).kind, 'local');
   assert.equal(f.statuses.some((s) => s.code === 'PC_CONNECTION_LOST'), true);
   assert.equal(f.lifecycle.includes('activate'), true);

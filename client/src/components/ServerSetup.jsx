@@ -1,9 +1,12 @@
 import { tr, useLanguage } from '../i18n.js';
 import React, { useEffect, useRef, useState } from 'react';
-import { Link2, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Link2, Loader2, CheckCircle2, AlertCircle, QrCode, Monitor } from 'lucide-react';
 import { api, config, isNative } from '../api.js';
 import { normalizePcServer, testPcConnection } from '../server-connection.js';
 import { synchronizePairedPc } from '../pc-pairing.js';
+import { mergePcHealthMeta, savePcHostMeta } from '../hosting-pairing.js';
+import QrScannerModal from './QrScannerModal.jsx';
+import QrPairingConfirmModal from './QrPairingConfirmModal.jsx';
 
 // Optional PC connection. Editing/canceling never clears the current endpoints or credential.
 export default function ServerSetup({ needsServer, onDone, onCancel }) {
@@ -18,6 +21,8 @@ export default function ServerSetup({ needsServer, onDone, onCancel }) {
   const [probeStatus, setProbeStatus] = useState(null);
   const [pairedPc, setPairedPc] = useState('');
   const [waiting, setWaiting] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [pendingQr, setPendingQr] = useState(null);
   const action = useRef(null);
   useEffect(() => () => action.current?.abort(), []);
 
@@ -34,6 +39,9 @@ export default function ServerSetup({ needsServer, onDone, onCancel }) {
       const res = await testPcConnection(target, { httpsOnly: !server.trim() });
       setProbeStatus({
         ok: true,
+        hostName: res.hostName || res.hostname || '',
+        lanIp: res.lanIp || '',
+        macAddress: res.macAddress || res.mac || '',
         message: tr('Conexão com o PC confirmada em {0} ms.', [res.latencyMs])
       });
     } catch (err) {
@@ -67,18 +75,30 @@ export default function ServerSetup({ needsServer, onDone, onCancel }) {
     setWaiting(false);
     let rollback;
     try {
+      let health = null;
       if (isNative()) {
         if (!server.trim() && !remote.trim()) throw new Error('Informe pelo menos um endereço do PC.');
         rollback = config.configureConnection({ local: server, remote });
-        await api.health({ pc: config.connection.local || config.connection.remote });
+        health = await api.health({ pc: config.connection.local || config.connection.remote });
       }
       const pc = isNative() ? config.connection.local || config.connection.remote : '';
+      let pairRes = null;
       if (!pc || pairedPc !== pc) {
-        await api.pair(code.trim(), name.trim() || tr('Aparelho'), pc);
+        pairRes = await api.pair(code.trim(), name.trim() || tr('Aparelho'), pc);
         if (pc) setPairedPc(pc);
       }
       // Pairing has committed the credential. Keep its matching endpoint if sync needs another attempt.
       rollback = undefined;
+      if (pc || health || pairRes) {
+        savePcHostMeta({
+          server: pc || server.trim() || remote.trim(),
+          remote: remote.trim(),
+          name: pairRes?.hostName || health?.hostName || probeStatus?.hostName || '',
+          lanIp: pairRes?.lanIp || health?.lanIp || probeStatus?.lanIp || '',
+          mac: pairRes?.macAddress || health?.macAddress || probeStatus?.macAddress || '',
+        });
+        if (health) mergePcHealthMeta(pc || server.trim() || remote.trim(), health);
+      }
       if (isNative()) await synchronizePairedPc({ connect: signal => api.switchToPc(signal, { resolveConflict: true }), signal: controller.signal,
         onWaiting: () => { if (!controller.signal.aborted) setWaiting(true); } });
       if (controller.signal.aborted) return;
@@ -107,6 +127,16 @@ export default function ServerSetup({ needsServer, onDone, onCancel }) {
             <p className="text-sm text-textMuted">{tr(config.embeddedReady ? 'O app também funciona sozinho. Pareie para sincronizar com o PC.' : 'O PC guarda as conversas e a memória.')}</p>
           </div>
         </div>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setScannerOpen(true)}
+          className="mc-bubble mc-glass-accent flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm font-semibold text-white disabled:opacity-40"
+        >
+          <QrCode size={18} />
+          {tr('Escanear QR Code')}
+        </button>
 
         {isNative() && (
           <div className="space-y-3">
@@ -146,9 +176,19 @@ export default function ServerSetup({ needsServer, onDone, onCancel }) {
             )}
 
             {probeStatus && (
-              <div role="status" className={`flex items-start gap-2 rounded-xl px-3 py-2 text-xs leading-relaxed ${probeStatus.ok ? 'bg-green-500/10 text-green-300' : 'bg-yellow-500/10 text-yellow-300'}`}>
-                {probeStatus.ok ? <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-green-400" /> : <AlertCircle size={16} className="shrink-0 mt-0.5 text-yellow-400" />}
-                <span>{probeStatus.message}</span>
+              <div role="status" className={`space-y-1 rounded-xl px-3 py-2 text-xs leading-relaxed ${probeStatus.ok ? 'bg-green-500/10 text-green-300' : 'bg-yellow-500/10 text-yellow-300'}`}>
+                <div className="flex items-start gap-2">
+                  {probeStatus.ok ? <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-green-400" /> : <AlertCircle size={16} className="shrink-0 mt-0.5 text-yellow-400" />}
+                  <span>{probeStatus.message}</span>
+                </div>
+                {probeStatus.ok && (probeStatus.hostName || probeStatus.macAddress) && (
+                  <p className="flex items-center gap-1.5 pl-6 text-[11px] text-green-200/85">
+                    <Monitor size={12} className="shrink-0" />
+                    <span>
+                      {[probeStatus.hostName, probeStatus.lanIp, probeStatus.macAddress ? `MAC ${probeStatus.macAddress}` : ''].filter(Boolean).join(' · ')}
+                    </span>
+                  </p>
+                )}
               </div>
             )}
 
@@ -195,6 +235,25 @@ export default function ServerSetup({ needsServer, onDone, onCancel }) {
         {(onCancel || config.embeddedReady) && <button type="button" disabled={busy && !waiting} onClick={() => { action.current?.abort(); (onCancel || onDone)(); }} className="w-full py-2 text-sm text-textMuted">{tr(config.embeddedReady ? 'Continuar no aparelho' : 'Cancelar')}</button>}
         <p className="text-xs leading-relaxed text-textMuted">{tr("\n          O código aparece na janela do servidor ao iniciar o ")}<b>start-server.ps1</b>{tr(", ou no PC em ")}<b>{tr("⋯ → Configurações → Gerar código")}</b>{tr(". Ele vale por 15 minutos e só pode ser usado uma vez.\n        ")}</p>
       </form>
+
+      <QrScannerModal
+        isOpen={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        allowLoopbackOrigin={!isNative()}
+        onScanned={(parsed) => {
+          setScannerOpen(false);
+          setPendingQr(parsed);
+        }}
+      />
+
+      <QrPairingConfirmModal
+        payload={pendingQr}
+        onCancel={() => setPendingQr(null)}
+        onDone={() => {
+          setPendingQr(null);
+          onDone();
+        }}
+      />
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useConfirm } from './ConfirmProvider.jsx';
 import { tr, useLanguage } from '../i18n.js';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import {
-  ChevronLeft, ChevronRight, MoreHorizontal, FastForward, RotateCcw, SendHorizontal, Square, Copy, Pencil, Trash2,
+  ChevronLeft, ChevronRight, ChevronDown, MoreHorizontal, FastForward, RotateCcw, SendHorizontal, Square, Copy, Pencil, Trash2,
   ArrowDown, Keyboard, Layers, Info, WifiOff, Check, AlertTriangle,
 } from 'lucide-react';
 import { api, config, uuid, isNative, staleReceiptError, publicPresets } from '../api.js';
@@ -67,7 +67,7 @@ function mergeChat(prev, next) {
   return { chat: { ...next, history: same ? prev.history : history }, historyChanged: !same };
 }
 
-export default function ChatView({ hostStatus, chatId, initialChat = null, openSettingsInitially, status, onBack, onChanged, onCreate, onOpenChat, onDeleted }) {
+export default function ChatView({ hostStatus, chatId, initialChat = null, openSettingsInitially, status, onBack, onChanged, onCreate, onOpenChat, onDeleted, desktopMode = false }) {
   const confirm = useConfirm();
   useLanguage();
   const [chat, setChat] = useState(() => initialChat || null);
@@ -119,7 +119,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
 
   useLayer(drawer, () => setDrawer(false));
   // The bar is not part of the layer stack (nav.js): collapsing an older layer would close the menu opened from it.
-  const topBar = useTopBar();
+  const topBar = useTopBar(!desktopMode);
   // opening a panel from the bar also collapses it
   const { hide: hideBar } = topBar;
   useEffect(() => {
@@ -235,9 +235,9 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   }, [visibleHistory.length]);
   const hasMore = visibleHistory.length > renderedCount;
   const displayedHistory = hasMore ? visibleHistory.slice(visibleHistory.length - renderedCount) : visibleHistory;
-  useReadingGesture(scrollRef, !drawer && !editMsg && !menuMsg);
+  useReadingGesture(scrollRef, !desktopMode && !drawer && !editMsg && !menuMsg);
   const openDrawer = () => { resetPull(); setDrawer(true); };
-  const drawerGesture = useDrawerGesture(() => setDrawer(true), !drawer && !editMsg && !menuMsg && !castOpen && !memoryOpen && !versionsFor && !detailFor && !renameOpen && !viewerAvatar);
+  const drawerGesture = useDrawerGesture(() => setDrawer(true), !desktopMode && !drawer && !editMsg && !menuMsg && !castOpen && !memoryOpen && !versionsFor && !detailFor && !renameOpen && !viewerAvatar);
   // Reading anchor: first message whose bottom is below the visible top. Binary search over the list's
   // children (ordered by layout): ~9 geometry reads instead of one per message.
   const rememberReading = useEvent(() => {
@@ -752,61 +752,33 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   const showHostStatus = hostStatus && !drawer;
 
   return (
-    <div {...drawerGesture} className="mc-chat fixed inset-0 z-30 flex flex-col bg-bgDark">
-      {/* Collapsed, the top bar is only the status dot at the top center (tap or pull down to open). */}
-      <button
-        ref={topBar.handleRef}
-        onClick={topBar.onHandleClick}
-        className={`mc-bar-handle ${topBar.open ? 'mc-bar-open' : ''}`}
-        style={{ top: 'var(--sat)' }}
-        aria-label={tr("Mostrar barra superior")}
-        aria-expanded={topBar.open}
-        title={handleTitle}
-      >
-        <span className={`mc-bar-dot ${serverOnline ? (isPc ? 'mc-on' : 'mc-local') : ''} ${isChecking ? 'mc-dot-checking' : ''}`} />
-      </button>
-      {/* the bubble that swells from the dot and the pop ring (moved by top-bar-motion.js) */}
-      {/* Each one is a plain box (moved every frame by top-bar-motion.js) around the face that holds the heavy glass style:
-          writing transform/opacity on the glass itself re-resolved its gradients, shadows and pseudo-elements on every frame. */}
-      <span ref={topBar.bubbleRef} aria-hidden="true" className="mc-bar-bubble" style={{ top: 'calc(var(--sat) + 15px)' }}><span className="mc-glass-pill mc-bar-bubble-face absolute inset-0" /></span>
-      <span ref={topBar.ringRef} aria-hidden="true" className="mc-bar-ring" style={{ top: 'calc(var(--sat) + 15px)' }}><span className="mc-bar-ring-face" /></span>
-      {/* Detached floating header with individual liquid-glass islands */}
-      <header ref={topBar.barRef} className={`${topBar.settled ? 'pointer-events-auto' : 'pointer-events-none mc-bar-animating'} fixed inset-x-0 top-0 z-30 px-3`} style={{ paddingTop: 'calc(var(--sat) + 8px)' }}>
-        <div className="mc-col flex items-center justify-between gap-2">
-          {/* Left side: round back button + capsule with avatar and name */}
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div data-bar-item className="shrink-0">
-              <button
-                onClick={onBack}
-                className="mc-glass-pill pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-lg active:scale-90 transition-transform"
-                aria-label={tr("Voltar")}
-              >
-                <ChevronLeft size={24} />
-              </button>
-            </div>
-            <div data-bar-item className="flex min-w-0"><div className="mc-glass-pill mc-identity-pill pointer-events-auto flex min-w-0 items-center gap-2 h-11 rounded-full pl-1 pr-3.5 shadow-lg">
+    <div {...(desktopMode ? {} : drawerGesture)} className={desktopMode ? 'mc-chat mc-desktop-chat flex flex-col' : 'mc-chat fixed inset-0 z-30 flex flex-col bg-bgDark'}>
+      {desktopMode ? (
+        <header className="mc-desktop-header">
+          <div className="mc-col flex items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <button
                 onClick={() => setViewerAvatar({ name: chat?.name, avatar: chat?.avatar })}
                 className="shrink-0 active:scale-95 transition-transform"
                 aria-label={tr("Ver avatar")}
               >
-                <Avatar name={chat?.name} avatar={chat?.avatar} size={32} round />
+                <Avatar name={chat?.name} avatar={chat?.avatar} size={36} round />
               </button>
               <div className="min-w-0 leading-tight">
                 <button
                   onClick={() => setRenameOpen(true)}
-                  className="flex items-center gap-1.5 text-left max-w-full active:opacity-80"
+                  className="flex max-w-full items-center gap-1.5 text-left active:opacity-80"
                   aria-label={tr("Renomear conversa")}
                 >
-                  <span className="truncate text-[14px] font-semibold">{chat?.name || '...'}</span>
+                  <span className="truncate text-[15px] font-semibold">{chat?.name || '...'}</span>
                   <Pencil size={12} className="shrink-0 text-textMuted opacity-70" />
                 </button>
                 <button
                   onClick={openDrawer}
-                  className="flex max-w-full items-center gap-1.5 text-[11px] text-textMuted text-left"
+                  className="flex max-w-full items-center gap-1.5 text-left text-[12px] text-textMuted hover:text-white"
                   aria-label={tr("Opções do modelo")}
                 >
-                  <span className="truncate">{presetInfo?.label || chat?.routeId?.split('/').pop()}{chat?.effort ? ` · ${chat.effort}` : ''}</span>
+                  <span className="truncate">{presetInfo?.label || chat?.routeId?.split('/').pop()}</span>
                   <span
                     title={connected ? tr("Modelo conectado: resposta recebida") : tr("Conexão do modelo ainda não confirmada")}
                     aria-label={connected ? tr("Modelo conectado") : tr("Modelo sem conexão confirmada")}
@@ -814,43 +786,129 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
                   />
                 </button>
               </div>
-            </div></div>
-          </div>
-
-          {/* Right side: independent round memory and options buttons */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div data-bar-item>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 onClick={() => setMemoryOpen(true)}
-                className="mc-glass-pill pointer-events-auto relative flex h-11 w-11 items-center justify-center rounded-full shadow-lg active:scale-90 transition-transform"
+                className="mc-glass-pill relative flex h-10 w-10 items-center justify-center rounded-full shadow-lg active:scale-90 transition-transform"
                 aria-label={tr("Memória")}
+                title={tr("Memória")}
               >
-                <BrainIcon size={22} />
+                <BrainIcon size={20} />
                 {chat?.memorySummary?.pending > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accentPurpleLight ring-2 ring-black/40" />}
               </button>
-            </div>
-            <div data-bar-item>
               <button
                 onClick={openDrawer}
-                className="mc-glass-pill pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-lg active:scale-90 transition-transform"
+                className="mc-glass-pill flex h-10 w-10 items-center justify-center rounded-full shadow-lg active:scale-90 transition-transform"
                 aria-label={tr("Opções")}
+                title={tr("Opções da conversa")}
               >
-                <MoreHorizontal size={24} />
+                <MoreHorizontal size={22} />
               </button>
             </div>
           </div>
-        </div>
-      </header>
+        </header>
+      ) : (
+        <>
+          {/* Collapsed: smoked-plum acrylic pill with green connection dot + chat name (tap or pull down to pop into 4 islands) */}
+          <button
+            ref={topBar.handleRef}
+            onClick={topBar.onHandleClick}
+            className={`mc-bar-handle mc-glass-pill ${topBar.open ? 'mc-bar-open' : ''}`}
+            style={{ top: 'calc(var(--sat) + 6px)' }}
+            aria-label={tr("Mostrar barra superior")}
+            aria-expanded={topBar.open}
+            title={handleTitle}
+          >
+            <span className={`mc-bar-dot ${serverOnline ? (isPc ? 'mc-on' : 'mc-local') : ''} ${isChecking ? 'mc-dot-checking' : ''}`} />
+            <span className="mc-bar-handle-label">{chat?.name || '...'}</span>
+          </button>
+          {/* the bubble that swells from the dot and the pop ring (moved by top-bar-motion.js) */}
+          <span ref={topBar.bubbleRef} aria-hidden="true" className="mc-bar-bubble" style={{ top: 'calc(var(--sat) + 21px)' }}><span className="mc-glass-pill mc-bar-bubble-face absolute inset-0" /></span>
+          <span ref={topBar.ringRef} aria-hidden="true" className="mc-bar-ring" style={{ top: 'calc(var(--sat) + 21px)' }}><span className="mc-bar-ring-face" /></span>
+          {/* Detached floating header with 4 separated smoked-plum acrylic islands */}
+          <header ref={topBar.barRef} className={`${topBar.settled ? 'pointer-events-auto' : 'pointer-events-none mc-bar-animating'} fixed inset-x-0 top-0 z-30 px-3`} style={{ paddingTop: 'calc(var(--sat) + 8px)' }}>
+            <div className="mc-col flex items-center justify-between gap-2">
+              {/* Left side: round back button + capsule with avatar and name */}
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <div data-bar-item className="shrink-0">
+                  <button
+                    onClick={onBack}
+                    className="mc-glass-pill pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-lg active:scale-90 transition-transform"
+                    aria-label={tr("Voltar")}
+                  >
+                    <ChevronLeft size={24} />
+                  </button>
+                </div>
+                <div data-bar-item className="flex min-w-0"><div className="mc-glass-pill mc-identity-pill pointer-events-auto flex min-w-0 items-center gap-2 h-11 rounded-full pl-1 pr-3.5 shadow-lg">
+                  <button
+                    onClick={() => setViewerAvatar({ name: chat?.name, avatar: chat?.avatar })}
+                    className="shrink-0 active:scale-95 transition-transform"
+                    aria-label={tr("Ver avatar")}
+                  >
+                    <Avatar name={chat?.name} avatar={chat?.avatar} size={32} round />
+                  </button>
+                  <div className="min-w-0 leading-tight">
+                    <button
+                      onClick={() => setRenameOpen(true)}
+                      className="flex items-center gap-1.5 text-left max-w-full active:opacity-80"
+                      aria-label={tr("Renomear conversa")}
+                    >
+                      <span className="truncate text-[14px] font-semibold">{chat?.name || '...'}</span>
+                      <Pencil size={12} className="shrink-0 text-textMuted opacity-70" />
+                    </button>
+                    <button
+                      onClick={openDrawer}
+                      className="flex max-w-full items-center gap-1.5 text-[11px] text-textMuted text-left"
+                      aria-label={tr("Opções do modelo")}
+                    >
+                      <span className="truncate">{presetInfo?.label || chat?.routeId?.split('/').pop()}</span>
+                      <span
+                        title={connected ? tr("Modelo conectado: resposta recebida") : tr("Conexão do modelo ainda não confirmada")}
+                        aria-label={connected ? tr("Modelo conectado") : tr("Modelo sem conexão confirmada")}
+                        className={`inline-block h-2 w-2 shrink-0 rounded-full ${connected ? 'bg-emerald-400' : 'bg-gray-500'}`}
+                      />
+                    </button>
+                  </div>
+                </div></div>
+              </div>
+
+              {/* Right side: independent round memory and options buttons */}
+              <div className="flex items-center gap-2 shrink-0">
+                <div data-bar-item>
+                  <button
+                    onClick={() => setMemoryOpen(true)}
+                    className="mc-glass-pill pointer-events-auto relative flex h-11 w-11 items-center justify-center rounded-full shadow-lg active:scale-90 transition-transform"
+                    aria-label={tr("Memória")}
+                  >
+                    <BrainIcon size={22} />
+                    {chat?.memorySummary?.pending > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accentPurpleLight ring-2 ring-black/40" />}
+                  </button>
+                </div>
+                <div data-bar-item>
+                  <button
+                    onClick={openDrawer}
+                    className="mc-glass-pill pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-lg active:scale-90 transition-transform"
+                    aria-label={tr("Opções")}
+                  >
+                    <MoreHorizontal size={24} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </header>
+        </>
+      )}
 
       <div
         ref={scrollRef}
         data-keep-keyboard=""
         onScroll={onScroll}
-        onPointerDown={topBar.open ? topBar.hide : undefined}
-        className="mc-scroll relative min-h-0 flex-1 overflow-y-auto px-3"
-        style={{
-          paddingTop: 'calc(var(--sat) + 34px)',
-          paddingBottom: 'calc(var(--sab) + 84px)',
+        onPointerDown={!desktopMode && topBar.open ? topBar.hide : undefined}
+        className={`mc-scroll relative min-h-0 flex-1 overflow-y-auto ${desktopMode ? 'px-5' : 'px-3.5'}`}
+        style={desktopMode ? { paddingTop: '20px', paddingBottom: '20px' } : {
+          paddingTop: 'calc(var(--sat) + 46px)',
+          paddingBottom: 'calc(var(--sab) + 72px)',
         }}
       >
         <div ref={listRef} className="mc-col space-y-3 mc-read">
@@ -943,7 +1001,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
         {!stuck && (
           <button
             onClick={toBottom}
-            className="mc-glass-pill fixed bottom-[calc(var(--sab)+82px)] right-4 z-20 flex h-11 w-11 items-center justify-center rounded-full active:scale-90"
+            className={`mc-glass-pill ${desktopMode ? 'sticky bottom-4 float-right mr-1' : 'fixed bottom-[calc(var(--sab)+74px)] right-4'} z-20 flex h-10 w-10 items-center justify-center rounded-full active:scale-90`}
             aria-label={tr("Ir para o fim")}
           >
             <ArrowDown size={20} />
@@ -951,7 +1009,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
         )}
       </div>
 
-      <Composer ref={composerRef} chatId={chatId} busy={busy} offline={offline} onSend={send} onStorageError={setError} maxChars={chat?.presetId === 'muse-spark-13' ? 64000 : 6000} />
+      <Composer ref={composerRef} desktopMode={desktopMode} chatId={chatId} busy={busy} offline={offline} onSend={send} onStorageError={setError} maxChars={chat?.presetId === 'muse-spark-13' ? 64000 : 6000} />
       {drawer && chat && (
         <SettingsDrawer
           hostStatus={hostStatus}
@@ -1059,7 +1117,7 @@ const UserBubble = memo(function UserBubble({ m, onLongPress, onBranch }) {
   const press = useLongPress(() => onLongPress(m));
   return (
     <div data-message-id={m.id} className="flex flex-col items-end">
-      <div {...press} className="mc-msg max-w-[88%] rounded-2xl rounded-br-md bg-accentPurple/25 px-4 py-3">
+      <div {...press} className="mc-msg mc-user-bubble max-w-[85%] rounded-[20px] rounded-br-[6px] px-4 py-3">
         <UserText text={m.content} />
         {m.edited && <span className="mt-1 block text-right text-[11px] text-textMuted">{tr("editada")}</span>}
       </div>
@@ -1077,12 +1135,13 @@ const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, on
   useLanguage();
   const press = useLongPress(() => onLongPress(m));
   const note = m.status === 'length' ? null : STATUS_NOTE[m.status];
+  const showFooter = (m.versionCount > 1) || (isLast && !busy);
   return (
     <div data-message-id={m.id} className="mc-assistant">
-      <div className="rounded-2xl bg-cardDark px-3 py-3">
+      <div className="mc-assistant-card">
         <div {...press} className="mc-msg">
-        <SceneText text={m.content} />
-        {m.edited && <span className="mt-1 block text-right text-[11px] text-textMuted">{tr("editada")}</span>}
+          <SceneText text={m.content} />
+          {m.edited && <span className="mt-1 block text-right text-[11px] text-textMuted">{tr("editada")}</span>}
         </div>
         {m.status === 'length' && lengthNotice(m) && (
           <div role="status" className="mt-2 flex items-start gap-2 rounded-xl bg-yellow-500/10 px-3 py-2 text-xs leading-snug text-yellow-200">
@@ -1090,35 +1149,51 @@ const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, on
             <span>{lengthNotice(m)}</span>
           </div>
         )}
-        {isLast && !busy && <ChatActions offline={offline} onContinue={onContinue} onRegenerate={onRegenerate} />}
-      </div>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-textMuted">
-        {m.versionCount > 1 && (
-          <button onClick={() => onVersions(m)} className="flex items-center gap-1 underline-offset-2 hover:underline">
-            <Layers size={12} /> {m.versionCount}{tr(" versões\n          ")}</button>
+        {showFooter && (
+          <div className="mc-assistant-footer">
+            {m.versionCount > 1 ? (
+              <button
+                type="button"
+                onClick={() => onVersions(m)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.055] px-2.5 py-1 text-[11.5px] text-textMuted hover:bg-white/10 hover:text-white"
+              >
+                <Layers size={12} /> {m.versionCount}{tr(" versões")}
+              </button>
+            ) : <span />}
+            {isLast && !busy && <ChatActions offline={offline} onContinue={onContinue} onRegenerate={onRegenerate} />}
+          </div>
         )}
-        {note && <span className={m.status === 'error' ? 'text-red-300' : 'text-yellow-300'}>{tr(note)}</span>}
-        {m.usage?.provider?.effortOk === false && (
-          <span className="text-red-300">
-            {m.usage.provider.thinkingEnabled === false ? tr("⚠ não foi possível confirmar o pensamento desligado no provedor") : tr("⚠ provedor recebeu esforço {0} (esperado {1})", [m.usage.provider.effortSent ?? tr("nenhum"), m.usage.provider.effortExpected])}
-          </span>
-        )}
-        {isLast && m.usage && !busy && <UsageLine usage={m.usage} />}
       </div>
+      {(note || m.usage?.provider?.effortOk === false) && (
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-textMuted">
+          {note && <span className={m.status === 'error' ? 'text-red-300' : 'text-yellow-300'}>{tr(note)}</span>}
+          {m.usage?.provider?.effortOk === false && (
+            <span className="text-red-300">
+              {m.usage.provider.thinkingEnabled === false ? tr("⚠ não foi possível confirmar o pensamento desligado no provedor") : tr("⚠ provedor recebeu esforço {0} (esperado {1})", [m.usage.provider.effortSent ?? tr("nenhum"), m.usage.provider.effortExpected])}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 });
 
 // Composer with its own state: typing re-renders only this component, not the history. The draft is saved
 // with a delay (and on exit/when the app is hidden), since every write encrypts the whole private storage.
-const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, onStorageError, maxChars = 6000 }, ref) {
+const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, onStorageError, maxChars = 6000, desktopMode = false }, ref) {
   useLanguage();
   const [value, setValue] = useState(() => api.getDraft(chatId));
-  const [collapsed, setCollapsed] = useState(true);
-  const collapsedRef = useRef(true);
+  const [collapsed, setCollapsed] = useState(!desktopMode);
+  const collapsedRef = useRef(!desktopMode);
   const shellRef = useRef(null);
   const openHeight = useRef(0);
   const textRef = useRef(null);
+  useEffect(() => {
+    if (desktopMode && collapsedRef.current) {
+      collapsedRef.current = false;
+      setCollapsed(false);
+    }
+  }, [desktopMode]);
   const expand = () => {
     openHeight.current = window.visualViewport?.height || window.innerHeight;
     collapsedRef.current = false; setCollapsed(false);
@@ -1137,15 +1212,15 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
   }, [chatId, onStorageError]);
 
   const collapse = useCallback(() => {
-    if (collapsedRef.current) return;
+    if (desktopMode || collapsedRef.current) return;
     collapsedRef.current = true;
     setCollapsed(true);
     textRef.current?.blur();
     flushDraft();
-  }, [flushDraft]);
-  useLayer(!collapsed, collapse);
+  }, [desktopMode, flushDraft]);
+  useLayer(!desktopMode && !collapsed, collapse);
   useEffect(() => {
-    if (collapsed) return;
+    if (desktopMode || collapsed) return;
     // Touching the history (to scroll back while typing) must keep the keyboard open: it used to collapse
     // the composer and blur the field on the first touch of every scroll. Other taps outside still close it.
     const outside = event => {
@@ -1166,7 +1241,7 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
       window.removeEventListener('resize', viewport);
       window.visualViewport?.removeEventListener('resize', viewport);
     };
-  }, [collapsed, collapse]);
+  }, [desktopMode, collapsed, collapse]);
 
   useImperativeHandle(ref, () => ({
     // `sent`: the text the server just confirmed. If the box no longer holds it (the user kept typing while the
@@ -1208,37 +1283,61 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
     draftTimer.current = setTimeout(flushDraft, 600);
   };
 
+  const onKeyDown = (e) => {
+    if (desktopMode && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      if (value.trim() && !busy && !offline && value.length <= maxChars) onSend(value);
+    }
+  };
+
+  const isCollapsed = !desktopMode && collapsed;
   return (
     <>
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3" style={{ paddingBottom: 'calc(var(--sab) + 8px)' }}>
+      <div
+        className={desktopMode ? 'mc-desktop-composer-wrap' : 'pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3'}
+        style={desktopMode ? undefined : { paddingBottom: 'calc(var(--sab) + 8px)' }}
+      >
         <div className="mc-col">
-          <div ref={shellRef} className={`mc-composer-shell mc-glass-pill pointer-events-auto mx-auto rounded-[28px] shadow-xl ${collapsed ? 'mc-composer-collapsed' : ''}`}>
-            <button onClick={expand} className="mc-composer-capsule" aria-label={tr('Expandir mensagem')} aria-expanded={!collapsed} tabIndex={collapsed ? 0 : -1} aria-hidden={!collapsed}>
-              <Keyboard size={22} />
-            </button>
-            <div className="mc-composer-content" inert={collapsed ? true : undefined} aria-hidden={collapsed}>
+          <div ref={shellRef} className={`mc-composer-shell mc-glass-pill pointer-events-auto mx-auto rounded-[28px] shadow-xl ${isCollapsed ? 'mc-composer-collapsed' : ''}`}>
+            {!desktopMode && (
+              <button onClick={expand} className="mc-composer-capsule" aria-label={tr('Expandir mensagem')} aria-expanded={!isCollapsed} tabIndex={isCollapsed ? 0 : -1} aria-hidden={!isCollapsed}>
+                <Keyboard size={20} />
+              </button>
+            )}
+            <div className="mc-composer-content" inert={isCollapsed ? true : undefined} aria-hidden={isCollapsed}>
             <textarea
               ref={textRef}
               rows={1}
               value={value}
               maxLength={maxChars}
-              placeholder={tr("Digite uma mensagem")}
-              enterKeyHint="enter"
+              placeholder={desktopMode ? tr("Digite uma mensagem (Enter envia · Shift+Enter quebra linha)") : tr("Digite uma mensagem")}
+              enterKeyHint={desktopMode ? 'send' : 'enter'}
               onChange={change}
+              onKeyDown={onKeyDown}
               onBlur={flushDraft}
               spellCheck={true}
 
               autoCorrect="on"
               autoCapitalize="sentences"
-              className="mc-composer-input min-w-0 max-h-[160px] flex-1 resize-none bg-transparent py-2 text-[16px] outline-none placeholder:text-textMuted"
+              className="mc-composer-input min-w-0 max-h-[160px] flex-1 resize-none bg-transparent py-2 text-[15.5px] outline-none placeholder:text-textMuted"
             />
+            {!desktopMode && (
+              <button
+                type="button"
+                onClick={collapse}
+                className="mb-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-textMuted hover:bg-white/5 hover:text-white"
+                aria-label={tr("Recolher teclado")}
+              >
+                <ChevronDown size={16} />
+              </button>
+            )}
             <button
               onClick={() => onSend(value)}
               disabled={!value.trim() || busy || offline || value.length > maxChars}
-              className="relative before:absolute before:-inset-1 before:content-[''] inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accentPurple text-white transition-[transform,opacity] active:scale-90 disabled:opacity-30 mb-0.5"
+              className="mc-glass-accent relative before:absolute before:-inset-1 before:content-[''] inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accentPurple text-white transition-[transform,opacity] active:scale-90 disabled:opacity-30 mb-0.5"
               aria-label={tr("Enviar")}
             >
-              <SendHorizontal size={20} />
+              <SendHorizontal size={18} />
             </button>
             </div>
           </div>

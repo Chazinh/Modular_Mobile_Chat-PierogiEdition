@@ -21,6 +21,7 @@ struct Lifecycle {
     stopped: bool,
     active: usize,
     last_use: Instant,
+    standby_drained: bool,
 }
 struct Provisioning {
     cancel: Cancel,
@@ -39,6 +40,8 @@ pub(super) struct Mobile {
     wake: Arc<Notify>,
     idle: Duration,
     interval: Duration,
+    #[cfg(test)]
+    pub(super) wake_ticks: std::sync::atomic::AtomicU64,
 }
 pub(super) struct Operation {
     mobile: Arc<Mobile>,
@@ -70,6 +73,7 @@ impl Mobile {
                 stopped: false,
                 active: 0,
                 last_use: Instant::now(),
+                standby_drained: true,
             }),
             gate: Arc::new(Semaphore::new(1)),
             transition: Mutex::new(()),
@@ -78,6 +82,8 @@ impl Mobile {
             wake: Arc::new(Notify::new()),
             idle: IDLE,
             interval: Duration::from_secs(10),
+            #[cfg(test)]
+            wake_ticks: std::sync::atomic::AtomicU64::new(0),
         })
     }
     pub fn activated(&self) -> bool {
@@ -122,11 +128,13 @@ impl Mobile {
                 return Ok(());
             }
             state.activated = true;
+            state.standby_drained = false;
             state.last_use = Instant::now();
         }
         // An explicit standby -> activate may retry once. No timer or request retries downloads.
         self.cancel_provision().await;
         self.start_worker();
+        self.wake.notify_one();
         if !self.chat.exe.is_file() {
             self.chat_file.fail("Runtime Android indisponível.");
             self.embed_file.fail("Runtime Android indisponível.");
@@ -205,7 +213,11 @@ impl Mobile {
     }
     pub async fn standby(&self) {
         let _transition = self.transition.lock().await;
-        self.lifecycle.lock().unwrap().activated = false;
+        {
+            let mut state = self.lifecycle.lock().unwrap();
+            state.activated = false;
+            state.standby_drained = false;
+        }
         if let Some(job) = self.provision.lock().unwrap().as_ref() {
             job.cancel.cancel();
         }
@@ -225,10 +237,32 @@ impl Mobile {
         let interval = self.interval;
         *worker = Some(tokio::spawn(async move {
             loop {
-                tokio::select! { _ = wake.notified() => {}, _ = tokio::time::sleep(interval) => {} }
+                // Register before inspecting parked state so activate()/standby() can never miss a wake.
+                let notified = wake.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let parked = match weak.upgrade() {
+                    Some(mobile) => {
+                        let state = mobile.lifecycle.lock().unwrap();
+                        !state.stopped && !state.activated && state.standby_drained
+                    }
+                    None => break,
+                };
+                if parked {
+                    notified.await;
+                } else {
+                    tokio::select! {
+                        _ = notified => {},
+                        _ = tokio::time::sleep(interval) => {},
+                    }
+                }
                 let Some(mobile) = weak.upgrade() else {
                     break;
                 };
+                #[cfg(test)]
+                mobile
+                    .wake_ticks
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if !mobile.due() {
                     continue;
                 }
@@ -244,6 +278,10 @@ impl Mobile {
                 if mobile.due() {
                     let _ = mobile.chat.stop().await;
                     let _ = mobile.embed.stop().await;
+                    let mut state = mobile.lifecycle.lock().unwrap();
+                    if !state.activated && state.active == 0 {
+                        state.standby_drained = true;
+                    }
                 }
             }
         }));

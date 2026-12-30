@@ -1,0 +1,938 @@
+//! Loopback HTTP control API (`127.0.0.1:<ephemeral>`) for the native `wry` WebView2 UI.
+//! Protected by a per-session 256-bit random `X-MC-Token` header and strict loopback/origin validation.
+
+use crate::accounts::{self, AntigravityInfo, ColabCliInfo, LanSelection};
+use crate::config::{self, LauncherConfig, RuntimePaths};
+use crate::i18n::{self, Lang};
+use crate::logs::LogBuffer;
+use crate::providers_io::{
+    self, ProviderUpsertInput, ProvidersOverview, RemoteLlmUpsertInput, RemoteLlmView,
+};
+use crate::server_proc::{ServerManager, ServerStatusSnapshot};
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+pub const LOGO_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-dark-tile-192.png");
+pub const UI_HTML: &str = include_str!("ui/index.html");
+
+#[derive(Clone)]
+pub struct AppState {
+    pub token: String,
+    pub config: Arc<RwLock<LauncherConfig>>,
+    pub paths: Arc<RwLock<RuntimePaths>>,
+    pub server: Arc<ServerManager>,
+    pub logs: LogBuffer,
+    pub http: reqwest::Client,
+    pub detected_locale: Option<String>,
+    pub on_title_change: Option<Arc<dyn Fn(String) + Send + Sync>>,
+}
+
+impl AppState {
+    pub fn new(
+        token: String,
+        cfg: LauncherConfig,
+        paths: RuntimePaths,
+        logs: LogBuffer,
+    ) -> Self {
+        let server = ServerManager::new(logs.clone(), &cfg);
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(8))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("http client");
+        Self {
+            token,
+            config: Arc::new(RwLock::new(cfg)),
+            paths: Arc::new(RwLock::new(paths)),
+            server,
+            logs,
+            http,
+            detected_locale: i18n::detect_system_locale_raw(),
+            on_title_change: None,
+        }
+    }
+
+    pub fn current_config(&self) -> LauncherConfig {
+        self.config.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn current_paths(&self) -> RuntimePaths {
+        self.paths.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+fn check_auth(headers: &HeaderMap, state: &AppState) -> Result<(), Response> {
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        let ok = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:");
+        if !ok {
+            return Err((StatusCode::FORBIDDEN, Json(json!({"error": "Origin not allowed"}))).into_response());
+        }
+    }
+    let got = headers
+        .get("x-mc-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if got != state.token {
+        return Err((StatusCode::UNAUTHORIZED, Json(json!({"error": "Unauthorized"}))).into_response());
+    }
+    Ok(())
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(serve_index))
+        .route("/assets/logo.png", get(serve_logo))
+        .route("/api/i18n", get(api_i18n))
+        .route("/api/state", get(api_state))
+        .route("/api/logs", get(api_logs))
+        .route("/api/logs/clear", post(api_logs_clear))
+        .route("/api/language", post(api_language))
+        .route("/api/config/save", post(api_config_save))
+        .route("/api/pick-folder", post(api_pick_folder))
+        .route("/api/pick-file", post(api_pick_file))
+        .route("/api/open-path", post(api_open_path))
+        .route("/api/server/start", post(api_server_start))
+        .route("/api/server/stop", post(api_server_stop))
+        .route("/api/server/restart", post(api_server_restart))
+        .route("/api/server/build", post(api_server_build))
+        .route("/api/server/open-ui", post(api_server_open_ui))
+        .route("/api/server/pair-code", post(api_server_pair_code))
+        .route("/api/providers/save", post(api_providers_save))
+        .route("/api/providers/test", post(api_providers_test))
+        .route("/api/9router/start", post(api_9router_start))
+        .route("/api/remote-llm/save", post(api_remote_llm_save))
+        .route("/api/remote-llm/test", post(api_remote_llm_test))
+        .route("/api/antigravity/refresh", post(api_antigravity_refresh))
+        .route("/api/antigravity/login", post(api_antigravity_login))
+        .route("/api/antigravity/logout", post(api_antigravity_logout))
+        .route("/api/colab/action", post(api_colab_action))
+        .with_state(state)
+}
+
+async fn serve_index(
+    State(state): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    if q.get("token").map(String::as_str) != Some(state.token.as_str()) {
+        return (StatusCode::FORBIDDEN, "Invalid session token").into_response();
+    }
+    let injected = UI_HTML.replace("__MC_SESSION_TOKEN__", &state.token);
+    Html(injected).into_response()
+}
+
+async fn serve_logo() -> Response {
+    (
+        [(header::CONTENT_TYPE, HeaderValue::from_static("image/png"))],
+        LOGO_PNG,
+    )
+        .into_response()
+}
+
+async fn api_i18n(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let cfg = state.current_config();
+    Json(json!({
+        "language": cfg.effective_language().code(),
+        "manualLanguage": cfg.language.map(Lang::code),
+        "detectedLocale": state.detected_locale,
+        "dictionaries": i18n::all_dictionaries(),
+    }))
+    .into_response()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatePayload {
+    config: LauncherConfig,
+    language: String,
+    server: ServerStatusSnapshot,
+    lan: LanSelection,
+    local_url: String,
+    lan_url: Option<String>,
+    qr_url: Option<String>,
+    qr_svg: Option<String>,
+    providers: ProvidersOverview,
+    remote_llm: RemoteLlmView,
+    antigravity: AntigravityInfo,
+    colab: ColabCliInfo,
+    has_source_tree: bool,
+    server_exe: Option<String>,
+    client_dist: Option<String>,
+    default_build_output_dir: Option<String>,
+    desktop_dir: Option<String>,
+    config_path: String,
+    log_seq: u64,
+}
+
+async fn build_state_payload(state: &AppState, probe_ag_cli: bool) -> StatePayload {
+    let cfg = state.current_config();
+    let paths = state.current_paths();
+    let data_dir = PathBuf::from(&cfg.data_dir);
+    state.server.sync_port(cfg.port, &cfg.host);
+    let mut server = state.server.status(cfg.nine_router_port).await;
+    if server.state == "running" && server.pairing_code.is_none() {
+        if let Ok(code) = state.server.request_pairing_code(cfg.port).await {
+            server.pairing_code = Some(code);
+        }
+    }
+    let lan = accounts::detect_lan_ips();
+    let local_url = format!("http://127.0.0.1:{}", cfg.port);
+    let lan_url = if cfg.host == "127.0.0.1" {
+        None
+    } else {
+        lan.primary_ip
+            .as_ref()
+            .map(|ip| format!("http://{ip}:{}", cfg.port))
+    };
+    let qr_url = if server.state == "running" && server.pairing_code.is_some() {
+        lan_url.as_deref().or(Some(local_url.as_str())).map(|base| {
+            accounts::build_pairing_qr_url(
+                base,
+                server.pairing_code.as_deref(),
+                &lan.hostname,
+                lan.primary_mac.as_deref(),
+            )
+        })
+    } else {
+        None
+    };
+    let qr_svg = qr_url.as_deref().and_then(accounts::render_qr_svg);
+    let providers = providers_io::read_providers_overview(&data_dir);
+    let remote_llm = providers_io::read_remote_llm_view(&data_dir);
+    let antigravity =
+        accounts::inspect_antigravity(&data_dir, &cfg.antigravity_bin, probe_ag_cli).await;
+    let colab = accounts::inspect_colab(paths.colab_script.as_deref());
+
+    let default_build_output_dir = paths
+        .repo_root
+        .as_ref()
+        .map(|r| r.join("dist-windows").to_string_lossy().into_owned());
+    let desktop_dir = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|h| PathBuf::from(h).join("Desktop"))
+        .filter(|p| p.is_dir())
+        .map(|p| p.to_string_lossy().into_owned());
+
+    StatePayload {
+        language: cfg.effective_language().code().to_owned(),
+        config: cfg,
+        server,
+        lan,
+        local_url,
+        lan_url,
+        qr_url,
+        qr_svg,
+        providers,
+        remote_llm,
+        antigravity,
+        colab,
+        has_source_tree: paths.repo_root.is_some(),
+        server_exe: paths.server_exe.map(|p| p.to_string_lossy().into_owned()),
+        client_dist: paths.client_dist.map(|p| p.to_string_lossy().into_owned()),
+        default_build_output_dir,
+        desktop_dir,
+        config_path: paths.config_path.to_string_lossy().into_owned(),
+        log_seq: state.logs.latest_seq(),
+    }
+}
+
+async fn api_state(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    Json(build_state_payload(&state, false).await).into_response()
+}
+
+async fn api_logs(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let since = q
+        .get("since")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let (head, entries) = state.logs.since(since);
+    Json(json!({ "head": head, "entries": entries })).into_response()
+}
+
+async fn api_logs_clear(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    state.logs.clear();
+    Json(json!({ "ok": true })).into_response()
+}
+
+#[derive(Deserialize)]
+struct LangReq {
+    language: String,
+}
+
+async fn api_language(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<LangReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let Some(lang) = Lang::from_code(&req.language) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "Unsupported language"}))).into_response();
+    };
+    let mut cfg = state.current_config();
+    cfg.language = Some(lang);
+    let path = state.current_paths().config_path;
+    if let Err(err) = config::save_config(&path, &cfg) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": err}))).into_response();
+    }
+    *state.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+    if let Some(ref cb) = state.on_title_change
+        && let Some(title) = i18n::dictionary(lang).get("app.title")
+    {
+        cb((*title).to_owned());
+    }
+    Json(json!({ "ok": true, "language": lang.code() })).into_response()
+}
+
+async fn api_config_save(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(mut next): Json<LauncherConfig>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    // Preserve extra fields and manual language if omitted.
+    let current = state.current_config();
+    if next.language.is_none() {
+        next.language = current.language;
+    }
+    for (k, v) in current.extra {
+        next.extra.entry(k).or_insert(v);
+    }
+    if let Err(err) = next.sanitize() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
+    }
+    let path = state.current_paths().config_path;
+    if let Err(err) = config::save_config(&path, &next) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": err}))).into_response();
+    }
+    *state.config.write().unwrap_or_else(|e| e.into_inner()) = next.clone();
+    state.logs.info(
+        "launcher",
+        format!(
+            "Saved server config (PORT={}, HOST={}, CONTEXT_LIMIT={}, DATA_DIR={})",
+            next.port, next.host, next.context_hard_limit, next.data_dir
+        ),
+    );
+    Json(json!({
+        "ok": true,
+        "state": build_state_payload(&state, false).await
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PickReq {
+    #[serde(default)]
+    initial_dir: String,
+    #[serde(default)]
+    title: String,
+}
+
+async fn api_pick_folder(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<PickReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let res = tokio::task::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new();
+        if !req.title.trim().is_empty() {
+            dialog = dialog.set_title(&req.title);
+        }
+        let init = PathBuf::from(req.initial_dir.trim());
+        if init.is_dir() {
+            dialog = dialog.set_directory(init);
+        }
+        dialog.pick_folder().map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten();
+    Json(json!({ "path": res })).into_response()
+}
+
+async fn api_pick_file(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<PickReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let res = tokio::task::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new();
+        if !req.title.trim().is_empty() {
+            dialog = dialog.set_title(&req.title);
+        }
+        let init = PathBuf::from(req.initial_dir.trim());
+        if init.is_dir() {
+            dialog = dialog.set_directory(init);
+        } else if let Some(parent) = init.parent().filter(|p| p.is_dir()) {
+            dialog = dialog.set_directory(parent);
+        }
+        dialog.pick_file().map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten();
+    Json(json!({ "path": res })).into_response()
+}
+
+async fn api_server_start(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let cfg = state.current_config();
+    let paths = state.current_paths();
+    match state.server.start(&cfg, &paths).await {
+        Ok(_) => Json(json!({ "ok": true, "state": build_state_payload(&state, false).await })).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err, "state": build_state_payload(&state, false).await })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_server_stop(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    if let Err(err) = state.server.stop().await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": err}))).into_response();
+    }
+    Json(json!({ "ok": true, "state": build_state_payload(&state, false).await })).into_response()
+}
+
+async fn api_server_restart(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let _ = state.server.stop().await;
+    let cfg = state.current_config();
+    let paths = state.current_paths();
+    match state.server.start(&cfg, &paths).await {
+        Ok(_) => Json(json!({ "ok": true, "state": build_state_payload(&state, false).await })).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err, "state": build_state_payload(&state, false).await })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_server_build(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let Some(repo) = state.current_paths().repo_root else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Running standalone install (no Rust/client source tree present)."})),
+        )
+            .into_response();
+    };
+    let out_dir = state
+        .current_config()
+        .build_output_dir
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    let paths_arc = Arc::clone(&state.paths);
+    match state
+        .server
+        .start_background_build(repo, out_dir, move |srv, dist| {
+            let mut guard = paths_arc.write().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = srv {
+                guard.server_exe = Some(s);
+            }
+            if let Some(d) = dist {
+                guard.client_dist = Some(d);
+            }
+        })
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true, "state": build_state_payload(&state, false).await })).into_response(),
+        Err(err) => (StatusCode::CONFLICT, Json(json!({"error": err}))).into_response(),
+    }
+}
+
+async fn api_server_open_ui(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let cfg = state.current_config();
+    let url = format!("http://127.0.0.1:{}", cfg.port);
+    open_url_in_browser(&url);
+    state.logs.info("launcher", format!("Opened browser at {url}"));
+    Json(json!({ "ok": true, "url": url })).into_response()
+}
+
+async fn api_server_pair_code(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let cfg = state.current_config();
+    state.server.sync_port(cfg.port, &cfg.host);
+    if !state.server.probe_modularchat_health(cfg.port).await {
+        let msg = format!(
+            "Server is not running on port {}. Start the server first to generate a QR code.",
+            cfg.port
+        );
+        state.logs.warn("pairing", &msg);
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "code": "SERVER_NOT_RUNNING", "error": msg })),
+        )
+            .into_response();
+    }
+    match state.server.request_pairing_code(cfg.port).await {
+        Ok(code) => {
+            let payload = build_state_payload(&state, false).await;
+            Json(json!({
+                "ok": true,
+                "code": code,
+                "qrUrl": payload.qr_url,
+                "qrSvg": payload.qr_svg,
+                "state": payload
+            }))
+            .into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": err}))).into_response(),
+    }
+}
+
+async fn api_providers_save(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(input): Json<ProviderUpsertInput>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let data_dir = PathBuf::from(state.current_config().data_dir);
+    match providers_io::upsert_provider(&data_dir, &input) {
+        Ok(overview) => {
+            state.logs.info(
+                "launcher",
+                format!(
+                    "Saved provider '{}' ({}) into providers.json (other providers preserved).",
+                    input.id, input.base_url
+                ),
+            );
+            Json(json!({ "ok": true, "providers": overview })).into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": err}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderTestReq {
+    #[serde(default)]
+    id: String,
+    base_url: String,
+    #[serde(default)]
+    api_key: String,
+}
+
+async fn api_providers_test(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<ProviderTestReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let data_dir = PathBuf::from(state.current_config().data_dir);
+    let key = if !req.api_key.trim().is_empty() {
+        Some(req.api_key.trim().to_owned())
+    } else if !req.id.trim().is_empty() {
+        providers_io::read_provider_raw_key(&data_dir, req.id.trim())
+    } else {
+        None
+    };
+    let res = providers_io::test_openai_models(&state.http, &req.base_url, key.as_deref()).await;
+    state.logs.info(
+        "launcher",
+        format!(
+            "Tested provider {} -> ok={} models={}",
+            res.url,
+            res.ok,
+            res.models.len()
+        ),
+    );
+    Json(res).into_response()
+}
+
+async fn api_9router_start(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let port = state.current_config().nine_router_port;
+    match crate::server_proc::ensure_9router_running(port, &state.logs).await {
+        Ok(msg) => Json(json!({ "ok": true, "message": msg })).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": err}))).into_response(),
+    }
+}
+
+async fn api_remote_llm_save(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(input): Json<RemoteLlmUpsertInput>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let data_dir = PathBuf::from(state.current_config().data_dir);
+    match providers_io::save_remote_llm(&data_dir, &input) {
+        Ok(view) => {
+            state.logs.info(
+                "colab",
+                format!(
+                    "Saved remote-llm.json (enabled={}, model={})",
+                    view.enabled, view.model
+                ),
+            );
+            Json(json!({ "ok": true, "remoteLlm": view })).into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": err}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteTestReq {
+    base_url: String,
+    #[serde(default)]
+    api_key: String,
+}
+
+async fn api_remote_llm_test(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<RemoteTestReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let data_dir = PathBuf::from(state.current_config().data_dir);
+    let key = if !req.api_key.trim().is_empty() {
+        Some(req.api_key.trim().to_owned())
+    } else {
+        providers_io::read_remote_llm_raw_key(&data_dir)
+    };
+    let res = providers_io::test_remote_llm_health(&state.http, &req.base_url, key.as_deref()).await;
+    state.logs.info(
+        "colab",
+        format!(
+            "Tested Colab gateway {} -> ok={} latency={}ms",
+            res.url, res.ok, res.latency_ms
+        ),
+    );
+    Json(res).into_response()
+}
+
+async fn api_antigravity_refresh(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let cfg = state.current_config();
+    let data_dir = PathBuf::from(&cfg.data_dir);
+    let info = accounts::inspect_antigravity(&data_dir, &cfg.antigravity_bin, true).await;
+    state.logs.info(
+        "auth",
+        format!(
+            "Antigravity CLI check: found={}, authenticated={}",
+            info.binary_found, info.authenticated
+        ),
+    );
+    Json(json!({ "ok": true, "antigravity": info })).into_response()
+}
+
+async fn api_antigravity_login(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let cfg = state.current_config();
+    match accounts::start_antigravity_login(
+        PathBuf::from(cfg.data_dir),
+        cfg.antigravity_bin,
+        state.logs.clone(),
+    )
+    .await
+    {
+        Ok(msg) => Json(json!({ "ok": true, "message": msg })).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": err}))).into_response(),
+    }
+}
+
+async fn api_antigravity_logout(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let cfg = state.current_config();
+    let data_dir = PathBuf::from(&cfg.data_dir);
+    match accounts::disconnect_antigravity_local(&data_dir, &state.logs) {
+        Ok(()) => {
+            let info = accounts::inspect_antigravity(&data_dir, &cfg.antigravity_bin, false).await;
+            Json(json!({ "ok": true, "antigravity": info })).into_response()
+        }
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": err}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ColabActionReq {
+    action: String,
+}
+
+async fn api_colab_action(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<ColabActionReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let data_dir = PathBuf::from(state.current_config().data_dir);
+    let script = state.current_paths().colab_script;
+    match accounts::run_colab_action(&req.action, data_dir, script, state.logs.clone()).await {
+        Ok(msg) => Json(json!({ "ok": true, "message": msg })).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": err}))).into_response(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExplorerTarget {
+    SelectFile(PathBuf),
+    OpenDir(PathBuf),
+}
+
+/// Safely validates and resolves a file or directory path for Windows Explorer without shell invocation.
+pub fn resolve_explorer_target(raw: &str) -> Result<ExplorerTarget, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err("Invalid path.".into());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err("Path must be absolute.".into());
+    }
+    if path.is_file() {
+        Ok(ExplorerTarget::SelectFile(path))
+    } else if path.is_dir() {
+        Ok(ExplorerTarget::OpenDir(path))
+    } else {
+        Err("Path does not exist.".into())
+    }
+}
+
+#[derive(Deserialize)]
+struct OpenPathReq {
+    path: String,
+}
+
+async fn api_open_path(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<OpenPathReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let target = match resolve_explorer_target(&req.path) {
+        Ok(t) => t,
+        Err(err) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err })))
+                .into_response();
+        }
+    };
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        match &target {
+            ExplorerTarget::SelectFile(p) => {
+                // Direct argv (no cmd.exe), so quotes/spaces/& never execute shell syntax.
+                cmd.arg(format!("/select,{}", p.to_string_lossy()));
+            }
+            ExplorerTarget::OpenDir(p) => {
+                cmd.arg(p.as_os_str());
+            }
+        }
+        if let Err(e) = cmd.spawn() {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": format!("Failed to open Explorer: {e}") })),
+            )
+                .into_response();
+        }
+    }
+    state.logs.info("launcher", format!("Opened in Explorer: {}", req.path.trim()));
+    Json(json!({ "ok": true })).into_response()
+}
+
+fn open_url_in_browser(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "start", "", url])
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn api_enforces_token_and_saves_config_and_providers_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let vault = data_dir.join("modularchat.db.vault");
+        std::fs::write(&vault, b"PERSONAL_VAULT_LOCKED").unwrap();
+
+        let cfg_path = dir.path().join("launcher-config.json");
+        let cfg = LauncherConfig::default_with_data_dir(data_dir.clone());
+        let paths = RuntimePaths {
+            config_path: cfg_path.clone(),
+            exe_dir: dir.path().to_path_buf(),
+            repo_root: None,
+            server_exe: None,
+            client_dist: None,
+            colab_script: None,
+            webview_data_dir: dir.path().join("wv2"),
+        };
+        let state = AppState::new("test-token-123".into(), cfg, paths, LogBuffer::new());
+        let app = router(state);
+
+        // Unauthorized request must fail with 401.
+        let unauth = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/state").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // Authorized i18n request returns all 3 dictionaries.
+        let i18n_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/i18n")
+                    .header("x-mc-token", "test-token-123")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(i18n_resp.status(), StatusCode::OK);
+        let i18n_json: Value = serde_json::from_slice(
+            &i18n_resp.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert!(i18n_json["dictionaries"]["en"].is_object());
+        assert!(i18n_json["dictionaries"]["pt-BR"].is_object());
+        assert!(i18n_json["dictionaries"]["zh-TW"].is_object());
+
+        // Save config with 40k context limit.
+        let save_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/config/save")
+                    .header("x-mc-token", "test-token-123")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "dataDir": data_dir.to_string_lossy(),
+                            "host": "127.0.0.1",
+                            "port": 3123,
+                            "requirePairing": true,
+                            "contextHardLimit": 40000,
+                            "maxGenerations": 5,
+                            "upstreamMaxConcurrent": 2,
+                            "antigravityEnabled": true,
+                            "antigravityBin": "",
+                            "autoStart9router": false,
+                            "nineRouterPort": 20128,
+                            "localModelsEnabled": true,
+                            "localHome": "",
+                            "llamaServer": "",
+                            "localChatModel": "",
+                            "localEmbedModel": "",
+                            "localIdleMs": 900000
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save_resp.status(), StatusCode::OK);
+        assert!(cfg_path.is_file());
+        assert_eq!(std::fs::read(&vault).unwrap(), b"PERSONAL_VAULT_LOCKED");
+    }
+
+    #[test]
+    fn resolve_explorer_target_distinguishes_files_dirs_and_rejects_invalid_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sample.exe");
+        std::fs::write(&file, b"ok").unwrap();
+
+        assert_eq!(
+            resolve_explorer_target(file.to_str().unwrap()).unwrap(),
+            ExplorerTarget::SelectFile(file.clone())
+        );
+        assert_eq!(
+            resolve_explorer_target(dir.path().to_str().unwrap()).unwrap(),
+            ExplorerTarget::OpenDir(dir.path().to_path_buf())
+        );
+        assert!(resolve_explorer_target("").is_err());
+        assert!(resolve_explorer_target("relative/path").is_err());
+        assert!(resolve_explorer_target("C:\\bad\npath").is_err());
+        assert!(resolve_explorer_target(dir.path().join("missing.exe").to_str().unwrap()).is_err());
+    }
+}

@@ -18,6 +18,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -360,6 +364,8 @@ impl Request {
             | Self::MaybeQueueCuration(_)
             | Self::ApplyExtraction(_)
             | Self::FindDevice(_)
+            // sync_status only refreshes derived sync_manifests; durable sync acks flush in SyncDelta
+            | Self::SyncStatus(_)
             // diagnostic evidence from the router log: re-checkable, so it never forces a full vault rewrite
             | Self::ProviderCheck { .. }
             | Self::Context(_) => Durability::Derived,
@@ -405,8 +411,15 @@ pub struct Store {
     sender: mpsc::Sender<Envelope>,
     timeout: Duration,
     pub encrypted: bool,
+    revocation_epoch: Arc<AtomicU64>,
 }
 impl Store {
+    /// Monotonic counter incremented on every committed `Request::RevokeDevice`.
+    /// Checked by `Auth::verify` so in-memory token caches invalidate immediately regardless
+    /// of whether revocation came through HTTP `DELETE /api/devices/:id` or directly via `Store`.
+    pub fn revocation_epoch(&self) -> u64 {
+        self.revocation_epoch.load(Ordering::Acquire)
+    }
     /// Validate the wire snapshots of an encrypted vault in memory. No plaintext
     /// database, conversation content or credentials are written or returned.
     pub fn audit_sync_snapshot(path: &Path) -> Result<Value> {
@@ -458,6 +471,8 @@ impl Store {
             || std::env::var("MC_ENCRYPTED_STORAGE").as_deref() == Ok("1");
         let (sender, mut receiver) = mpsc::channel::<Envelope>(capacity);
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let revocation_epoch = Arc::new(AtomicU64::new(0));
+        let worker_revocation_epoch = Arc::clone(&revocation_epoch);
         std::thread::Builder::new()
             .name("mc-sqlite".into())
             .spawn(move || {
@@ -521,7 +536,11 @@ impl Store {
                         .extra("code", "STORE_DEADLINE")));
                         continue;
                     }
+                    let is_revoke = matches!(env.request, Request::RevokeDevice(_));
                     let result = db.execute(env.request);
+                    if is_revoke && result.is_ok() {
+                        worker_revocation_epoch.fetch_add(1, Ordering::Release);
+                    }
                     let _ = env.reply.send(result);
                 }
             })?;
@@ -532,6 +551,7 @@ impl Store {
             sender,
             timeout,
             encrypted,
+            revocation_epoch,
         })
     }
     /// `call` for idempotent requests that must not be lost to a transient failure (full queue, deadline):
@@ -724,7 +744,8 @@ impl Database {
     }
     fn execute(&mut self, r: Request) -> Result<Value> {
         // Even a replay must retry a failed vault write before returning a durable sync ack.
-        if matches!(r, Request::SyncStatus(_) | Request::SyncDelta { .. }) {
+        // Read-only SyncStatus observes manifests without forcing a full-vault fsync on every poll.
+        if matches!(r, Request::SyncDelta { .. }) {
             self.flush_dirty()?;
         }
         let durability = r.durability();

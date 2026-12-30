@@ -247,8 +247,12 @@ impl AppState {
         .into_iter()
         .filter(|id| presets::selectable_route(id))
         .collect();
-        if has_antigravity && !ids.iter().any(|id| id == crate::antigravity::DEFAULT_ANTIGRAVITY_ROUTE) {
-            ids.push(crate::antigravity::DEFAULT_ANTIGRAVITY_ROUTE.into());
+        if has_antigravity {
+            for route in crate::antigravity::ANTIGRAVITY_ROUTES {
+                if !ids.iter().any(|id| id == route) {
+                    ids.push((*route).into());
+                }
+            }
         }
         if self.config.is_android() {
             ids.push("mobile-local".into());
@@ -539,6 +543,109 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
 }
+fn is_builtin_local_device_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "android local"
+            | "local android"
+            | "host android"
+            | "host local"
+            | "aparelho android"
+            | "android host"
+            | "local"
+    )
+}
+
+fn detect_pc_hostname() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "ModularChat-PC".to_owned())
+}
+
+fn detect_primary_lan_ipv4() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("1.1.1.1:80").ok()?;
+    let std::net::IpAddr::V4(ip) = socket.local_addr().ok()?.ip() else {
+        return None;
+    };
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() || ip.is_broadcast() || ip.is_multicast() {
+        return None;
+    }
+    let [a, b, _, _] = ip.octets();
+    if a == 100 && (64..=127).contains(&b) {
+        return None;
+    }
+    Some(ip.to_string())
+}
+
+#[cfg(windows)]
+fn lookup_mac_for_ipv4(target_ip: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersInfo, IP_ADAPTER_INFO, IP_ADDR_STRING,
+    };
+
+    let mut buf_len: u32 = 0;
+    let rc = unsafe { GetAdaptersInfo(std::ptr::null_mut(), &mut buf_len) };
+    if (rc != ERROR_BUFFER_OVERFLOW && rc != ERROR_SUCCESS) || buf_len == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; buf_len as usize];
+    let rc = unsafe { GetAdaptersInfo(buffer.as_mut_ptr().cast::<IP_ADAPTER_INFO>(), &mut buf_len) };
+    if rc != ERROR_SUCCESS {
+        return None;
+    }
+    let mut ptr = buffer.as_ptr().cast::<IP_ADAPTER_INFO>();
+    while !ptr.is_null() {
+        let adapter = unsafe { &*ptr };
+        let mut ip_ptr: *const IP_ADDR_STRING = &adapter.IpAddressList;
+        let mut matched = false;
+        while !ip_ptr.is_null() {
+            let ip_node = unsafe { &*ip_ptr };
+            let raw = &ip_node.IpAddress.String;
+            let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+            let ip_bytes: Vec<u8> = raw[..end].iter().map(|&b| b as u8).collect();
+            if String::from_utf8_lossy(&ip_bytes).trim() == target_ip {
+                matched = true;
+                break;
+            }
+            ip_ptr = ip_node.Next;
+        }
+        if matched {
+            let len = (adapter.AddressLength as usize).min(adapter.Address.len());
+            if len >= 6 && !adapter.Address[..6].iter().all(|&b| b == 0) {
+                let a = &adapter.Address[..6];
+                return Some(format!(
+                    "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+                    a[0], a[1], a[2], a[3], a[4], a[5]
+                ));
+            }
+            return None;
+        }
+        ptr = adapter.Next;
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn lookup_mac_for_ipv4(_target_ip: &str) -> Option<String> {
+    None
+}
+
+fn attach_pc_host_identity(target: &mut Value) {
+    let host_name = detect_pc_hostname();
+    target["hostName"] = json!(host_name);
+    if let Some(ip) = detect_primary_lan_ipv4() {
+        if let Some(mac) = lookup_mac_for_ipv4(&ip) {
+            target["macAddress"] = json!(mac);
+        }
+        target["lanIp"] = json!(ip);
+    }
+}
+
 /// True when `event` revokes the device `me` (the authenticated caller of an open event stream).
 fn revokes(event: Option<&Value>, me: &Value) -> bool {
     !me.is_null() && event.is_some_and(|e| e["type"] == "devices" && e["revoked"] == *me)
@@ -857,7 +964,11 @@ async fn dispatch(
             out
         }
         ["health"] if get => {
-            json!({"ok":true,"name":"modularchat","version":2,"release":"2.7.2","runtime":"rust","encrypted":state.store.encrypted})
+            let mut out = json!({"ok":true,"name":"modularchat","version":2,"release":"2.7.2","runtime":"rust","encrypted":state.store.encrypted});
+            if !state.config.is_android() {
+                attach_pc_host_identity(&mut out);
+            }
+            out
         }
         ["status"] if get => {
             let models = state.fresh_models().await;
@@ -953,17 +1064,46 @@ async fn dispatch(
         ["pair", "start"] if post => state.auth.start().await,
         ["pair"] if post => {
             status = 201;
-            let paired = state.auth.pair(&b, peer.ip()).await?;
+            let mut paired = state.auth.pair(&b, peer.ip()).await?;
+            if !state.config.is_android() {
+                attach_pc_host_identity(&mut paired);
+            }
             let _ = state.events.send(json!({"type":"devices"}));
             paired
         }
         ["privacy", "cache-key"] if get => state.store.call(Request::PrivacyKey).await?,
         ["devices"] if get => json!({"devices":state.store.call(Request::Devices).await?}),
         ["devices", id] if delete => {
+            if id.eq_ignore_ascii_case("local") {
+                return Err(Error::new(
+                    403,
+                    "O host Android embutido não pode ser removido.",
+                )
+                .extra("code", "PROTECTED_LOCAL_HOST"));
+            }
+            if state.config.is_android() {
+                let existing = state.store.call(Request::Devices).await?;
+                let protected = existing
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|d| d["id"].as_str() == Some(*id))
+                    .is_some_and(|d| {
+                        is_builtin_local_device_name(d["name"].as_str().unwrap_or_default())
+                    });
+                if protected {
+                    return Err(Error::new(
+                        403,
+                        "O host Android embutido não pode ser removido.",
+                    )
+                    .extra("code", "PROTECTED_LOCAL_HOST"));
+                }
+            }
             state
                 .store
                 .call(Request::RevokeDevice((*id).into()))
                 .await?;
+            state.auth.invalidate_device(id);
             let devices = state.store.call(Request::Devices).await?;
             // `revoked` ends that device's open event stream (auth only runs when a request starts).
             let _ = state.events.send(json!({"type":"devices","revoked":id}));
@@ -1240,6 +1380,22 @@ async fn dispatch(
                 }
                 return Err(Error::new(404, "Operação não encontrada.")
                     .extra("code", "OPERATION_NOT_FOUND"));
+            }
+            // Pre-warm provider models outside the per-chat lock when a generic route update
+            // might trigger an upstream `/models` refresh (up to 10 s per provider).
+            if rest.is_empty()
+                && put
+                && ["routeId", "model", "presetId", "effort"]
+                    .iter()
+                    .any(|k| b.get(*k).is_some())
+            {
+                let route = b["routeId"]
+                    .as_str()
+                    .or(b["model"].as_str())
+                    .unwrap_or_default();
+                if !route.is_empty() && presets::for_route(route)["id"] == "generic" {
+                    let _ = state.models().await;
+                }
             }
             let lock = state.locks.get(&c).await;
             let _guard = lock.lock().await;
@@ -1801,6 +1957,132 @@ mod tests {
                 200
             );
         }
+        state.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn android_builtin_local_host_cannot_be_revoked_via_devices_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let native = tempfile::tempdir().unwrap();
+        let mut config = Config::for_android(dir.path(), native.path()).unwrap();
+        config.address = "127.0.0.1:0".parse().unwrap();
+        let state = AppState::new(config).await.unwrap();
+        state.runner.stop();
+        state.auth.register_android_host(TOKEN).await.unwrap();
+
+        let list_req = HttpRequest::builder()
+            .method("GET")
+            .uri("/api/devices")
+            .extension(ConnectInfo("127.0.0.1:0".parse::<SocketAddr>().unwrap()))
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        let list_res = router(state.clone()).oneshot(list_req).await.unwrap();
+        assert_eq!(list_res.status(), 200);
+        let list_body: Value =
+            serde_json::from_slice(&list_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let local_id = list_body["devices"][0]["id"].as_str().unwrap().to_owned();
+        assert_eq!(list_body["devices"][0]["name"], "Android local");
+
+        // Attempting to revoke the built-in Android local device must be rejected with 403.
+        let del_req = HttpRequest::builder()
+            .method("DELETE")
+            .uri(format!("/api/devices/{local_id}"))
+            .extension(ConnectInfo("127.0.0.1:0".parse::<SocketAddr>().unwrap()))
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        let del_res = router(state.clone()).oneshot(del_req).await.unwrap();
+        assert_eq!(del_res.status(), 403);
+        let del_body: Value =
+            serde_json::from_slice(&del_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(del_body["code"], "PROTECTED_LOCAL_HOST");
+
+        // Credential must remain active and usable after the blocked delete attempt.
+        let verify_req = HttpRequest::builder()
+            .method("GET")
+            .uri("/api/devices")
+            .extension(ConnectInfo("127.0.0.1:0".parse::<SocketAddr>().unwrap()))
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            router(state.clone()).oneshot(verify_req).await.unwrap().status(),
+            200
+        );
+
+        // Android /api/health must not advertise PC host identity fields.
+        let health_req = HttpRequest::builder()
+            .method("GET")
+            .uri("/api/health")
+            .extension(ConnectInfo("127.0.0.1:0".parse::<SocketAddr>().unwrap()))
+            .body(Body::empty())
+            .unwrap();
+        let health_res = router(state.clone()).oneshot(health_req).await.unwrap();
+        let health_body: Value =
+            serde_json::from_slice(&health_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(health_body.get("hostName").is_none());
+
+        state.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pc_health_and_pair_include_pc_host_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            data_dir: dir.path().into(),
+            dist: dir.path().join("absent"),
+            address: "127.0.0.1:0".parse().unwrap(),
+            require_pairing: true,
+            providers: None,
+            max_generations: 1,
+            production: false,
+            native_lib_dir: None,
+            review: false,
+        };
+        let state = AppState::new(config).await.unwrap();
+        state.runner.stop();
+
+        let health_req = HttpRequest::builder()
+            .method("GET")
+            .uri("/api/health")
+            .extension(ConnectInfo("192.168.1.25:54321".parse::<SocketAddr>().unwrap()))
+            .body(Body::empty())
+            .unwrap();
+        let health_res = router(state.clone()).oneshot(health_req).await.unwrap();
+        assert_eq!(health_res.status(), 200);
+        let health_body: Value =
+            serde_json::from_slice(&health_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(health_body["ok"], true);
+        assert_eq!(health_body["name"], "modularchat");
+        assert!(
+            health_body["hostName"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty()),
+            "PC /api/health must expose non-empty hostName"
+        );
+
+        let started = state.auth.start().await;
+        let pair_req = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/pair")
+            .extension(ConnectInfo("192.168.1.25:54321".parse::<SocketAddr>().unwrap()))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"code": started["code"], "deviceName": "QR Phone"}).to_string(),
+            ))
+            .unwrap();
+        let pair_res = router(state.clone()).oneshot(pair_req).await.unwrap();
+        assert_eq!(pair_res.status(), 201);
+        let pair_body: Value =
+            serde_json::from_slice(&pair_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(pair_body["hostName"], health_body["hostName"]);
+
         state.shutdown().await;
     }
 }

@@ -396,7 +396,7 @@ impl Database {
                 previous_scene = location;
             }
         }
-        if group.len() >= 15 {
+        if group.len() >= 8 {
             groups.push(group);
         }
         let mut queued = 0;

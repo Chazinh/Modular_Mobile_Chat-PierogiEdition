@@ -1,0 +1,48 @@
+[package]
+name = "modularchat-installer"
+version = "5.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "modularchat_installer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ModularChatSetup"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["json"] }
+flate2 = "1.1"
+png = "0.18"
+rand = "0.9"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tao = "0.38"
+tar = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+uuid = { version = "1", features = ["v4"] }
+wry = "0.58"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
+] }
+
+[build-dependencies]
+flate2 = "1.1"
+tar = "0.4"
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = "s"

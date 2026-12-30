@@ -20,10 +20,17 @@ export function useResume(callback) {
 export function useNativeLifecycle() {
   useEffect(() => {
     if (!isNative()) return;
-    let alive = true, listener;
+    let alive = true, listener, wasInactive = false;
     import('@capacitor/app').then(async ({ App }) => {
       listener = await App.addListener('appStateChange', ({ isActive }) => {
-        if (isActive) window.dispatchEvent(new Event('mc:resume'));
+        if (!isActive) {
+          wasInactive = true;
+          return;
+        }
+        if (wasInactive) {
+          wasInactive = false;
+          window.dispatchEvent(new Event('mc:resume'));
+        }
       });
       if (!alive) listener.remove();
     }).catch(() => {});

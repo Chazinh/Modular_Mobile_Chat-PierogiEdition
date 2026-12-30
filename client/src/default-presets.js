@@ -46,6 +46,22 @@ export const DEFAULT_PRESETS = {
       available: true
     },
     {
+      id: "gemini-neon",
+      groupRoute: "antigravity:gemini-4-neon",
+      thinkingCanDisable: true,
+      thinkingDefault: true,
+      selectable: true,
+      label: "Gemini Neon",
+      family: "gemini",
+      preferredRoutes: ["antigravity:gemini-4-neon"],
+      routes: [{ id: "antigravity:gemini-4-neon" }],
+      efforts: ["low"],
+      defaultEffort: "low",
+      thinking: "level",
+      sampling: "default",
+      available: true
+    },
+    {
       id: "gemma-4",
       groupRoute: "colab:gemma-4-31b",
       selectable: true,

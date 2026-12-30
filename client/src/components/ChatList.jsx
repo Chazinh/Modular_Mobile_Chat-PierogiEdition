@@ -21,7 +21,7 @@ function preview(text) {
 
 const PULL_TRIGGER = 96; // finger travel (px) that triggers the refresh when released
 
-export default function ChatList({ hostStatus, chats, offline, status, onRefresh, error, archivedView, switchingArchived, query, onQuery, onToggleArchived, onOpen, onCreate, onChanged, fontSize, onFontSize, onResetServer }) {
+export default function ChatList({ hostStatus, chats, offline, status, onRefresh, error, archivedView, switchingArchived, query, onQuery, onToggleArchived, onOpen, onCreate, onChanged, onDeletedChat, fontSize, onFontSize, onResetServer, desktopSidebar = false, activeChatId = null }) {
   const confirm = useConfirm();
   useLanguage();
   const [sheet, setSheet] = useState(null);
@@ -38,7 +38,7 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
 
   const openDrawer = () => { resetPull(); setDrawerOpen(true); };
   useLayer(drawerOpen, () => setDrawerOpen(false));
-  const drawerGesture = useDrawerGesture(openDrawer, !drawerOpen && !sheet && !viewerAvatar && !renameChat, { edgePx: 48, edgeOnly: false });
+  const drawerGesture = useDrawerGesture(openDrawer, !desktopSidebar && !drawerOpen && !sheet && !viewerAvatar && !renameChat, { edgePx: 48, edgeOnly: false });
 
   async function handleCreate() {
     if (!await confirm(tr("Deseja criar uma nova conversa?"))) return;
@@ -137,13 +137,16 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
   }
 
   return (
-    <div {...drawerGesture} className="mc-list fixed inset-0 z-30 flex flex-col bg-bgDark">
-      {/* Detached floating header with individual liquid-glass bubbles */}
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3" style={{ paddingTop: 'calc(var(--sat) + 8px)' }}>
+    <div {...(desktopSidebar ? {} : drawerGesture)} className={desktopSidebar ? 'mc-list mc-desktop-list flex flex-col' : 'mc-list fixed inset-0 z-30 flex flex-col bg-bgDark'}>
+      {/* Detached floating header with individual smoked-plum acrylic bubbles (or docked in desktop sidebar) */}
+      <header
+        className={desktopSidebar ? 'shrink-0 px-3 pb-2 pt-3' : 'pointer-events-none fixed inset-x-0 top-0 z-30 px-3'}
+        style={desktopSidebar ? undefined : { paddingTop: 'calc(var(--sat) + 8px)' }}
+      >
         <div className="mc-col flex items-center justify-between gap-2">
           {/* Title isolated in its own bubble */}
-          <div className="mc-glass-pill pointer-events-auto flex items-center gap-2.5 rounded-full px-4 py-2 shadow-lg">
-            <h1 className="text-[19px] font-extrabold tracking-tight">{archivedView ? tr("Arquivados") : tr("Conversas")}</h1>
+          <div className="mc-glass-pill pointer-events-auto flex h-10 items-center gap-2.5 rounded-full px-4 shadow-lg">
+            <h1 className="text-[18px] font-bold tracking-tight">{archivedView ? tr("Arquivados") : tr("Conversas")}</h1>
             <span
               role="status"
               title={statusLabel}
@@ -153,7 +156,7 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
           </div>
 
           {/* Action icons in individual round bubbles */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={onToggleArchived}
               disabled={switchingArchived}
@@ -161,41 +164,41 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
               className="mc-glass-pill mc-bubble pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full shadow-lg"
               aria-label={archivedView ? tr("Conversas") : tr("Arquivados")}
             >
-              {archivedView ? <ArchiveRestore size={19} /> : <Archive size={19} />}
+              {archivedView ? <ArchiveRestore size={18} /> : <Archive size={18} />}
             </button>
             <button
               onClick={openDrawer}
               className="mc-glass-pill mc-bubble pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full shadow-lg"
               aria-label={tr("Configurações")}
             >
-              <Settings size={19} />
+              <Settings size={18} />
             </button>
             <button
               onClick={handleCreate}
               className="mc-bubble mc-glass-accent pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full shadow-lg"
               aria-label={tr("Novo chat")}
             >
-              <Plus size={20} />
+              <Plus size={19} />
             </button>
           </div>
         </div>
       </header>
 
-      <div
-        ref={pullRef}
-        aria-hidden="true"
-        className={`mc-pull mc-glass-pill pointer-events-none fixed left-1/2 z-20 flex h-9 w-9 items-center justify-center rounded-full shadow-lg ${spinning ? 'mc-pull-spinning' : ''}`}
-        style={{ top: 'calc(var(--sat) + 64px)' }}
-      >
-        <RefreshCw size={18} className={spinning ? 'animate-spin' : ''} />
-      </div>
+      {!desktopSidebar && (
+        <div
+          ref={pullRef}
+          aria-hidden="true"
+          className={`mc-pull mc-glass-pill pointer-events-none fixed left-1/2 z-20 flex h-9 w-9 items-center justify-center rounded-full shadow-lg ${spinning ? 'mc-pull-spinning' : ''}`}
+          style={{ top: 'calc(var(--sat) + 64px)' }}
+        >
+          <RefreshCw size={18} className={spinning ? 'animate-spin' : ''} />
+        </div>
+      )}
 
       <div
         ref={scrollRef}
         className="flex-1 overflow-y-auto pb-6"
-        style={{
-          paddingTop: 'calc(var(--sat) + 68px)',
-        }}
+        style={desktopSidebar ? { paddingTop: '6px' } : { paddingTop: 'calc(var(--sat) + 62px)' }}
       >
         <div className="mc-col">
           {hostStatus && <div className="shrink-0 mb-3">{hostStatus}</div>}
@@ -215,7 +218,7 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
             </div>
           )}
           {chats.map((c) => (
-            <ChatRow key={c.id} chat={c} onOpen={onOpen} onMenu={setSheet} onViewAvatar={setViewerAvatar} />
+            <ChatRow key={c.id} chat={c} active={desktopSidebar && activeChatId === c.id} onOpen={onOpen} onMenu={setSheet} onViewAvatar={setViewerAvatar} />
           ))}
         </div>
       </div>
@@ -243,8 +246,13 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
             danger
             label={tr("Excluir (recuperável por 30 dias)")}
             onClick={async () => {
-              if (await confirm(tr("Excluir \"{0}\"? Ela fica na lixeira por 30 dias.", [sheet.name]))) act(() => api.deleteChat(sheet.id), tr("Movida para a lixeira"));
-              else setSheet(null);
+              const target = sheet;
+              if (await confirm(tr("Excluir \"{0}\"? Ela fica na lixeira por 30 dias.", [target.name]))) {
+                await act(async () => {
+                  await api.deleteChat(target.id);
+                  onDeletedChat?.(target.id);
+                }, tr("Movida para a lixeira"));
+              } else setSheet(null);
             }}
           />
         </Sheet>
@@ -287,11 +295,11 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
 }
 
 // Memoized: the list only re-renders conversations whose content changed (see App.jsx, which reuses equal objects).
-const ChatRow = memo(function ChatRow({ chat, onOpen, onMenu, onViewAvatar }) {
+const ChatRow = memo(function ChatRow({ chat, active = false, onOpen, onMenu, onViewAvatar }) {
   useLanguage();
   const press = useLongPress(() => onMenu(chat), 550);
   return (
-    <button {...press} className="mc-list-row flex w-full items-center gap-3 px-3 py-2 text-left active:bg-cardDarkHover" onClick={(e) => onOpen(chat.id, e.currentTarget)}>
+    <button {...press} className={`mc-list-row flex w-full items-center gap-3 px-2.5 py-2 text-left ${active ? 'mc-list-row-active' : ''}`} onClick={(e) => onOpen(chat.id, e.currentTarget)}>
       <span
         role="button"
         tabIndex={0}
@@ -306,24 +314,26 @@ const ChatRow = memo(function ChatRow({ chat, onOpen, onMenu, onViewAvatar }) {
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="flex min-w-0 items-center gap-1.5 text-[17px] font-bold">
-            {chat.pinned && <Pin size={13} className="shrink-0 text-accentPurpleLight" />}
+          <span className="flex min-w-0 items-center gap-1.5 text-[15.5px] font-semibold">
+            {chat.pinned && <Pin size={12} className="shrink-0 text-accentPurpleLight" />}
             <span className="truncate">{chat.name}</span>
           </span>
-          <span className="shrink-0 text-sm text-textMuted">{timeAgo(chat.updatedAt)}</span>
+          <span className="shrink-0 text-[12px] text-textMuted">{timeAgo(chat.updatedAt)}</span>
         </div>
-        <p className="mt-0.5 line-clamp-2 text-[14px] leading-snug text-gray-300">{preview(chat.lastMessage)}</p>
-        <div className="mt-1 flex items-center gap-2 text-[11px] text-textMuted">
-          {chat.generating && (
-            <span className="flex items-center gap-1 text-accentPurpleLight">
-              <span className="h-1.5 w-1.5 rounded-full bg-accentPurpleLight" />{tr(" respondendo\n            ")}</span>
-          )}
-          {chat.pendingJobs > 0 && (
-            <span className="flex items-center gap-1">
-              <BrainIcon size={11} />{tr(" memória pendente (")}{chat.pendingJobs})
-            </span>
-          )}
-        </div>
+        <p className="mt-0.5 line-clamp-2 text-[13.5px] leading-snug text-textMuted">{preview(chat.lastMessage)}</p>
+        {(chat.generating || chat.pendingJobs > 0) && (
+          <div className="mt-1 flex items-center gap-2 text-[11px] text-textMuted">
+            {chat.generating && (
+              <span className="flex items-center gap-1 text-accentPurpleLight">
+                <span className="h-1.5 w-1.5 rounded-full bg-accentPurpleLight" />{tr(" respondendo\n            ")}</span>
+            )}
+            {chat.pendingJobs > 0 && (
+              <span className="flex items-center gap-1">
+                <BrainIcon size={11} />{tr(" memória pendente (")}{chat.pendingJobs})
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </button>
   );

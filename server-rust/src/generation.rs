@@ -462,7 +462,7 @@ impl Manager {
         let mut plan = presets::request(&conv_for_plan, vec![], &validation);
         let requested_route = s(&conv, "routeId");
         let is_antigravity = crate::antigravity::is_antigravity_route(&requested_route)
-            || s(&conv, "presetId") == "gemini-helium";
+            || matches!(s(&conv, "presetId").as_str(), "gemini-helium" | "gemini-neon");
         let backend = if self.config.is_android() && requested_route == "mobile-local" {
             crate::providers::SelectedBackend::Local
         } else if !self.config.is_android() && is_antigravity {
@@ -603,12 +603,48 @@ impl Manager {
         backend: crate::providers::SelectedBackend,
     ) {
         let query = s(&data["current"], "userText");
+        let persona = data["conv"]["persona"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Alex");
+        let pairs_slice = data["pairs"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let scene_res = context::resolve_scene_presence(&data["scene"], &query, pairs_slice, persona);
+        let persona_key = rules::key(persona);
+        let scene_entities: Vec<String> = scene_res
+            .effective_present
+            .iter()
+            .map(|name| rules::key(name))
+            .filter(|k| !k.is_empty() && *k != persona_key)
+            .collect();
+        // When the user sends a short reaction ("Olho para ela. 'Tem certeza?'"),
+        // enrich ONLY the semantic embedding input with the tail of the previous assistant turn
+        // while keeping `queryText` clean for lexical and rare-anchor matching.
+        let embed_query = if query.chars().count() < 180 {
+            if let Some(prev_asst) = pairs_slice
+                .last()
+                .and_then(|p| p["assistant"].as_str())
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                let total_chars = prev_asst.chars().count();
+                let tail: String = if total_chars > 320 {
+                    prev_asst.chars().skip(total_chars - 320).collect()
+                } else {
+                    prev_asst.to_owned()
+                };
+                format!("{tail}\n{query}")
+            } else {
+                query.clone()
+            }
+        } else {
+            query.clone()
+        };
         let (vector, emb_model) = if !matches!(backend, crate::providers::SelectedBackend::Local)
             && self.local.embed_available()
         {
             let emb_fut = async {
                 let fp = self.local.fingerprint().await;
-                let vec = self.local.embed_text(&query, true).await.ok();
+                let vec = self.local.embed_text(&embed_query, true).await.ok();
                 (vec, fp)
             };
             tokio::select! {
@@ -624,6 +660,12 @@ impl Manager {
         } else {
             (None, self.local.fast_fingerprint())
         };
+        let initial_window_start = pairs_slice
+            .get(pairs_slice.len().saturating_sub(ctx.selected_history_len))
+            .map(|p| crate::n(p, "seq"))
+            .unwrap_or_else(|| crate::n(&data["current"], "seq"));
+        let window_start =
+            context::retrieval_window_start_for_plan(&data, &plan).max(initial_window_start);
         let enriched = if g.is_cancelled() {
             None
         } else {
@@ -635,8 +677,9 @@ impl Manager {
                         "queryText": query,
                         "queryVec": vector,
                         "embeddingModel": emb_model,
+                        "sceneEntities": scene_entities,
                         "beforeSeq": data["beforeSeq"],
-                        "windowStartSeq": context::retrieval_window_start_for_plan(&data, &plan),
+                        "windowStartSeq": window_start,
                         "limit": 24
                     })))
                     .await?;
@@ -1095,7 +1138,8 @@ impl Manager {
         } else {
             "interrupted"
         };
-        let mut visible = g.output.lock().await.buffer.clone();
+        let raw_visible = g.output.lock().await.buffer.clone();
+        let mut visible = raw_visible.clone();
         // A reply that ran into the hard cut ends at its last complete sentence instead of mid-word.
         if (capped
             || finish.as_deref() == Some("length")
@@ -1132,7 +1176,6 @@ impl Manager {
                 let extreme_ratio_miss = (pct == 0.0 || pct == 100.0) && before["ratioOk"] != true;
                 server_capped
                     || before["languageOk"] != true
-                    || before["sizeOk"] != true
                     || extreme_ratio_miss
             } else {
                 before["ok"] != true || server_capped
@@ -1141,12 +1184,33 @@ impl Manager {
             && !stopped
             && error.is_none()
             // a reply cut by the upstream limit is never rewritten: continuing it completes it;
-            // a reply cut locally at bot_limit without upstream length exhaustion can be condensed cleanly
+            // a reply cut locally at bot_limit without upstream length exhaustion is analyzed and edited to fit the user's margin
             && (status == "complete" || server_capped)
             && needs_style_repair
         {
-            let repair_body = style_policy::repair_body(&plan.body, &visible,
-                &style_policy::instruction_settings(&before,pct,&global_settings));
+            let repair_body = if server_capped {
+                let raw_before =
+                    style_policy::assess_settings(&raw_visible, size, pct, &global_settings);
+                let persona = conv["persona"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Alex");
+                let instr = style_policy::ceiling_edit_instruction(
+                    &raw_before,
+                    g.bot_limit,
+                    pct,
+                    &global_settings,
+                );
+                style_report["reason"] = json!("ceiling_cap");
+                style_report["rawCharacters"] = raw_before["characters"].clone();
+                style_policy::ceiling_edit_body(&plan.body, &raw_visible, persona, &instr)
+            } else {
+                style_policy::repair_body(
+                    &plan.body,
+                    &visible,
+                    &style_policy::instruction_settings(&before, pct, &global_settings),
+                )
+            };
             style_report["inputEstimate"] = json!(rules::estimate_messages(repair_body["messages"].as_array().unwrap()));
             let repair = async {
                 if g.is_cancelled() {

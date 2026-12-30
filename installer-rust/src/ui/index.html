@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>ModularChat 5.0 — Setup</title>
+<style>
+  :root {
+    --bg: #100b10;
+    --gl-top: rgba(42, 24, 38, 0.78);
+    --gl-bot: rgba(23, 14, 22, 0.88);
+    --gl-input: rgba(14, 9, 15, 0.64);
+    --plum-top: #822257;
+    --plum-bot: #4c1133;
+    --plum-soft: #e692c4;
+    --rose: #f4b6e0;
+    --lilac: #c4b2f6;
+    --ice: #a8d6ec;
+    --gold: #ffdece;
+    --text: #f5eef3;
+    --text-dim: rgba(240, 224, 235, 0.74);
+    --text-muted: rgba(230, 206, 222, 0.52);
+    --hairline: rgba(255, 226, 244, 0.13);
+    --ok: #34d399;
+    --err: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    color: var(--text);
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", system-ui, sans-serif;
+    font-size: 13px;
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(125% 58% at 6% 0%, rgba(132, 34, 90, 0.34), transparent 64%),
+      radial-gradient(110% 56% at 96% 100%, rgba(74, 28, 92, 0.26), transparent 64%),
+      linear-gradient(175deg, #170f16, #100b10 48%, #150e17);
+    user-select: none;
+  }
+  input { user-select: text; }
+  .wrap { display: flex; flex-direction: column; height: 100vh; }
+  .header {
+    height: 54px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--hairline);
+    background: rgba(20, 12, 20, 0.72);
+  }
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .brand img {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    box-shadow: 0 3px 12px rgba(130, 34, 87, 0.52);
+  }
+  .brand-title { font-size: 15px; font-weight: 700; }
+  .brand-sub { font-size: 11px; color: var(--text-muted); }
+
+  .lang-group {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline);
+    background: rgba(16, 10, 16, 0.74);
+    gap: 2px;
+  }
+  .lang-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .lang-btn.active {
+    background: linear-gradient(180deg, var(--plum-top), var(--plum-bot));
+    color: #fff;
+  }
+
+  .steps {
+    display: flex;
+    gap: 8px;
+    padding: 10px 20px 0;
+  }
+  .step-pill {
+    flex: 1;
+    text-align: center;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline);
+    background: rgba(28, 16, 27, 0.6);
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .step-pill.active {
+    color: #fff;
+    border-color: rgba(230, 146, 196, 0.44);
+    background: linear-gradient(180deg, rgba(130, 34, 87, 0.45), rgba(76, 17, 51, 0.6));
+  }
+  .step-pill.done {
+    color: #86efac;
+    border-color: rgba(52, 211, 153, 0.36);
+  }
+
+  .main {
+    flex: 1;
+    padding: 12px 20px 14px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .card {
+    position: relative;
+    isolation: isolate;
+    flex: 1;
+    min-height: 0;
+    padding: 16px 20px;
+    border-radius: 18px;
+    border: 1px solid var(--hairline);
+    background: linear-gradient(180deg, var(--gl-top), var(--gl-bot));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 14px 32px -16px rgba(0,0,0,0.7);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
+  }
+  .card-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-right: 2px;
+  }
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    padding: 1px;
+    background: conic-gradient(from 215deg, var(--rose), var(--gold) 18%, var(--lilac) 38%, var(--ice) 56%, var(--plum-soft) 78%, var(--rose));
+    opacity: 0.34;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  h1 { margin: 0; font-size: 18px; font-weight: 700; }
+  .desc { margin: 0; color: var(--text-dim); line-height: 1.42; font-size: 12px; }
+
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11.5px; font-weight: 600; color: var(--text-dim); }
+  .row { display: flex; gap: 8px; }
+  input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 226, 244, 0.16);
+    background: var(--gl-input);
+    color: var(--text);
+    font-size: 12px;
+    outline: none;
+  }
+  input[type="text"]:focus { border-color: var(--plum-soft); }
+
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text);
+  }
+  .check-row input { width: 15px; height: 15px; accent-color: var(--plum-top); flex: none; }
+
+  .safety {
+    padding: 8px 11px;
+    border-radius: 11px;
+    border: 1px solid rgba(52, 211, 153, 0.30);
+    background: rgba(52, 211, 153, 0.08);
+    color: #d1fae5;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .err-box {
+    padding: 8px 11px;
+    border-radius: 11px;
+    border: 1px solid rgba(251, 113, 133, 0.45);
+    background: rgba(244, 63, 94, 0.14);
+    color: #fecdd3;
+    font-size: 12px;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 12px;
+    border-radius: 999px;
+    background: rgba(14, 9, 15, 0.72);
+    border: 1px solid var(--hairline);
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--plum-top), var(--plum-soft));
+    transition: width .25s ease;
+  }
+
+  .kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 10px; font-size: 12px; }
+  .kv-k { color: var(--text-muted); }
+  .kv-v { font-family: "Cascadia Mono", "Consolas", monospace; color: var(--rose); word-break: break-all; }
+
+  .footer {
+    flex: none;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 226, 244, 0.08);
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+  .btn {
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 11px;
+    border: 1px solid var(--hairline);
+    background: linear-gradient(180deg, rgba(50, 30, 46, 0.9), rgba(30, 18, 29, 0.95));
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--plum-soft); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary {
+    border-color: rgba(255, 212, 240, 0.28);
+    background:
+      radial-gradient(125% 130% at 24% 0%, rgba(255,255,255,0.22), transparent 58%),
+      linear-gradient(180deg, rgba(130, 34, 87, 0.96), rgba(76, 17, 51, 0.98));
+    color: #fff;
+    box-shadow: 0 8px 20px -8px rgba(130, 34, 87, 0.72);
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="header">
+    <div class="brand">
+      <img src="/assets/logo.png" alt="ModularChat" />
+      <div>
+        <div class="brand-title" data-i18n="brand.title">ModularChat 5.0</div>
+        <div class="brand-sub" data-i18n="brand.subtitle">Native Rust Windows Installer</div>
+      </div>
+    </div>
+    <div class="lang-group">
+      <button class="lang-btn" data-lang="en">EN</button>
+      <button class="lang-btn" data-lang="pt-BR">PT-BR</button>
+      <button class="lang-btn" data-lang="zh-TW">繁體</button>
+    </div>
+  </header>
+
+  <div class="steps">
+    <div id="sp-1" class="step-pill active" data-i18n="step.1">1. Locations</div>
+    <div id="sp-2" class="step-pill" data-i18n="step.2">2. Installing</div>
+    <div id="sp-3" class="step-pill" data-i18n="step.3">3. Ready</div>
+  </div>
+
+  <main class="main">
+    <!-- STEP 1 -->
+    <section id="view-1" class="card">
+      <div class="card-body">
+        <h1 data-i18n="welcome.heading">Install ModularChat 5.0</h1>
+        <p class="desc" data-i18n="welcome.desc"></p>
+
+        <div class="field">
+          <label data-i18n="field.installDir">Installation Directory</label>
+          <div class="row">
+            <input id="inp-install" type="text" />
+            <button id="btn-pick-install" class="btn" data-i18n="field.browse">Browse...</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label data-i18n="field.dataDir">Data Directory (Encrypted Vault &amp; Settings)</label>
+          <div class="row">
+            <input id="inp-data" type="text" />
+            <button id="btn-pick-data" class="btn" data-i18n="field.browse">Browse...</button>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <label class="check-row"><input id="chk-start" type="checkbox" checked /><span data-i18n="opt.startMenu"></span></label>
+          <label class="check-row"><input id="chk-desktop" type="checkbox" checked /><span data-i18n="opt.desktop"></span></label>
+        </div>
+
+        <div class="safety" data-i18n="safety.notice"></div>
+        <div id="err-1" class="err-box hidden"></div>
+      </div>
+
+      <div class="footer">
+        <button id="btn-cancel" class="btn" data-i18n="btn.cancel">Cancel</button>
+        <button id="btn-install" class="btn btn-primary" data-i18n="btn.install">Install ModularChat 5.0</button>
+      </div>
+    </section>
+
+    <!-- STEP 2 -->
+    <section id="view-2" class="card hidden" style="justify-content:center;">
+      <div class="card-body" style="justify-content:center;">
+        <h1 data-i18n="progress.heading">Installing ModularChat 5.0...</h1>
+        <p id="prog-text" class="desc" data-i18n="progress.staging"></p>
+        <div class="progress-track"><div id="prog-bar" class="progress-fill"></div></div>
+        <div id="prog-pct" style="font-family:monospace;color:var(--rose);font-weight:700;">0%</div>
+        <div id="err-2" class="err-box hidden"></div>
+      </div>
+    </section>
+
+    <!-- STEP 3 -->
+    <section id="view-3" class="card hidden">
+      <div class="card-body">
+        <h1 data-i18n="done.heading">Installation Complete</h1>
+        <p class="desc" data-i18n="done.desc"></p>
+        <div class="kv">
+          <span class="kv-k" data-i18n="done.installPath">Installed to</span>
+          <span id="done-inst" class="kv-v"></span>
+          <span class="kv-k" data-i18n="done.dataPath">Data directory</span>
+          <span id="done-data" class="kv-v"></span>
+        </div>
+        <div class="safety" data-i18n="safety.notice"></div>
+        <label class="check-row" style="margin-top:4px;">
+          <input id="chk-launch" type="checkbox" checked />
+          <span data-i18n="done.launch">Launch ModularChat 5.0 Server Manager now</span>
+        </label>
+      </div>
+      <div class="footer">
+        <button id="btn-finish" class="btn btn-primary" data-i18n="btn.finish">Finish</button>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+(() => {
+  const TOKEN = "__MC_SETUP_TOKEN__";
+  let dicts = {};
+  let lang = "en";
+  let currentStepKey = "progress.staging";
+  const $ = (id) => document.getElementById(id);
+
+  function t(k) { return (dicts[lang] && dicts[lang][k]) || (dicts["en"] && dicts["en"][k]) || k; }
+  function applyI18n() {
+    document.documentElement.lang = lang;
+    document.title = t("window.title");
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    $("prog-text").textContent = t(currentStepKey);
+    document.querySelectorAll(".lang-btn").forEach((b) => b.classList.toggle("active", b.dataset.lang === lang));
+  }
+
+  async function api(path, method = "GET", body = null) {
+    const opts = { method, headers: { "X-MC-Token": TOKEN } };
+    if (body !== null) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const r = await fetch(path, opts);
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    return data;
+  }
+
+  function showStep(n) {
+    [1, 2, 3].forEach((i) => {
+      $(`view-${i}`).classList.toggle("hidden", i !== n);
+      const pill = $(`sp-${i}`);
+      pill.classList.toggle("active", i === n);
+      pill.classList.toggle("done", i < n);
+    });
+  }
+
+  document.querySelectorAll(".lang-btn").forEach((b) => {
+    b.onclick = async () => {
+      lang = b.dataset.lang;
+      applyI18n();
+      try { await api("/api/lang", "POST", { language: lang }); } catch (_) {}
+    };
+  });
+
+  $("btn-pick-install").onclick = async () => {
+    const res = await api("/api/pick-dir", "POST", { initialDir: $("inp-install").value });
+    if (res.path) $("inp-install").value = res.path;
+  };
+  $("btn-pick-data").onclick = async () => {
+    const res = await api("/api/pick-dir", "POST", { initialDir: $("inp-data").value });
+    if (res.path) $("inp-data").value = res.path;
+  };
+  $("btn-cancel").onclick = () => api("/api/finish", "POST", { launch: false });
+  $("btn-finish").onclick = () => api("/api/finish", "POST", { launch: $("chk-launch").checked });
+
+  $("btn-install").onclick = async () => {
+    $("err-1").classList.add("hidden");
+    showStep(2);
+    try {
+      await api("/api/install", "POST", {
+        installDir: $("inp-install").value.trim(),
+        dataDir: $("inp-data").value.trim(),
+        createStartMenu: $("chk-start").checked,
+        createDesktopShortcut: $("chk-desktop").checked,
+        language: lang,
+      });
+      const timer = setInterval(async () => {
+        try {
+          const p = await api("/api/progress");
+          currentStepKey = p.stepKey || "progress.staging";
+          $("prog-text").textContent = t(currentStepKey);
+          $("prog-bar").style.width = `${p.percent || 0}%`;
+          $("prog-pct").textContent = `${p.percent || 0}%`;
+          if (p.phase === "done" && p.summary) {
+            clearInterval(timer);
+            $("done-inst").textContent = p.summary.installDir;
+            $("done-data").textContent = p.summary.dataDir;
+            showStep(3);
+          } else if (p.phase === "error") {
+            clearInterval(timer);
+            $("err-2").textContent = `${t("err.prefix")}: ${p.error}`;
+            $("err-2").classList.remove("hidden");
+          }
+        } catch (_) {}
+      }, 220);
+    } catch (err) {
+      showStep(1);
+      $("err-1").textContent = `${t("err.prefix")}: ${err.message}`;
+      $("err-1").classList.remove("hidden");
+    }
+  };
+
+  async function boot() {
+    const init = await api("/api/init");
+    dicts = init.dictionaries || {};
+    lang = init.language || "en";
+    $("inp-install").value = init.defaultInstallDir || "";
+    $("inp-data").value = init.defaultDataDir || "";
+    if (init.noShortcuts) {
+      $("chk-start").checked = false;
+      $("chk-desktop").checked = false;
+    }
+    applyI18n();
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

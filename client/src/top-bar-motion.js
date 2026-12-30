@@ -33,6 +33,10 @@ export class TopBarMotion {
 
   // Final button positions relative to the dot (measured without transforms, once per gesture).
   measure() {
+    if (!this.bar || !this.handle) {
+      this.items = [];
+      return;
+    }
     const items = Array.from(this.bar.querySelectorAll('[data-bar-item]'));
     for (const el of items) el.style.transform = '';
     const h = this.handle.getBoundingClientRect();
@@ -55,13 +59,19 @@ export class TopBarMotion {
     // bubble: swells (with a slight spring breathing from the velocity), then pops by expanding and fading
     const wobble = 1 + clamp(this.v / 40, -0.08, 0.08);
     const size = (9 + (BUBBLE - 9) * ease(grow)) * (1 + pop * 0.55);
-    this.bubble.style.transform = `translate3d(-50%,-50%,0) scale(${(size / BUBBLE * wobble).toFixed(4)},${(size / BUBBLE / wobble).toFixed(4)})`;
-    this.bubble.style.opacity = (p <= 0.001 ? 0 : clamp(grow * 3, 0, 1) * (1 - pop)).toFixed(3);
-    this.ring.style.transform = `translate3d(-50%,-50%,0) scale(${(1 + pop * 1.6).toFixed(4)})`;
-    this.ring.style.opacity = (pop > 0 && pop < 1 ? (1 - pop) * 0.9 : 0).toFixed(3);
+    if (this.bubble?.style) {
+      this.bubble.style.transform = `translate3d(-50%,-50%,0) scale(${(size / BUBBLE * wobble).toFixed(4)},${(size / BUBBLE / wobble).toFixed(4)})`;
+      this.bubble.style.opacity = (p <= 0.001 ? 0 : clamp(grow * 3, 0, 1) * (1 - pop)).toFixed(3);
+    }
+    if (this.ring?.style) {
+      this.ring.style.transform = `translate3d(-50%,-50%,0) scale(${(1 + pop * 1.6).toFixed(4)})`;
+      this.ring.style.opacity = (pop > 0 && pop < 1 ? (1 - pop) * 0.9 : 0).toFixed(3);
+    }
     // the dot becomes the bubble's glowing core and disappears when it pops
-    this.handle.style.opacity = (1 - pop).toFixed(3);
-    this.handle.style.transform = `scale(${(1 + grow * 0.6).toFixed(3)})`;
+    if (this.handle?.style) {
+      this.handle.style.opacity = (1 - pop).toFixed(3);
+      this.handle.style.transform = `scale(${(1 + grow * 0.6).toFixed(3)})`;
+    }
     // buttons: leave the bubble center for their places, growing; past 1 (rubber band) they stretch a little
     const over = Math.max(0, p - 1);
     for (const it of this.items) {
@@ -73,7 +83,9 @@ export class TopBarMotion {
       it.el.style.transform = q >= 1 && over === 0 ? '' : `translate3d(${(it.dx * k).toFixed(2)}px,${(it.dy * k + over * 14).toFixed(2)}px,0) scale(${(s * stretch).toFixed(4)},${(s / stretch).toFixed(4)})`;
       it.el.style.opacity = q.toFixed(3);
     }
-    this.bar.style.visibility = p <= 0.001 ? 'hidden' : '';
+    if (this.bar?.style) {
+      this.bar.style.visibility = p <= 0.001 ? 'hidden' : '';
+    }
   }
 
   setState(state) {

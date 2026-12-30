@@ -195,3 +195,106 @@ test('escadinha: segurando o menu, encostar nas pontas não desmonta a escada no
     g.requestAnimationFrame = saved.raf;
   }
 });
+
+test('escadinha v5.0: abertura 5 blocos tem degrau visível e fechamento inicia escada reversa no frame 1 sem recorte', async () => {
+  const fs = await import('node:fs');
+  const drawerCss = fs.readFileSync(new URL('../client/src/drawer.css', import.meta.url), 'utf8');
+  assert.match(drawerCss, /\.mc-drawer-main-scroller\s*\{[^}]*margin-left:\s*-440px/, 'scroller precisa de sangria esquerda estática para não cortar escada reversa');
+  assert.match(drawerCss, /\.mc-drawer-main-scroller\s*\{[^}]*pointer-events:\s*none/, 'margem esquerda transparente deve deixar toques passarem para o scrim');
+  assert.match(drawerCss, /\.mc-drawer-main-scroller\s*>\s*\.mc-elastic-wrapper\s*\{[^}]*pointer-events:\s*auto/, 'coluna do menu deve continuar interativa e rolável');
+  assert.doesNotMatch(drawerCss, /margin-inline:\s*-100vw/, 'sem hack de relayout -100vw');
+
+  const g = globalThis;
+  const saved = { window: g.window, raf: g.requestAnimationFrame, caf: g.cancelAnimationFrame, matchMedia: g.matchMedia, perf: g.performance };
+  let nowMs = 1000;
+  g.performance = { now: () => nowMs };
+  g.window = { innerHeight: 844 };
+  g.matchMedia = () => ({ matches: false });
+  g.requestAnimationFrame = () => 1;
+  g.cancelAnimationFrame = () => {};
+  try {
+    const classes = new Set();
+    const scroller = { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } };
+    const wrapper = { parentElement: scroller };
+    const items = Array.from({ length: 5 }, (_, i) => ({
+      style: {},
+      parentElement: wrapper,
+      getBoundingClientRect: () => ({ top: i * 110, bottom: i * 110 + 96, height: 96 }),
+    }));
+    const root = { style: {} };
+    const panel = {
+      offsetWidth: 336,
+      style: {},
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
+      closest: (sel) => (sel === '.mc-drawer' ? root : null),
+    };
+    const scrim = { style: {} };
+    const off = (el) => Number(/translate3d\((-?[\d.]+)px/.exec(el.style.transform || 'translate3d(0px')[1]);
+    let closedCount = 0;
+
+    const motion = new PanelMotion({
+      panel,
+      scrim,
+      axis: 'x',
+      closed: 360,
+      onClosed: () => { closedCount++; },
+      stagger: () => items,
+    });
+
+    // 1. Abertura: topo lidera e degrau total é amplo (>= 120px)
+    motion.open();
+    assert.equal(motion.stagger.dir, 1);
+    let maxOpenSpread = 0;
+    for (let f = 0; f < 60; f++) {
+      nowMs += 16;
+      if (motion.mode) motion.tick(nowMs);
+      else if (motion.stagger.items) motion.stagger.draw(nowMs);
+      if (motion.stagger.items) maxOpenSpread = Math.max(maxOpenSpread, off(items[4]) - off(items[0]));
+      if (!motion.mode && motion.stagger.items && !motion.stagger.draw(nowMs)) break;
+    }
+    assert.ok(maxOpenSpread >= 120, `degrau de abertura precisa ser bem visível (spread=${maxOpenSpread.toFixed(1)}px)`);
+    assert.ok(motion.stagger.autoK < 600, `menu agrupado de 5 blocos deve usar k suave (${motion.stagger.autoK})`);
+
+    // Finaliza abertura até o repouso
+    while (motion.stagger.items && motion.stagger.draw((nowMs += 16)) && nowMs < 8000);
+    motion.stagger.release();
+    assert.equal(motion.x, 0);
+
+    // 2. Fechamento imediato a partir de aberto: dir === -1 já no frame 1 (sem atraso de histerese)
+    motion.close();
+    assert.equal(motion.stagger.dir, -1, 'escada reversa deve engatar imediatamente ao fechar');
+    let firstFrameReversed = false;
+    let maxCloseSpread = 0;
+    let minLeftOffset = 0;
+    for (let f = 0; f < 60; f++) {
+      nowMs += 16;
+      if (motion.mode) motion.tick(nowMs);
+      else if (motion.stagger.items) motion.stagger.draw(nowMs);
+      if (f === 0) firstFrameReversed = off(items[0]) < off(items[4]);
+      if (motion.stagger.items) {
+        maxCloseSpread = Math.max(maxCloseSpread, off(items[4]) - off(items[0]));
+        minLeftOffset = Math.min(minLeftOffset, off(items[0]));
+      }
+      if (!motion.mode) break;
+    }
+    assert.ok(firstFrameReversed, 'base lidera e topo atrasa já no primeiro frame do fechamento');
+    assert.ok(maxCloseSpread >= 120, `escada reversa precisa ser bem visível (spread=${maxCloseSpread.toFixed(1)}px)`);
+    assert.ok(minLeftOffset <= -120, `topo deve ficar claramente atrás à esquerda (${minLeftOffset.toFixed(1)}px)`);
+    assert.ok(Math.abs(minLeftOffset) < 440, `sangria estática esquerda (440px) cobre todo recuo (${minLeftOffset.toFixed(1)}px)`);
+    assert.equal(root.style.pointerEvents, 'none', 'gaveta deixa de interceptar toques enquanto cauda reversa sai');
+    assert.ok(classes.has('mc-drawer-moving'), 'blur segue desligado até o último bloco sair');
+    assert.equal(closedCount, 0, 'onClosed aguarda a escada reversa terminar');
+
+    while (motion.stagger.items && motion.stagger.draw((nowMs += 16)) && nowMs < 8000);
+    motion.stagger.loop();
+    assert.equal(closedCount, 1, 'onClosed dispara após o último bloco assentar');
+    assert.ok(!classes.has('mc-drawer-moving'), 'mc-drawer-moving removido ao concluir fechamento');
+    motion.destroy();
+  } finally {
+    g.window = saved.window;
+    g.requestAnimationFrame = saved.raf;
+    g.cancelAnimationFrame = saved.caf;
+    g.matchMedia = saved.matchMedia;
+    g.performance = saved.perf;
+  }
+});

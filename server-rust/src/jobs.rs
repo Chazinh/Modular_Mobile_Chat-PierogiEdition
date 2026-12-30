@@ -226,6 +226,11 @@ impl Runner {
             "pausedForSync":*self.sync_pause.borrow() > tokio::time::Instant::now(),
             "cooldownRemainingSeconds":cooldown_secs,"unavailableStreak":streak,"unavailableKind":kind})
     }
+    fn mobile_standby_idle(&self) -> bool {
+        self.local.is_mobile()
+            && (!self.local.mobile_activated()
+                || self.policy.read().unwrap().mode == MemoryMode::Deferred)
+    }
     pub fn start(&self) -> tokio::task::JoinHandle<()> {
         let this = self.clone();
         tokio::spawn(async move {
@@ -265,7 +270,15 @@ impl Runner {
                     continue;
                 }
                 if !run_immediately {
-                    tokio::select! {_=stop.wait_for(|s|*s)=>break,_=this.wake.notified()=>{},_=timer.tick()=>{},_=pause.changed()=>continue}
+                    if this.mobile_standby_idle() {
+                        tokio::select! {
+                            _=stop.wait_for(|s|*s)=>break,
+                            _=this.wake.notified()=>{},
+                            _=pause.changed()=>continue,
+                        }
+                    } else {
+                        tokio::select! {_=stop.wait_for(|s|*s)=>break,_=this.wake.notified()=>{},_=timer.tick()=>{},_=pause.changed()=>continue}
+                    }
                 }
                 run_immediately = false;
                 this.state.lock().unwrap().running = true;
@@ -832,13 +845,21 @@ impl Runner {
             }
         }
         // Notes determine coverage/version eligibility; the source text, including
-        // every continuation, is the input. Summarizing summaries loses the tail.
+        // every continuation, is the input. Multi-chunk episodes are reduced into one
+        // compact narrative summary so long turns (~3,000 chars) never bloat the timeline.
         let original = sources.join("\n\n");
         let mut summaries = Vec::new();
         if backend.available() {
             let prompt = episode_prompt(persona, backend.compact());
             let chunk_size = if backend.compact() { 1400 } else { 5000 };
             let overlap = if backend.compact() { 100 } else { 200 };
+            let summary_schema = json!({
+                "type": "object",
+                "properties": {
+                    "summary": {"type": "string"}
+                },
+                "required": ["summary"]
+            });
             for (_, _, text) in rules::chunks(&original, chunk_size, overlap) {
                 let raw = backend
                     .chat_json(
@@ -846,13 +867,7 @@ impl Runner {
                             json!({"role":"system","content":prompt}),
                             json!({"role":"user","content":text}),
                         ],
-                        json!({
-                            "type": "object",
-                            "properties": {
-                                "summary": {"type": "string"}
-                            },
-                            "required": ["summary"]
-                        }),
+                        summary_schema.clone(),
                         if backend.compact() { 400 } else { 600 },
                         0.2,
                     )
@@ -861,10 +876,62 @@ impl Runner {
                     .ok_or_else(|| Error::new(502, "Resumo episódico vazio."))?;
                 summaries.push(summary);
             }
+            if summaries.len() > 1 {
+                let reduce_prompt = episode_reduce_prompt(persona, backend.compact());
+                for _ in 0..2 {
+                    if summaries.len() <= 1 {
+                        break;
+                    }
+                    let combined = summaries
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, s)| format!("Parte {}: {s}", idx + 1))
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    let mut next = Vec::new();
+                    let mut failed = false;
+                    for (_, _, part) in rules::chunks(&combined, chunk_size, 0) {
+                        match backend
+                            .chat_json(
+                                vec![
+                                    json!({"role":"system","content":reduce_prompt}),
+                                    json!({"role":"user","content":part}),
+                                ],
+                                summary_schema.clone(),
+                                if backend.compact() { 420 } else { 650 },
+                                0.2,
+                            )
+                            .await
+                        {
+                            Ok(raw) => {
+                                if let Some(s) = sanitize_episode_summary(&raw) {
+                                    next.push(s);
+                                } else {
+                                    failed = true;
+                                    break;
+                                }
+                            }
+                            Err(_) => {
+                                failed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if failed || next.is_empty() {
+                        break;
+                    }
+                    summaries = next;
+                }
+            }
         } else {
             summaries.push(original);
         }
-        let final_summary = summaries.join(" ");
+        let joined = summaries.join(" ");
+        let final_summary = if backend.available() && rules::utf16_len(&joined) > 1200 {
+            rules::trim_to_sentence(rules::clip(&joined, 1200)).to_owned()
+        } else {
+            joined
+        };
         let result = self
             .store
             .call(Request::CreateEpisode(json!({
@@ -1237,6 +1304,19 @@ pub fn episode_prompt(persona: &str, compact: bool) -> String {
              Responda SOMENTE em JSON no formato: {{\"summary\": \"...\"}}"
         )
     }
+}
+
+pub fn episode_reduce_prompt(persona: &str, compact: bool) -> String {
+    let sentence_range = if compact { "3 a 4" } else { "4 a 6" };
+    format!(
+        "Você recebeu resumos parciais em ordem cronológica de UM único episódio da história.\n\
+         Consolide TODAS as partes em UM único parágrafo coeso e denso em português ({sentence_range} frases, até 900 caracteres), sem repetir informações nem perder o miolo do episódio.\n\
+         Regras obrigatórias:\n\
+         1. Use 3ª pessoa nominativa para todos os personagens (use '{persona}', nunca 'usuário', 'você', 'eu' ou 'narrador').\n\
+         2. Preserve mudanças permanentes de estado, decisões irreversíveis, segredos revelados, apelidos/nomes novos e viradas relacionais.\n\
+         3. Preserve promessas, conflitos em aberto e o estado emocional/situacional exato ao FIM do episódio.\n\
+         Responda SOMENTE em JSON no formato: {{\"summary\": \"...\"}}"
+    )
 }
 
 pub fn sanitize_episode_summary(raw: &Value) -> Option<String> {
@@ -2339,6 +2419,61 @@ mod m2_cooldown_tests {
         let _ = tokio::time::timeout(Duration::from_secs(1), worker).await;
         bad_srv.abort();
         good_srv.abort();
+        store.call(Request::Close).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_standby_and_deferred_park_runner_without_30s_polling() {
+        let dir = tempfile::tempdir().unwrap();
+        let native = tempfile::tempdir().unwrap();
+        let mobile_config = Config::for_android(dir.path(), native.path()).unwrap();
+        let desktop_config = Config {
+            native_lib_dir: None,
+            ..mobile_config.clone()
+        };
+        let store = Store::open_for_config(&mobile_config).unwrap();
+        let client = reqwest::Client::new();
+        let (events, _) = broadcast::channel(8);
+        let wake = Arc::new(Notify::new());
+
+        // Desktop runner never enters mobile standby park mode.
+        let desktop_local = LocalModels::new(&desktop_config, client.clone()).unwrap();
+        let desktop_runner = Runner::new(store.clone(), desktop_local, wake.clone(), events.clone(), false);
+        assert!(!desktop_runner.mobile_standby_idle());
+
+        // Mobile runner starts in standby + Deferred -> parked (zero 30s wakeups).
+        let mobile_local = LocalModels::new(&mobile_config, client.clone()).unwrap();
+        let mut mobile_runner = Runner::new(store.clone(), mobile_local.clone(), wake, events, false);
+        assert!(mobile_runner.mobile_standby_idle(), "mobile in standby + deferred must park");
+
+        // Even with Local or API policy configured, standby (PC active) must stay parked.
+        let policy = Arc::new(std::sync::RwLock::new(
+            MemoryPolicy::parse(&json!({"mode":"local"})).unwrap(),
+        ));
+        mobile_runner.set_backends(RuntimeProviders::default(), policy.clone(), client);
+        assert!(mobile_runner.mobile_standby_idle(), "mobile in standby + local policy must stay parked");
+
+        *policy.write().unwrap() = MemoryPolicy::parse(&json!({
+            "mode":"api",
+            "api":{"provider":"p","model":"m","historyConsent":true}
+        }))
+        .unwrap();
+        assert!(mobile_runner.mobile_standby_idle(), "mobile in standby + api policy must stay parked");
+
+        // Once Android AutoHost is activated with Local/API policy, runner unparks.
+        mobile_local.activate().await.unwrap();
+        assert!(!mobile_runner.mobile_standby_idle(), "activated mobile with api policy must unpark");
+
+        *policy.write().unwrap() = MemoryPolicy::parse(&json!({"mode":"deferred"})).unwrap();
+        assert!(mobile_runner.mobile_standby_idle(), "activated mobile with deferred policy stays parked");
+
+        // Returning to standby (connected back to PC) parks again.
+        *policy.write().unwrap() = MemoryPolicy::parse(&json!({"mode":"local"})).unwrap();
+        assert!(!mobile_runner.mobile_standby_idle());
+        mobile_local.standby().await.unwrap();
+        assert!(mobile_runner.mobile_standby_idle());
+
+        mobile_local.stop().await.unwrap();
         store.call(Request::Close).await.unwrap();
     }
 }

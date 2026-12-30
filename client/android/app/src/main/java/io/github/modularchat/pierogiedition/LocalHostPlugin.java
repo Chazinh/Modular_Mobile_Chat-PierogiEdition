@@ -66,6 +66,42 @@ public class LocalHostPlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void updateSessionState(PluginCall call) {
+        MainActivity activity = activity(call);
+        if (activity == null) return;
+        String kind = call.getString("kind", "local");
+        String server = call.getString("server", "");
+        boolean generating = Boolean.TRUE.equals(call.getBoolean("generating", false));
+        boolean updated = activity.updateLocalHostSessionState(kind, server, generating);
+        JSObject result = new JSObject();
+        result.put("updated", updated);
+        call.resolve(result);
+    }
+
+    @PluginMethod public void backgroundState(PluginCall call) {
+        MainActivity activity = activity(call);
+        if (activity == null) return;
+        LocalHostService service = activity.boundLocalHostService();
+        JSObject result = new JSObject();
+        if (service == null) {
+            result.put("inBackground", false);
+            result.put("pcAlive", false);
+            result.put("lastHeartbeatAgeMs", -1);
+            result.put("backgroundDurationMs", 0);
+            result.put("keepAliveExpired", false);
+            result.put("promotedCapable", false);
+        } else {
+            LocalHostService.BackgroundSnapshot snap = service.snapshotBackgroundState();
+            result.put("inBackground", snap.inBackground);
+            result.put("pcAlive", snap.pcAlive);
+            result.put("lastHeartbeatAgeMs", snap.lastHeartbeatAgeMs);
+            result.put("backgroundDurationMs", snap.backgroundDurationMs);
+            result.put("keepAliveExpired", snap.keepAliveExpired);
+            result.put("promotedCapable", snap.promotedCapable);
+        }
+        call.resolve(result);
+    }
+
     @PluginMethod public void stop(PluginCall call) {
         MainActivity activity = activity(call);
         if (activity == null) return;

@@ -7,6 +7,7 @@ use http_body_util::BodyExt;
 use modularchat_server::{
     antigravity::{
         AntigravityClient, DEFAULT_ANTIGRAVITY_MODEL, DEFAULT_ANTIGRAVITY_ROUTE,
+        NEON_ANTIGRAVITY_MODEL, NEON_ANTIGRAVITY_ROUTE,
     },
     api::{self, AppState},
     config::Config,
@@ -282,6 +283,7 @@ fn removed_six_models_are_retired_and_only_helium_and_gemma4_remain() {
     let catalog = presets::public(
         &[
             DEFAULT_ANTIGRAVITY_ROUTE.into(),
+            NEON_ANTIGRAVITY_ROUTE.into(),
             "colab:gemma-4-31b".into(),
             "Deepseek".into(),
             "Opus".into(),
@@ -297,12 +299,30 @@ fn removed_six_models_are_retired_and_only_helium_and_gemma4_remain() {
         .filter(|p| p["selectable"] == true && !p["id"].as_str().unwrap_or_default().starts_with("mobile-"))
         .filter_map(|p| p["id"].as_str())
         .collect();
-    assert_eq!(selectable_ids, vec!["gemini-helium", "gemma-4"]);
+    assert_eq!(selectable_ids, vec!["gemini-helium", "gemini-neon", "gemma-4"]);
 
     let helium = catalog.iter().find(|p| p["id"] == "gemini-helium").unwrap();
     assert_eq!(helium["thinkingCanDisable"], true);
     assert_eq!(helium["efforts"], json!(["low", "medium", "high"]));
     assert_eq!(helium["defaultEffort"], "low");
+
+    let neon = catalog.iter().find(|p| p["id"] == "gemini-neon").unwrap();
+    assert_eq!(neon["label"], "Gemini Neon");
+    assert_eq!(neon["groupRoute"], NEON_ANTIGRAVITY_ROUTE);
+    assert_eq!(neon["thinkingCanDisable"], true);
+    assert_eq!(neon["thinkingDefault"], true);
+    assert_eq!(neon["efforts"], json!(["low"]));
+    assert_eq!(neon["defaultEffort"], "low");
+    // Neon enforces low effort even if a caller asks for medium/high.
+    let resolved_neon = presets::resolve(
+        &json!({"presetId": "gemini-neon", "routeId": NEON_ANTIGRAVITY_ROUTE, "effort": "high"}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(resolved_neon["presetId"], "gemini-neon");
+    assert_eq!(resolved_neon["routeId"], NEON_ANTIGRAVITY_ROUTE);
+    assert_eq!(resolved_neon["effort"], "low");
+    assert_eq!(presets::for_route("gemini-pro-orchestrator-neon")["id"], "generic");
 }
 
 #[test]
@@ -416,6 +436,81 @@ async fn antigravity_acp_e2e_fixture() {
     assert_eq!(helium_preset["efforts"], json!(["low", "medium", "high"]));
     assert_eq!(helium_preset["defaultEffort"], "low");
     assert_eq!(helium_preset["thinkingCanDisable"], true);
+
+    let neon_preset = presets_res["presets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "gemini-neon")
+        .expect("gemini-neon preset must be listed");
+    assert_eq!(neon_preset["available"], true);
+    assert_eq!(neon_preset["efforts"], json!(["low"]));
+    assert_eq!(neon_preset["defaultEffort"], "low");
+    assert_eq!(neon_preset["thinkingCanDisable"], true);
+    assert_eq!(neon_preset["thinkingDefault"], true);
+
+    let (status, neon_chat) = api_call(
+        &state,
+        "POST",
+        "/api/chats",
+        json!({
+            "name": "Chat Neon",
+            "persona": "Alex",
+            "presetId": "gemini-neon",
+            "routeId": NEON_ANTIGRAVITY_ROUTE,
+            "effort": "high",
+            "prompt": "Lia conversa no terraço."
+        }),
+    )
+    .await;
+    assert_eq!(status, 201, "{neon_chat}");
+    assert_eq!(neon_chat["effort"], "low");
+    let neon_chat_id = neon_chat["id"].as_str().unwrap().to_owned();
+
+    let (status, neon_events) = sse_call(
+        &state,
+        "POST",
+        &format!("/api/chats/{neon_chat_id}/message"),
+        json!({"mode": "send", "opId": "op-neon-1", "content": "Oi no Neon!"}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let neon_done = neon_events
+        .iter()
+        .find(|e| e["done"] == true)
+        .expect("neon done event");
+    assert_eq!(neon_done["status"], "complete", "{neon_done}");
+    assert_eq!(
+        neon_done["message"]["content"],
+        format!("*Lia sorri de leve.* Lia: Resposta via {NEON_ANTIGRAVITY_MODEL} (low)!")
+    );
+
+    // Turning deep thinking OFF on Neon must switch thought_level to off.
+    let (status, _) = api_call(
+        &state,
+        "PUT",
+        &format!("/api/chats/{neon_chat_id}"),
+        json!({"settings": {"thinkingEnabled": false}}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, neon_events_off) = sse_call(
+        &state,
+        "POST",
+        &format!("/api/chats/{neon_chat_id}/message"),
+        json!({"mode": "send", "opId": "op-neon-2", "content": "Agora sem pensamento profundo."}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let neon_done_off = neon_events_off
+        .iter()
+        .find(|e| e["done"] == true)
+        .expect("neon off done event");
+    assert_eq!(neon_done_off["status"], "complete", "{neon_done_off}");
+    assert_eq!(
+        neon_done_off["message"]["content"],
+        format!("*Lia sorri de leve.* Lia: Resposta via {NEON_ANTIGRAVITY_MODEL} (off)!")
+    );
 
     let (status, chat) = api_call(
         &state,

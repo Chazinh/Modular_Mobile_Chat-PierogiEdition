@@ -25,16 +25,16 @@ export default {
       white: tintOf('#ffffff'),
       black: tintOf('#000000'),
       ...Object.fromEntries(tintedFamilies.map((f) => [f, tintShades(colors[f])])),
-      bgDark: tintOf('#1b1b1d'), // fundo
-      cardDark: tintOf('#26252a'), // reply card
-      cardDarkHover: tintOf('#302f36'),
-      composer: tintOf('#28282a'), // compositor
-      headerDark: tintOf('#25242f'), // glass base with gradient
-      sheet: tintOf('#252430'),
-      accentPurple: tintOf('#7c3aed'),
-      accentPurpleLight: tintOf('#a78bfa'),
-      textMuted: tintOf('#9a9aa3'),
-      borderDark: tintOf('#34343a'),
+      bgDark: tintOf('#1b1b1d'), // base fallback (continuous plum gradient lives in glass.css)
+      cardDark: tintOf('#20151d'), // smoked plum reply card
+      cardDarkHover: tintOf('#2c1c28'),
+      composer: tintOf('#241822'), // smoked plum composer/field
+      headerDark: tintOf('#1b1119'),
+      sheet: tintOf('#1e131b'),
+      accentPurple: tintOf('#822257'), // Ameixa (Plum Wine) primary accent
+      accentPurpleLight: tintOf('#e692c4'), // Soft Plum highlight
+      textMuted: tintOf('#a995a3'),
+      borderDark: tintOf('#3b2836'),
     },
     extend: {
       // Text: follows the color and brightness from Settings → Eye care (--mc-* variables).

@@ -503,7 +503,10 @@ fn local_model_priority_prefers_deepseek_v4_qwen35_4b_q6_in_isolated_process() {
 fn local_model_priority_fixture() {
     let home = std::path::PathBuf::from(std::env::var_os("MC_LOCAL_HOME").unwrap());
     let models = home.join("models");
+    let llama = home.join("llama-cuda");
     std::fs::create_dir_all(&models).unwrap();
+    std::fs::create_dir_all(&llama).unwrap();
+    std::fs::write(llama.join("llama-server.exe"), b"stub").unwrap();
     for name in [
         "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
         "Qwen3.5-4B-Q6_K.gguf",
@@ -517,4 +520,66 @@ fn local_model_priority_fixture() {
         local.chat_model_path().file_name().and_then(|s| s.to_str()),
         Some("DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q6_K.gguf")
     );
+}
+
+#[test]
+fn stale_local_chat_model_env_falls_back_to_installed_model_in_isolated_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", "stale_local_chat_model_env_fixture", "--ignored"])
+        .env("MC_LOCAL_HOME", dir.path())
+        .env("MC_LOCAL_MODELS_ENABLED", "1")
+        .env(
+            "LOCAL_CHAT_MODEL",
+            dir.path()
+                .join("models")
+                .join("Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf"),
+        )
+        .env_remove("LLAMA_SERVER");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        child.creation_flags(0x08000000);
+    }
+    let output = child.output().unwrap();
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[ignore = "isolated subprocess fixture for stale LOCAL_CHAT_MODEL fallback"]
+fn stale_local_chat_model_env_fixture() {
+    let home = std::path::PathBuf::from(std::env::var_os("MC_LOCAL_HOME").unwrap());
+    let models = home.join("models");
+    let llama = home.join("llama-cuda");
+    std::fs::create_dir_all(&models).unwrap();
+    std::fs::create_dir_all(&llama).unwrap();
+    std::fs::write(llama.join("llama-server.exe"), b"stub").unwrap();
+
+    // 1. When no model exists anywhere, chat remains unavailable.
+    let cfg = isolated_config(&home.join("data"));
+    let unavailable = LocalModels::new(&cfg, reqwest::Client::new()).unwrap();
+    assert!(!unavailable.chat_available());
+
+    // 2. When the new GGUF is installed but LOCAL_CHAT_MODEL still points to the deleted Nemotron file,
+    // LocalModels::new must fall back to the installed GGUF instead of stalling memory jobs forever.
+    std::fs::write(
+        models.join("DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q6_K.gguf"),
+        b"stub",
+    )
+    .unwrap();
+    let recovered = LocalModels::new(&cfg, reqwest::Client::new()).unwrap();
+    assert_eq!(
+        recovered
+            .chat_model_path()
+            .file_name()
+            .and_then(|s| s.to_str()),
+        Some("DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q6_K.gguf")
+    );
+    assert!(recovered.chat_available());
 }

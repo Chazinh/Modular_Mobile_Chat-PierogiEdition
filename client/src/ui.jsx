@@ -1,6 +1,25 @@
 import { tr, useLanguage } from './i18n.js';
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseScene } from './format.js';
+
+// Responsive PC/Desktop layout detection (>= 960px in non-native browser or large tablet).
+export function useIsDesktop(minWidth = 960) {
+  const query = `(min-width: ${minWidth}px)`;
+  const [desktop, setDesktop] = useState(() => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : false));
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia(query);
+    const update = () => setDesktop(mq.matches);
+    update();
+    if (mq.addEventListener) {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    mq.addListener(update);
+    return () => mq.removeListener(update);
+  }, [query]);
+  return desktop;
+}
 
 // Stable callback that always calls the latest version of the function: lets children be memoized without new closures.
 export function useEvent(fn) {
@@ -51,7 +70,7 @@ export function useLongPress(onLongPress, ms = 500) {
 
 export { copyText, timeAgo, fold, findCast } from './ui-helpers.js';
 
-const COLORS = ['#7c3aed', '#db2777', '#0891b2', '#ea580c', '#16a34a', '#4f46e5', '#ca8a04'];
+const COLORS = ['#822257', '#6b1a47', '#9d2b6b', '#5a245c', '#7a2240', '#4d2659', '#8f305a'];
 
 export function Avatar({ name, avatar, size = 56, round = false }) {
   useLanguage();

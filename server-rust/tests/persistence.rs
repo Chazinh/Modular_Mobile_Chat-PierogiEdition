@@ -357,3 +357,24 @@ async fn geracao_orfa_e_interrompida_so_na_conversa_pedida() {
     // The chat accepts a new turn again.
     begin(&store, &a, "de novo").await;
 }
+
+#[tokio::test]
+async fn sync_status_does_not_force_vault_rewrite_when_only_derived_state_is_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_encrypted(dir.path()).unwrap();
+    let cid = conv(&store).await;
+
+    // Mark vault dirty with derived work (batched within 1 s, not immediate).
+    usage(&store, "sync-status-perf").await;
+    let before = stats(&store).await;
+    assert_eq!(before["pending"], true);
+
+    // Passive SyncStatus observes manifests without forcing an immediate vault fsync.
+    let status = store.call(Request::SyncStatus(json!({}))).await.unwrap();
+    assert!(status["manifests"].as_array().unwrap().iter().any(|m| m["convId"] == cid));
+    let after = stats(&store).await;
+    assert_eq!(after["saves"], before["saves"], "SyncStatus não deve forçar regravação do cofre inteiro");
+    assert_eq!(after["pending"], true, "estado derivado continua aguardando o timer normal de 1s");
+
+    store.call(Request::Close).await.unwrap();
+}

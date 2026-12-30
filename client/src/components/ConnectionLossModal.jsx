@@ -131,7 +131,7 @@ export default function ConnectionLossModal({ isOpen, onClose, onSwitchToLocal, 
               <button
                 type="button"
                 onClick={handleSwitch}
-                className="w-full rounded-2xl bg-gradient-to-r from-accentPurple to-purple-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-purple-950/40 active:scale-98 transition-all hover:brightness-110 flex items-center justify-center gap-2"
+                className="w-full rounded-2xl mc-bubble mc-glass-accent px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-purple-950/40 active:scale-98 transition-all hover:brightness-110 flex items-center justify-center gap-2"
               >
                 <Smartphone size={18} />
                 {tr("Usar Auto-Hospedagem")}
@@ -191,7 +191,7 @@ export default function ConnectionLossModal({ isOpen, onClose, onSwitchToLocal, 
                   <button
                     type="button"
                     onClick={handleSwitch}
-                    className="w-full rounded-2xl bg-gradient-to-r from-accentPurple to-purple-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg active:scale-98 transition-all flex items-center justify-center gap-2"
+                    className="w-full rounded-2xl mc-bubble mc-glass-accent px-5 py-3.5 text-sm font-bold text-white shadow-lg active:scale-98 transition-all flex items-center justify-center gap-2"
                   >
                     <Smartphone size={18} />
                     {tr("Alternar para Auto-Hospedagem agora")}

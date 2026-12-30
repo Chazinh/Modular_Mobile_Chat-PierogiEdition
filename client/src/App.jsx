@@ -1,7 +1,7 @@
 import { tr, useLanguage } from './i18n.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, config, ApiError, isNative } from './api.js';
-import { connectionSnapshot, invalidateConnection, startConnection } from './server-connection.js';
+import { connectionSnapshot, invalidateConnection, notifyPcActivity, startConnection } from './server-connection.js';
 import { createLatestRequest } from './connection-lifetime.js';
 import { localHost } from './local-host.js';
 import { useLayer, installNativeBack, closeTopLayer } from './nav.js';
@@ -11,11 +11,14 @@ import GlobalSettings from './components/GlobalSettings.jsx';
 import ServerSetup from './components/ServerSetup.jsx';
 import { useResume, useNativeLifecycle } from './lifecycle.js';
 import { privacyNeedsPairing } from './private-storage.js';
-import { useEvent } from './ui.jsx';
+import { useEvent, useIsDesktop } from './ui.jsx';
+import { MessageSquarePlus } from 'lucide-react';
 import { transitionTo } from './press-feedback.js';
 import AutoHostStatus from './components/AutoHostStatus.jsx';
 import ConnectionLossModal from './components/ConnectionLossModal.jsx';
+import QrPairingConfirmModal from './components/QrPairingConfirmModal.jsx';
 import { shouldShowServerSetup } from './mobile-settings.js';
+import { extractPairingFromLocation, stripPairingParamsFromUrl } from './hosting-pairing.js';
 
 // Keeps the reference of items that did not change between two lists from the server (rows are memoized).
 function shareItems(prev, next) {
@@ -67,11 +70,16 @@ export default function App() {
   const [manualServerSetup, setManualServerSetup] = useState(false);
   const [kind, setKind] = useState(() => config.kind);
   const [connectionLossOpen, setConnectionLossOpen] = useState(false);
+  const [pendingQrPairing, setPendingQrPairing] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    return extractPairingFromLocation(window.location.href, { native: isNative() });
+  });
   const [hostStartup, setHostStartup] = useState(() => localHost.startupState());
   const [retryingHost, setRetryingHost] = useState(false);
   const retryHostController = useRef(null);
   const wasOnPcRef = useRef(config.kind === 'pc');
   const [fontSize, setFontSize] = useFontSize();
+  const isDesktop = useIsDesktop(960);
   const refreshTimer = useRef(null);
   const listViewRef = useRef(null);
   listViewRef.current = { archivedView, query };
@@ -93,6 +101,30 @@ export default function App() {
   });
   useEffect(() => installNativeBack(), []);
   useEffect(() => startConnection(), []);
+
+  // Remove one-time pairing params from the address bar once captured, and handle Capacitor deep links.
+  useEffect(() => {
+    if (typeof window !== 'undefined' && pendingQrPairing) {
+      const cleaned = stripPairingParamsFromUrl(window.location.href);
+      if (cleaned !== window.location.href) {
+        try { window.history.replaceState({}, '', cleaned); } catch { /* ignore history restrictions */ }
+      }
+    }
+  }, [pendingQrPairing]);
+
+  useEffect(() => {
+    if (!isNative()) return undefined;
+    let alive = true, listener;
+    import('@capacitor/app').then(async ({ App: CapApp }) => {
+      listener = await CapApp.addListener('appUrlOpen', ({ url }) => {
+        if (!alive || !url) return;
+        const parsed = extractPairingFromLocation(url, { native: true });
+        if (parsed) setPendingQrPairing(parsed);
+      });
+      if (!alive) listener.remove();
+    }).catch(() => {});
+    return () => { alive = false; listener?.remove(); };
+  }, []);
 
   const refresh = useCallback(() => listRequests.current.run(JSON.stringify([archivedView, query]), async (signal, current) => {
     const isCurrent = () => current() && listViewRef.current.archivedView === archivedView && listViewRef.current.query === query;
@@ -118,6 +150,21 @@ export default function App() {
       if (isCurrent()) { switchingRef.current = false; setSwitchingArchived(false); }
     }
   }), [archivedView, query]);
+
+  const refreshAfterMutation = useCallback((detail) => {
+    if (
+      detail?.action === 'restore'
+      && detail?.item?.type === 'conversation'
+      && detail?.result?.archived === false
+      && listViewRef.current.archivedView
+    ) {
+      listRequests.current.cancel();
+      setArchivedView(false);
+      return Promise.resolve();
+    }
+    listRequests.current.cancel();
+    return refresh();
+  }, [refresh]);
 
   const handleSwitchToLocal = useCallback(async signal => {
     const target = await api.switchToLocal(signal);
@@ -245,31 +292,54 @@ export default function App() {
   // server events: sync the list and notify the open chat
   useEffect(() => {
     if (needsServer || unpaired || (isNative() && !config.embeddedReady && kind !== 'pc')) return undefined;
-    let ac;
-    const subscribe = () => {
+    let ac, hiddenAt = 0, lastSubAt = 0;
+    const subscribe = ({ force = false } = {}) => {
+      if (document.visibilityState === 'hidden') {
+        // On Android native, LocalHostService keeps the process active in background;
+        // keeping /api/events open avoids tearing down the live TCP socket on brief app switches.
+        if (!isNative()) { ac?.abort(); ac = null; }
+        return;
+      }
+      const now = Date.now();
+      if (!force && ac && !ac.signal.aborted && (now - lastSubAt < 1000 || (hiddenAt > 0 && now - hiddenAt < 45000))) {
+        hiddenAt = 0;
+        return;
+      }
+      hiddenAt = 0;
+      lastSubAt = now;
       ac?.abort();
-      if (document.visibilityState === 'hidden') return;
       ac = new AbortController();
       api.subscribeEvents((ev) => {
         if (ev.type === 'hello') return;
+        notifyPcActivity();
         window.dispatchEvent(new CustomEvent('mc:event', { detail: ev }));
         clearTimeout(refreshTimer.current);
         refreshTimer.current = setTimeout(refresh, 400);
       }, ac.signal);
     };
-    const visible = () => { subscribe(); if (document.visibilityState === 'hidden') clearTimeout(refreshTimer.current); };
-    subscribe();
+    const visible = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        clearTimeout(refreshTimer.current);
+        subscribe();
+        return;
+      }
+      subscribe();
+    };
+    const resume = () => subscribe();
+    const forceSubscribe = () => subscribe({ force: true });
+    subscribe({ force: true });
     document.addEventListener('visibilitychange', visible);
-    window.addEventListener('mc:resume', subscribe);
-    window.addEventListener('online', subscribe);
-    window.addEventListener('mc:connection-change', subscribe);
+    window.addEventListener('mc:resume', resume);
+    window.addEventListener('online', forceSubscribe);
+    window.addEventListener('mc:connection-change', forceSubscribe);
     return () => {
       ac?.abort();
       clearTimeout(refreshTimer.current);
       document.removeEventListener('visibilitychange', visible);
-      window.removeEventListener('mc:resume', subscribe);
-      window.removeEventListener('online', subscribe);
-      window.removeEventListener('mc:connection-change', subscribe);
+      window.removeEventListener('mc:resume', resume);
+      window.removeEventListener('online', forceSubscribe);
+      window.removeEventListener('mc:connection-change', forceSubscribe);
     };
   }, [needsServer, unpaired, refresh, kind]);
 
@@ -281,6 +351,11 @@ export default function App() {
   });
 
   const openChat = useEvent((id, origin) => {
+    if (isDesktop) {
+      setOpenSettings(false);
+      setOpenId(id);
+      return;
+    }
     transitionTo(() => { setOpenSettings(false); setOpenId(id); }, '.mc-chat', origin);
   });
   const toggleArchived = useEvent((event) => {
@@ -320,79 +395,147 @@ export default function App() {
     }
   }
 
+  const handleQrPairingDone = useCallback(() => {
+    setPendingQrPairing(null);
+    if (manualServerSetup) closeTopLayer();
+    setNeedsServer(false);
+    setUnpaired(false);
+    setConnectionError('');
+    refresh();
+  }, [manualServerSetup, refresh]);
+
   if (shouldShowServerSetup({ manual: manualServerSetup, needsServer, unpaired, embeddedReady: config.embeddedReady })
       && (!isNative() || manualServerSetup || config.kind === 'pc')) {
     return (
-      <ServerSetup
-        needsServer={needsServer}
-        onCancel={manualServerSetup ? closeTopLayer : undefined}
-        onDone={() => {
-          if (manualServerSetup) closeTopLayer();
-          setNeedsServer(false);
-          setUnpaired(false);
-          setConnectionError('');
-          refresh();
-        }}
-      />
+      <>
+        <ServerSetup
+          needsServer={needsServer}
+          onCancel={manualServerSetup ? closeTopLayer : undefined}
+          onDone={() => {
+            if (manualServerSetup) closeTopLayer();
+            setNeedsServer(false);
+            setUnpaired(false);
+            setConnectionError('');
+            refresh();
+          }}
+        />
+        <QrPairingConfirmModal
+          payload={pendingQrPairing}
+          onCancel={() => setPendingQrPairing(null)}
+          onDone={handleQrPairingDone}
+        />
+      </>
     );
   }
 
   const hostStatus = isNative() && config.embeddedReady && kind !== 'pc' && config.kind !== 'pc' ? <AutoHostStatus /> : null;
+  const listProps = {
+    chats,
+    offline,
+    status,
+    onRefresh: checkNow,
+    error: error || (status === 'online' ? '' : connectionError),
+    archivedView,
+    switchingArchived,
+    query,
+    onQuery: setQuery,
+    onToggleArchived: toggleArchived,
+    onOpen: openChat,
+    onCreate: create,
+    onChanged: refreshAfterMutation,
+    onDeletedChat: (id) => {
+      if (openId === id) setOpenId(null);
+      refreshAfterMutation();
+    },
+    fontSize,
+    onFontSize: setFontSize,
+    onResetServer: () => setManualServerSetup(true),
+  };
+
   return (
     <>
-      <div className={openId ? 'hidden' : 'flex h-full flex-col'}>
-        {isNative() && kind !== 'pc' && (status === 'offline' || hostStartup.phase === 'error') && (
-          <div role="alert" className="px-4 py-3 text-sm text-amber-200">
-            <p>{error || hostStartup.message || tr('O host Android não está disponível. Os dados foram preservados.')}</p>
-            <button type="button" disabled={retryingHost} onClick={retryLocalHost} className="mt-2 rounded-xl bg-white/10 px-4 py-2 disabled:opacity-40">
-              {retryingHost ? tr('Iniciando Auto-Hospedagem…') : tr('Tentar Auto-Hospedagem novamente')}
-            </button>
+      {isDesktop ? (
+        <div className="mc-desktop-shell">
+          <aside className="mc-desktop-sidebar flex flex-col">
+            <ChatList {...listProps} hostStatus={!openId && !globalOpen ? hostStatus : null} desktopSidebar activeChatId={openId} />
+          </aside>
+          <main className="mc-desktop-main">
+            {openId ? (
+              <ChatView
+                desktopMode
+                hostStatus={!globalOpen ? hostStatus : null}
+                key={openId}
+                chatId={openId}
+                initialChat={createdChat?.id === openId ? createdChat : null}
+                openSettingsInitially={openSettings}
+                status={status}
+                onBack={() => setOpenId(null)}
+                onChanged={refresh}
+                onCreate={create}
+                onOpenChat={openCreated}
+                onDeleted={() => {
+                  setOpenId(null);
+                  refresh();
+                }}
+              />
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
+                <img src="/icons/pierogi-dark-192.png" alt="" className="mb-4 h-16 w-16 rounded-2xl opacity-90 shadow-xl" />
+                <h2 className="text-lg font-semibold text-white">{tr("ModularChat")}</h2>
+                <p className="mt-1 max-w-xs text-sm text-textMuted">
+                  {tr("Selecione uma conversa na barra lateral ou inicie um novo chat.")}
+                </p>
+                <button
+                  type="button"
+                  onClick={create}
+                  className="mc-bubble mc-glass-accent mt-5 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white"
+                >
+                  <MessageSquarePlus size={18} />
+                  {tr("Novo Chat")}
+                </button>
+              </div>
+            )}
+          </main>
+        </div>
+      ) : (
+        <>
+          <div className={openId ? 'hidden' : 'flex h-full flex-col'}>
+            {isNative() && kind !== 'pc' && (status === 'offline' || hostStartup.phase === 'error') && (
+              <div role="alert" className="px-4 py-3 text-sm text-amber-200">
+                <p>{error || hostStartup.message || tr('O host Android não está disponível. Os dados foram preservados.')}</p>
+                <button type="button" disabled={retryingHost} onClick={retryLocalHost} className="mt-2 rounded-xl bg-white/10 px-4 py-2 disabled:opacity-40">
+                  {retryingHost ? tr('Iniciando Auto-Hospedagem…') : tr('Tentar Auto-Hospedagem novamente')}
+                </button>
+              </div>
+            )}
+            <ChatList {...listProps} hostStatus={!openId && !globalOpen ? hostStatus : null} />
           </div>
-        )}
-        <ChatList
-          hostStatus={!openId && !globalOpen ? hostStatus : null}
-          chats={chats}
-          offline={offline}
-          status={status}
-          onRefresh={checkNow}
-          error={error || (status === 'online' ? '' : connectionError)}
-          archivedView={archivedView}
-          switchingArchived={switchingArchived}
-          query={query}
-          onQuery={setQuery}
-          onToggleArchived={toggleArchived}
-          onOpen={openChat}
-          onCreate={create}
-          onChanged={refresh}
-          fontSize={fontSize}
-          onFontSize={setFontSize}
-          onResetServer={() => setManualServerSetup(true)}
-        />
-      </div>
-      {openId && (
-        <ChatView
-          hostStatus={!globalOpen ? hostStatus : null}
-          key={openId}
-          chatId={openId}
-          initialChat={createdChat?.id === openId ? createdChat : null}
-          openSettingsInitially={openSettings}
-          status={status}
-          onBack={closeTopLayer}
-          onChanged={refresh}
-          onCreate={create}
-          onOpenChat={openCreated}
-          onDeleted={() => {
-            setOpenId(null);
-            refresh();
-          }}
-        />
+          {openId && (
+            <ChatView
+              hostStatus={!globalOpen ? hostStatus : null}
+              key={openId}
+              chatId={openId}
+              initialChat={createdChat?.id === openId ? createdChat : null}
+              openSettingsInitially={openSettings}
+              status={status}
+              onBack={closeTopLayer}
+              onChanged={refresh}
+              onCreate={create}
+              onOpenChat={openCreated}
+              onDeleted={() => {
+                setOpenId(null);
+                refresh();
+              }}
+            />
+          )}
+        </>
       )}
       {globalOpen && (
         <GlobalSettings
           fontSize={fontSize}
           onFontSize={setFontSize}
           onClose={closeTopLayer}
-          onChanged={refresh}
+          onChanged={refreshAfterMutation}
           onResetServer={() => {
             setGlobalOpen(false);
             setManualServerSetup(true);
@@ -404,6 +547,11 @@ export default function App() {
         onClose={() => setConnectionLossOpen(false)}
         onSwitchToLocal={handleSwitchToLocal}
         onReconnected={handleReconnected}
+      />
+      <QrPairingConfirmModal
+        payload={pendingQrPairing}
+        onCancel={() => setPendingQrPairing(null)}
+        onDone={handleQrPairingDone}
       />
     </>
   );

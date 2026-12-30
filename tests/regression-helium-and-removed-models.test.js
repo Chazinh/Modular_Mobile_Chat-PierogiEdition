@@ -7,9 +7,9 @@ import { api, config, mergeWithDefaults, normalizeChatPreset, publicPresets } fr
 const settingsDrawerSource = fs.readFileSync(new URL('../client/src/components/SettingsDrawer.jsx', import.meta.url), 'utf8');
 const chatViewSource = fs.readFileSync(new URL('../client/src/components/ChatView.jsx', import.meta.url), 'utf8');
 
-test('Catálogo público padrão contém somente Gemini Helium (medium/high + pensamento profundo) e Gemma 4 31B', () => {
+test('Catálogo público padrão contém Gemini Helium, Gemini Neon (apenas low + pensamento profundo) e Gemma 4 31B', () => {
   const pub = publicPresets(DEFAULT_PRESETS);
-  assert.deepEqual(pub.presets.map((p) => p.id), ['gemini-helium', 'gemma-4']);
+  assert.deepEqual(pub.presets.map((p) => p.id), ['gemini-helium', 'gemini-neon', 'gemma-4']);
 
   const helium = pub.presets.find((p) => p.id === 'gemini-helium');
   assert.equal(helium.label, 'Gemini Helium');
@@ -19,6 +19,15 @@ test('Catálogo público padrão contém somente Gemini Helium (medium/high + pe
   assert.deepEqual(helium.efforts, ['low', 'medium', 'high']);
   assert.equal(helium.defaultEffort, 'low');
   assert.deepEqual(helium.routes.map((r) => r.id), ['antigravity:gemini-helium']);
+
+  const neon = pub.presets.find((p) => p.id === 'gemini-neon');
+  assert.equal(neon.label, 'Gemini Neon');
+  assert.equal(neon.groupRoute, 'antigravity:gemini-4-neon');
+  assert.equal(neon.thinkingCanDisable, true);
+  assert.equal(neon.thinkingDefault, true);
+  assert.deepEqual(neon.efforts, ['low']);
+  assert.equal(neon.defaultEffort, 'low');
+  assert.deepEqual(neon.routes.map((r) => r.id), ['antigravity:gemini-4-neon']);
 
   const gemma = pub.presets.find((p) => p.id === 'gemma-4');
   assert.equal(gemma.label, 'Gemma 4 31B (Colab)');
@@ -43,7 +52,21 @@ test('Todos os 6 modelos removidos (DeepSeek, Opus, Sonnet, Argon, Hydrogen, GLM
   }
 
   assert.equal(narrativeRouteVisible('antigravity:gemini-helium'), true);
+  assert.equal(narrativeRouteVisible('antigravity:gemini-4-neon'), true);
   assert.equal(narrativeRouteVisible('colab:gemma-4-31b'), true);
+
+  assert.equal(
+    normalizeChatPreset({ id: 'n1', presetId: 'generic', routeId: 'antigravity:gemini-4-neon' }).presetId,
+    'gemini-neon'
+  );
+  assert.equal(
+    normalizeChatPreset({ id: 'n2', presetId: null, routeId: 'gemini-4-neon' }).presetId,
+    'gemini-neon'
+  );
+  assert.equal(
+    normalizeChatPreset({ id: 'n3', presetId: 'generic', routeId: 'gemini-pro-orchestrator-neon' }).presetId,
+    'generic'
+  );
 
   const merged = mergeWithDefaults(publicPresets({
     presets: [
@@ -62,55 +85,16 @@ test('Todos os 6 modelos removidos (DeepSeek, Opus, Sonnet, Argon, Hydrogen, GLM
   assert.deepEqual(generic?.routes?.map((r) => r.id), ['custom/ok']);
 });
 
-test('SettingsDrawer expõe AntigravityCliConfig e ChatView usa Gemini Helium ao sair do modo local', () => {
-  assert.ok(settingsDrawerSource.includes('<AntigravityCliConfig />'));
-  assert.ok(settingsDrawerSource.includes('Conexão Antigravity CLI (Helium)'));
-  assert.ok(settingsDrawerSource.includes('api.antigravityStatus()'));
-  assert.ok(settingsDrawerSource.includes('api.antigravityLogin()'));
+test('SettingsDrawer não expõe AntigravityCliConfig no menu lateral, api remove atalhos CLI do cliente e oculta barra de esforço em modelos de esforço único', () => {
+  assert.ok(!settingsDrawerSource.includes('<AntigravityCliConfig />'));
+  assert.ok(!settingsDrawerSource.includes('function AntigravityCliConfig'));
+  assert.ok(!settingsDrawerSource.includes('Conexão Antigravity CLI'));
+  assert.ok(!settingsDrawerSource.includes('api.antigravityStatus()'));
+  assert.ok(!settingsDrawerSource.includes('api.antigravityLogin()'));
+  assert.equal('antigravityStatus' in api, false);
+  assert.equal('antigravityLogin' in api, false);
+  assert.ok(settingsDrawerSource.includes('export function showEffortSelector(preset)'));
+  assert.ok(settingsDrawerSource.includes('{showEffortSelector(p) && ('));
   assert.ok(chatViewSource.includes("presetId: 'gemini-helium'"));
   assert.ok(!chatViewSource.includes("presetId: 'deepseek-v41-flash'"));
-});
-
-test('api.antigravityStatus e api.antigravityLogin chamam os endpoints corretos', async () => {
-  const originals = { window: globalThis.window, storage: globalThis.localStorage, fetch: globalThis.fetch };
-  const store = new Map();
-  const requests = [];
-
-  globalThis.window = { Capacitor: { isNativePlatform: () => true }, dispatchEvent() {} };
-  globalThis.localStorage = {
-    getItem: (k) => store.get(k) || null,
-    setItem: (k, v) => store.set(k, String(v)),
-    removeItem: (k) => store.delete(k),
-  };
-  globalThis.fetch = async (url, options = {}) => {
-    const parsed = new URL(url);
-    requests.push(`${options.method || 'GET'} ${parsed.pathname}`);
-    if (parsed.pathname === '/api/health') {
-      return Response.json({ ok: true, name: 'modularchat', encrypted: true });
-    }
-    if (parsed.pathname === '/api/antigravity/status') {
-      return Response.json({ available: true, authenticated: true, version: '1.5.25', model: 'gemini-helium' });
-    }
-    if (parsed.pathname === '/api/antigravity/login') {
-      return Response.json({ ok: true, authenticated: true, message: 'Conta Google conectada ao Antigravity CLI.' });
-    }
-    return Response.json({ error: 'not found' }, { status: 404 });
-  };
-
-  try {
-    config.configureConnection({ local: 'https://pc.example.com' });
-    const st = await api.antigravityStatus();
-    assert.equal(st.available, true);
-    assert.equal(st.authenticated, true);
-    const login = await api.antigravityLogin();
-    assert.equal(login.ok, true);
-    assert.deepEqual(
-      requests.filter((r) => r.includes('/api/antigravity/')),
-      ['GET /api/antigravity/status', 'POST /api/antigravity/login']
-    );
-  } finally {
-    globalThis.window = originals.window;
-    globalThis.localStorage = originals.storage;
-    globalThis.fetch = originals.fetch;
-  }
 });

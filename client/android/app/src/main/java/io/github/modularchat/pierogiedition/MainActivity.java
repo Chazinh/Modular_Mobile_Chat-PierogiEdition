@@ -1,6 +1,9 @@
 package io.github.modularchat.pierogiedition;
 
 import com.getcapacitor.BridgeActivity;
+import android.Manifest;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Build;
 import android.content.Intent;
@@ -33,17 +36,29 @@ public class MainActivity extends BridgeActivity {
     private BiometricPrompt prompt;
     private final ArrayList<Runnable> unlockCallbacks = new ArrayList<>();
     private boolean hostBound;
+    private LocalHostService localHostService;
+    private boolean appInBackground = false;
+    private String lastSessionKind = "local";
+    private String lastSessionServer = "";
+    private boolean lastSessionGenerating = false;
     private final android.os.Handler hostTimeout = new android.os.Handler(android.os.Looper.getMainLooper());
     private CompletableFuture<Void> hostReady = new CompletableFuture<>();
     private final ServiceConnection hostConnection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
             CompletableFuture<Void> target = hostReady;
-            ((LocalHostService.HostBinder)service).ready().whenComplete((ignored, error) -> {
+            LocalHostService.HostBinder hostBinder = (LocalHostService.HostBinder)service;
+            localHostService = hostBinder.service();
+            if (localHostService != null) {
+                localHostService.updateSessionState(lastSessionKind, lastSessionServer, lastSessionGenerating);
+                localHostService.setAppInBackground(appInBackground);
+            }
+            hostBinder.ready().whenComplete((ignored, error) -> {
                 if (error == null) target.complete(null); else target.completeExceptionally(error);
             });
         }
         @Override public void onServiceDisconnected(ComponentName name) {
             hostBound = false;
+            localHostService = null;
             hostReady = new CompletableFuture<>();
         }
         @Override public void onBindingDied(ComponentName name) {
@@ -56,6 +71,26 @@ public class MainActivity extends BridgeActivity {
         }
     };
     public void whenUnlocked(Runnable callback) { runOnUiThread(() -> { if (unlocked) callback.run(); else unlockCallbacks.add(callback); }); }
+    LocalHostService boundLocalHostService() { return localHostService; }
+    boolean updateLocalHostSessionState(String kind, String server, boolean generating) {
+        lastSessionKind = kind != null ? kind : "local";
+        lastSessionServer = server != null ? server : "";
+        lastSessionGenerating = generating;
+        if (localHostService != null) {
+            localHostService.updateSessionState(lastSessionKind, lastSessionServer, lastSessionGenerating);
+            return true;
+        }
+        return false;
+    }
+
+    private void maybeRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33 || perf) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences prefs = getSharedPreferences("modularchat_permissions", Context.MODE_PRIVATE);
+        if (prefs.getBoolean("notif_permission_prompted", false)) return;
+        prefs.edit().putBoolean("notif_permission_prompted", true).apply();
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 3011);
+    }
 
     CompletableFuture<Void> localHostReady() {
         startLocalHostService();
@@ -89,6 +124,7 @@ public class MainActivity extends BridgeActivity {
     private void stopHostBinding() {
         if (!hostBound) return;
         hostBound = false;
+        localHostService = null;
         try { unbindService(hostConnection); } catch (IllegalArgumentException ignored) {}
     }
     void stopLocalHostService() {
@@ -138,6 +174,7 @@ public class MainActivity extends BridgeActivity {
                 if (!resumed) return;
                 unlocked = true;
                 privacyCover.setVisibility(View.GONE);
+                maybeRequestNotificationPermission();
                 for (Runnable callback : new ArrayList<>(unlockCallbacks)) callback.run();
                 unlockCallbacks.clear();
             }
@@ -156,10 +193,17 @@ public class MainActivity extends BridgeActivity {
             }
         });
     }
+    @Override public void onStart() {
+        super.onStart();
+        appInBackground = false;
+        if (localHostService != null) localHostService.setAppInBackground(false);
+    }
     @Override public void onResume() {
         super.onResume();
         resumed = true;
+        appInBackground = false;
         transientRetried = false;
+        if (localHostService != null) localHostService.setAppInBackground(false);
         startLocalHostService();
         // Wait for the window to return from Recents before opening the system prompt.
         if (hasWindowFocus() && privacyCover != null && !unlocked && !prompting) authenticate();
@@ -174,7 +218,11 @@ public class MainActivity extends BridgeActivity {
     }
     @Override public void onStop() {
         // icon change chosen in the app: applied only while the app is off screen (see AppIconPlugin)
-        if (!isChangingConfigurations()) AppIconPlugin.applyPending(this);
+        if (!isChangingConfigurations()) {
+            AppIconPlugin.applyPending(this);
+            appInBackground = true;
+            if (localHostService != null) localHostService.setAppInBackground(true);
+        }
         if (perf) { super.onStop(); return; }
         unlocked = false;
         if (privacyCover != null) privacyCover.setVisibility(View.VISIBLE);

@@ -98,8 +98,9 @@ export const frameDt = (now, last) => (last ? clamp((now - last) / 1000, 0, 0.05
 // clipping box beyond the panel (CSS) so rows trailing outside the panel are not cut by a straight line. Only
 // transform/opacity, only the rows on screen; at rest (fully open or closed) no inline styles or extra layers remain.
 export class Staircase {
-  constructor(getItems, { k = 1100, turnPx = 20, max = 14 } = {}) {
+  constructor(getItems, { k = null, turnPx = 20, max = 14 } = {}) {
     Object.assign(this, { getItems, k, turnPx, max });
+    this.autoK = 1100;
     this.dragging = false;
     this.pivot = 0; // furthest progress reached in the current direction (for the turn hysteresis)
     this.items = null;
@@ -119,6 +120,8 @@ export class Staircase {
       const r = el.getBoundingClientRect();
       return r.height > 0 && r.top < h && r.bottom > 0;
     }).slice(0, this.max);
+    // Scale link stiffness with the number of visible steps so grouped 5-block menus match the classic 12-row wave.
+    this.autoK = clamp(Math.round((1100 * Math.max(2, this.items.length)) / 12), 440, 1150);
     // every row starts where the panel was when the gesture/animation began
     this.st = this.items.map(() => ({ x: this.p, v: 0 }));
     this.pivot = this.p;
@@ -149,7 +152,7 @@ export class Staircase {
   draw(now) {
     const dt = this.last ? clamp((now - this.last) / 1000, 0, 0.05) : 1 / 60;
     this.last = now;
-    const k = this.k, c = 2 * Math.sqrt(k);
+    const k = this.k ?? this.autoK, c = 2 * Math.sqrt(k);
     let moving = false;
     let target = this.p; // the leader chases the panel; every other row chases its neighbour towards the leader
     const items = this.items || [];
@@ -260,16 +263,26 @@ export class PanelMotion {
     this.mode = null;
   }
 
+  refreshClosed() {
+    if (this.axis === 'x' && this.panel?.offsetWidth > 0) {
+      this.closed = this.panel.offsetWidth + 24;
+    }
+  }
+
   // ---- finger drag ----
   begin(finger) {
     if (this.dead) return;
     this.stop();
+    this.refreshClosed();
     if (this.stagger) this.stagger.onDone = null;
     const raw = this.x < 0 ? -unrubber(-this.x, 24) : this.x;
     this.drag = { finger, raw };
     this.tracker.reset();
     this.tracker.push(this.x);
     this.panel.classList.add('mc-dragging');
+    this.panel.classList.add('mc-drawer-moving');
+    const root = this.panel?.closest?.('.mc-drawer');
+    if (root) root.style.pointerEvents = '';
     if (this.stagger) this.stagger.dragging = true;
   }
   move(finger) {
@@ -295,9 +308,13 @@ export class PanelMotion {
 
   // ---- animations ----
   open() {
+    const wasClosed = this.x >= this.closed;
+    this.refreshClosed();
+    if (wasClosed) this.x = this.closed;
     this.settle('open', 0);
   }
   close() {
+    this.refreshClosed();
     this.settle('closed', Math.max(0, this.v));
   }
   settle(target, v0) {
@@ -305,9 +322,16 @@ export class PanelMotion {
     this.stop();
     this.drag = null;
     this.panel.classList.remove('mc-dragging');
+    const root = this.panel?.closest?.('.mc-drawer');
+    if (root && target === 'open') root.style.pointerEvents = '';
     if (this.stagger) {
       this.stagger.dragging = false;
       this.stagger.onDone = null;
+      const pNow = clamp(1 - this.x / this.closed, 0, 1);
+      // Programmatic open/close engages top-down or bottom-up staircase on frame 1 (no turn hysteresis delay).
+      this.stagger.dir = target === 'open' ? 1 : -1;
+      this.stagger.pivot = pNow;
+      if (!this.stagger.items) this.stagger.p = pNow;
     }
     this.v = this.axis === 'x' ? clamp(v0 || 0, -this.closed * 2, this.closed * 2) : v0 || 0;
     if (reduced()) {
@@ -316,12 +340,14 @@ export class PanelMotion {
       this.v = 0;
       this.render();
       this.stagger?.release();
+      this.panel.classList.remove('mc-drawer-moving');
       this.finish(target);
       return;
     }
+    this.panel.classList.add('mc-drawer-moving');
     this.mode = target === 'open' ? 'opening' : 'closing';
     this.goal = target === 'open' ? 0 : this.closed + 8;
-    this.k = this.axis === 'x' ? 180 : 360;
+    this.k = this.axis === 'x' ? 190 : 360;
     this.c = this.axis === 'x' ? 27 : 38;
     this.last = 0;
     this.raf = requestAnimationFrame(this.tick);
@@ -348,12 +374,18 @@ export class PanelMotion {
     this.raf = requestAnimationFrame(this.tick);
   };
   finish(target) {
-    // closing: the menu is only removed after the last row has left (staircase top to bottom)
+    // closing: keep blur paused and stop intercepting taps while the trailing reverse-staircase rows exit
     if (target === 'closed' && this.stagger?.items && !this.dead) {
-      this.stagger.onDone = () => { if (!this.dead && !this.drag && this.goal >= this.closed) this.onClosed?.(); };
+      const root = this.panel?.closest?.('.mc-drawer');
+      if (root) root.style.pointerEvents = 'none';
+      this.stagger.onDone = () => {
+        this.panel.classList.remove('mc-drawer-moving');
+        if (!this.dead && !this.drag && this.goal >= this.closed) this.onClosed?.();
+      };
       this.stagger.kick();
       return;
     }
+    this.panel.classList.remove('mc-drawer-moving');
     if (target === 'closed') this.onClosed?.();
     else this.onOpened?.();
   }
@@ -361,6 +393,9 @@ export class PanelMotion {
   destroy() {
     this.dead = true;
     this.stop();
+    const root = this.panel?.closest?.('.mc-drawer');
+    if (root) root.style.pointerEvents = '';
+    this.panel?.classList?.remove('mc-drawer-moving');
     this.stagger?.release();
   }
 }

@@ -10,8 +10,28 @@ export function gestureAxis(dx, dy) {
   return Math.abs(dy) / distance >= 0.5 ? 'vertical' : 'horizontal';
 }
 
-const isControl = target => target?.closest('input, textarea, select, button, a, [contenteditable="true"]');
-const NO_DRAG = 'input, textarea, select, [contenteditable="true"], [data-no-drag]';
+const isControl = target => target?.closest('input, textarea, select, button, a, [contenteditable="true"], [role="switch"], [role="slider"]');
+const NO_DRAG = 'input, textarea, select, [contenteditable="true"], [data-no-drag], [role="switch"], [role="slider"]';
+const INTERACTIVE_TAP = 'button, a, [role="button"], [role="option"], [role="radio"], label';
+
+// Pure decision helper exported for regression tests: prevents thumb-slop taps on buttons/switches
+// or desktop mouse clicks on controls from being hijacked as a panel drag.
+export function shouldStartPanelDrag({ dx, dy, axis = 'x', pointerType = 'touch', onInteractive = false }) {
+  const dist = Math.hypot(dx, dy);
+  if (onInteractive) {
+    if (pointerType === 'mouse') return false;
+    // Deliberate swipe required before stealing a touch that started on a button/label.
+    if (dist < 24) return false;
+    const main = axis === 'x' ? Math.abs(dx) : Math.abs(dy);
+    const cross = axis === 'x' ? Math.abs(dy) : Math.abs(dx);
+    if (axis === 'x' && dx < 0) return false; // right drawer only closes by swiping right
+    return main >= cross * 1.6;
+  }
+  if (dist < 8) return false;
+  const main = axis === 'x' ? Math.abs(dx) : Math.abs(dy);
+  const cross = axis === 'x' ? Math.abs(dy) : Math.abs(dx);
+  return main >= cross * 1.2;
+}
 
 // Native scrolling owns ordinary vertical gestures. Only the 30–45 degree band uses an explicit,
 // exclusive touch gesture; cancelling its default from the start prevents two scroll owners and jumps.
@@ -95,8 +115,7 @@ export function useDrawerGesture(onOpen, enabled = true, { edgePx = EDGE_PX, edg
         const dx = e.clientX - g.x, dy = e.clientY - g.y;
         if (Math.hypot(dx, dy) < 8) return;
         const isLeftSwipe = dx < 0 && -dx > Math.abs(dy) * 1.2 && -dx >= 12;
-        const isRightSwipe = !edgeOnly && g.fromLeft && dx > 0 && dx > Math.abs(dy) * 1.2 && dx >= 12;
-        if (!isLeftSwipe && !isRightSwipe) {
+        if (!isLeftSwipe) {
           if (Math.abs(dy) >= Math.abs(dx)) { g = null; return; }
           return;
         }
@@ -130,26 +149,32 @@ export function useDrawerGesture(onOpen, enabled = true, { edgePx = EDGE_PX, edg
 
 // Dragging an already open panel (drawer: x axis; sheet: y axis): the panel follows the finger both ways,
 // you can "play" moving back and forth with the finger held down; on release, the spring decides open or closed.
-export function usePanelDrag(ref, motionRef, { axis = 'x', enabled = true } = {}) {
+export function usePanelDrag(ref, motionRef, { axis = 'x', enabled = true, attached = true } = {}) {
   const allowed = useRef(enabled);
   allowed.current = enabled;
   useEffect(() => {
+    if (!attached) return;
     const el = ref.current;
     if (!el) return;
     let g = null;
     const pos = e => (axis === 'x' ? e.clientX : e.clientY);
     const down = e => {
       if (!allowed.current || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0) || e.target.closest?.(NO_DRAG)) { g = null; return; }
-      g = { id: e.pointerId, x: e.clientX, y: e.clientY, live: false };
+      const onInteractive = !!e.target.closest?.(INTERACTIVE_TAP);
+      g = { id: e.pointerId, x: e.clientX, y: e.clientY, live: false, pointerType: e.pointerType, onInteractive };
     };
     const move = e => {
       if (!g || e.pointerId !== g.id) return;
       if (!g.live) {
         const dx = e.clientX - g.x, dy = e.clientY - g.y;
-        if (Math.hypot(dx, dy) < 8) return;
-        const main = axis === 'x' ? Math.abs(dx) : Math.abs(dy), cross = axis === 'x' ? Math.abs(dy) : Math.abs(dx);
         const motion = motionRef.current;
-        if (main < cross * 1.2 || !motion) { g = null; return; }
+        if (!motion) { g = null; return; }
+        const minDist = g.onInteractive ? 24 : 8;
+        if (Math.hypot(dx, dy) < minDist) return;
+        if (!shouldStartPanelDrag({ dx, dy, axis, pointerType: g.pointerType, onInteractive: g.onInteractive })) {
+          g = null;
+          return;
+        }
         g.live = true;
         try { el.setPointerCapture(g.id); } catch { /* no capture: carry on without it */ }
         motion.begin(axis === 'x' ? g.x : g.y);
@@ -172,7 +197,7 @@ export function usePanelDrag(ref, motionRef, { axis = 'x', enabled = true } = {}
       el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
       if (g?.live) motionRef.current?.end();
     };
-  }, [ref, motionRef, axis]);
+  }, [ref, motionRef, axis, attached]);
 }
 
 
@@ -180,17 +205,25 @@ export function usePanelDrag(ref, motionRef, { axis = 'x', enabled = true } = {}
 // dot opens it; dragging it down drives the bubble with the finger (swell, pop, release the buttons), and you
 // can go back and forth while holding. Open, it closes by dragging the bar up, tapping the chat or opening
 // a panel from it (see ChatView.jsx).
-export function useTopBar() {
+export function useTopBar(enabled = true) {
   const barRef = useRef(null), handleRef = useRef(null), bubbleRef = useRef(null), ringRef = useRef(null), motionRef = useRef(null);
   const [state, setState] = useState('closed');
   useLayoutEffect(() => {
-    const motion = new TopBarMotion({ bar: barRef.current, handle: handleRef.current, bubble: bubbleRef.current, ring: ringRef.current, onState: setState });
+    const bar = barRef.current, handle = handleRef.current, bubble = bubbleRef.current, ring = ringRef.current;
+    if (!enabled || !bar || !handle || !bubble || !ring) {
+      motionRef.current?.destroy();
+      motionRef.current = null;
+      setState((prev) => (prev === 'closed' ? prev : 'closed'));
+      return undefined;
+    }
+    const motion = new TopBarMotion({ bar, handle, bubble, ring, onState: setState });
     motionRef.current = motion;
     return () => { motion.destroy(); motionRef.current = null; };
-  }, []);
+  }, [enabled]);
   const show = useCallback(() => motionRef.current?.open(), []);
   const hide = useCallback(() => motionRef.current?.close(), []);
   useEffect(() => {
+    if (!enabled) return undefined;
     const el = handleRef.current;
     if (!el) return undefined;
     let g = null;
@@ -223,13 +256,13 @@ export function useTopBar() {
       el.removeEventListener('pointerdown', down); el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
     };
-  }, []);
-  const open = state !== 'closed';
-  usePanelDrag(barRef, motionRef, { axis: 'y', enabled: state === 'open' });
+  }, [enabled]);
+  const open = enabled && state !== 'closed';
+  usePanelDrag(barRef, motionRef, { axis: 'y', enabled: enabled && state === 'open', attached: enabled });
   // a tap (no drag) on the dot opens it; the click left over from a drag is ignored
   const onHandleClick = useCallback(e => {
     if (e.currentTarget.dataset.dragged) { delete e.currentTarget.dataset.dragged; return; }
     show();
   }, [show]);
-  return { barRef, handleRef, bubbleRef, ringRef, open, settled: state === 'open', show, hide, onHandleClick };
+  return { barRef, handleRef, bubbleRef, ringRef, open, settled: enabled && state === 'open', show, hide, onHandleClick };
 }

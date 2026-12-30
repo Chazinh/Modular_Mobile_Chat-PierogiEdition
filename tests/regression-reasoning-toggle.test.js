@@ -3,13 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DEFAULT_PRESETS } from '../client/src/default-presets.js';
 
-// Dynamically extract and load isReasoningModel directly from SettingsDrawer.jsx
+// Dynamically extract and load isReasoningModel and showEffortSelector directly from SettingsDrawer.jsx
 const settingsDrawerSource = fs.readFileSync(new URL('../client/src/components/SettingsDrawer.jsx', import.meta.url), 'utf8');
 const fnMatch = settingsDrawerSource.match(/export function isReasoningModel\(preset\) \{[\s\S]*?\n\}/);
 if (!fnMatch) {
   throw new Error('isReasoningModel function declaration not found in SettingsDrawer.jsx');
 }
-const { isReasoningModel } = await import('data:text/javascript,' + encodeURIComponent(fnMatch[0]));
+const effortFnMatch = settingsDrawerSource.match(/export function showEffortSelector\(preset\) \{[\s\S]*?\n\}/);
+if (!effortFnMatch) {
+  throw new Error('showEffortSelector function declaration not found in SettingsDrawer.jsx');
+}
+const { isReasoningModel, showEffortSelector } = await import(
+  'data:text/javascript,' + encodeURIComponent(`${fnMatch[0]}\n${effortFnMatch[0]}`)
+);
 
 test('R3: isReasoningModel returns false for falsy or empty presets', () => {
   assert.equal(isReasoningModel(null), false, 'null preset must return false');
@@ -27,10 +33,22 @@ test('R3: isReasoningModel returns false for mobile-local, generic and gemma-4',
   assert.equal(isReasoningModel(gemma), false, 'gemma-4 must not be treated as reasoning model');
 });
 
-test('R3: isReasoningModel returns true for Gemini Helium', () => {
+test('R3: isReasoningModel returns true for Gemini Helium and Gemini Neon, while showEffortSelector hides single-effort bar', () => {
   const helium = DEFAULT_PRESETS.presets.find((p) => p.id === 'gemini-helium');
   assert.ok(helium, 'Preset gemini-helium must exist in DEFAULT_PRESETS');
   assert.equal(isReasoningModel(helium), true, 'isReasoningModel must return true for gemini-helium');
+  assert.equal(showEffortSelector(helium), true, 'showEffortSelector must return true for multi-effort gemini-helium');
+
+  const neon = DEFAULT_PRESETS.presets.find((p) => p.id === 'gemini-neon');
+  assert.ok(neon, 'Preset gemini-neon must exist in DEFAULT_PRESETS');
+  assert.equal(isReasoningModel(neon), true, 'isReasoningModel must return true for gemini-neon');
+  assert.equal(neon.thinkingCanDisable, true, 'gemini-neon must allow toggling deep thinking');
+  assert.deepEqual(neon.efforts, ['low']);
+  assert.equal(neon.defaultEffort, 'low');
+  assert.equal(showEffortSelector(neon), false, 'showEffortSelector must hide effort bar for single-effort gemini-neon');
+
+  const gemma = DEFAULT_PRESETS.presets.find((p) => p.id === 'gemma-4');
+  assert.equal(showEffortSelector(gemma), false, 'showEffortSelector must return false for gemma-4');
 });
 
 test('R3: Thinking switch display condition evaluates correctly for controllable vs fixed vs non-reasoning models', () => {

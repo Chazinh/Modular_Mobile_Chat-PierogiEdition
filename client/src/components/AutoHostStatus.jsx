@@ -12,7 +12,7 @@ function DownloadStatus({ model, title }) {
   return <div>
     <div className="flex flex-wrap justify-between gap-x-2"><span>{title} · {tr(phases[progress.phase] || 'Status desconhecido')}</span>
       <span className="tabular-nums">{toMB(progress.downloaded)} / {toMB(progress.total)} MB{progress.percent != null && ` · ${progress.percent}%`}</span></div>
-    <progress aria-label={title} value={progress.downloaded} max={progress.total || 1} className="mt-1 h-1 w-full accent-[#7c3aed]" />
+    <progress aria-label={title} value={progress.downloaded} max={progress.total || 1} className="mt-1 h-1 w-full accent-accentPurple" />
     {progress.error && <p className="break-words text-red-300">{tr(progress.error)}</p>}
   </div>;
 }

@@ -24,6 +24,9 @@ use tracing::{info, warn};
 pub const ANTIGRAVITY_PROVIDER_ID: &str = "antigravity";
 pub const DEFAULT_ANTIGRAVITY_MODEL: &str = "gemini-helium";
 pub const DEFAULT_ANTIGRAVITY_ROUTE: &str = "antigravity:gemini-helium";
+pub const NEON_ANTIGRAVITY_MODEL: &str = "gemini-4-neon";
+pub const NEON_ANTIGRAVITY_ROUTE: &str = "antigravity:gemini-4-neon";
+pub const ANTIGRAVITY_ROUTES: &[&str] = &[DEFAULT_ANTIGRAVITY_ROUTE, NEON_ANTIGRAVITY_ROUTE];
 
 const ACP_AUTH_URL_PREFIX: &str = "Open the following link to authenticate the ACP server: ";
 const MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
@@ -52,6 +55,9 @@ pub fn is_antigravity_route(route: &str) -> bool {
         || lower == "gemini-helium"
         || lower == "gemini-4-helium"
         || lower == "helium"
+        || lower == "gemini-4-neon"
+        || lower == "gemini-neon"
+        || lower == "neon"
 }
 
 pub fn strip_model_prefix(route: &str) -> String {
@@ -667,6 +673,24 @@ fn prepare_acp_prompt_and_state(
             }
             continue;
         }
+        if hdr.starts_with("[ARCOS ANTERIORES RELEVANTES") {
+            let mut kept = Vec::new();
+            for line in body.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                let h = sha256_hex(&format!("arc:{line}"));
+                let already_recent = reused
+                    && prev_recall_turns
+                        .get(&h)
+                        .is_some_and(|&t| current_turn.saturating_sub(t) <= RECENT_RECALL_WINDOW_TURNS);
+                if !already_recent {
+                    kept.push(line.to_owned());
+                    state.recent_recall_turns.insert(h, current_turn);
+                }
+            }
+            if !kept.is_empty() {
+                out_sections.push(format!("{hdr}\n{}", kept.join("\n")));
+            }
+            continue;
+        }
         if hdr.starts_with("[TRECHOS ORIGINAIS ANTIGOS CITADOS") {
             let mut kept = Vec::new();
             for para in body.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
@@ -839,7 +863,10 @@ fn collect_select_values(option: &Value) -> Vec<String> {
 }
 
 /// Resolves the ACP `configId` and model value to pass to `session/set_config_option`.
-pub fn select_helium_model(config_options: &[Value], requested: &str) -> Option<(String, String)> {
+pub fn select_antigravity_model(
+    config_options: &[Value],
+    requested: &str,
+) -> Option<(String, String)> {
     let model_opt = config_options.iter().find(|opt| {
         (opt["id"].as_str() == Some("model") || opt["category"].as_str() == Some("model"))
             && opt["type"].as_str() == Some("select")
@@ -851,12 +878,20 @@ pub fn select_helium_model(config_options: &[Value], requested: &str) -> Option<
     let values = collect_select_values(opt);
     let req_lower = requested.trim().to_ascii_lowercase();
 
-    for candidate in [
-        req_lower.as_str(),
-        "gemini-helium",
-        "gemini-4-helium",
-        "helium",
-    ] {
+    if let Some(found) = values
+        .iter()
+        .find(|v| v.eq_ignore_ascii_case(req_lower.as_str()))
+    {
+        return Some((config_id, found.clone()));
+    }
+
+    let wants_neon = req_lower.contains("neon") && !req_lower.contains("orchestrator");
+    let candidates: &[&str] = if wants_neon {
+        &["gemini-4-neon", "gemini-neon", "neon"]
+    } else {
+        &["gemini-helium", "gemini-4-helium", "helium"]
+    };
+    for candidate in candidates {
         if let Some(found) = values
             .iter()
             .find(|v| v.eq_ignore_ascii_case(candidate))
@@ -864,13 +899,24 @@ pub fn select_helium_model(config_options: &[Value], requested: &str) -> Option<
             return Some((config_id, found.clone()));
         }
     }
-    if let Some(found) = values
+    if wants_neon {
+        if let Some(found) = values.iter().find(|v| {
+            let l = v.to_ascii_lowercase();
+            l.contains("neon") && !l.contains("orchestrator")
+        }) {
+            return Some((config_id, found.clone()));
+        }
+    } else if let Some(found) = values
         .iter()
         .find(|v| v.to_ascii_lowercase().contains("helium"))
     {
         return Some((config_id, found.clone()));
     }
     Some((config_id, requested.to_owned()))
+}
+
+pub fn select_helium_model(config_options: &[Value], requested: &str) -> Option<(String, String)> {
+    select_antigravity_model(config_options, requested)
 }
 
 /// Resolves the ACP `thought_level` config option for deep thinking ON (`high`/`medium`)
@@ -1344,7 +1390,7 @@ impl AcpProcess {
                         self.authenticated = false;
                         return Err(Error::new(
                             401,
-                            "Conta Google não autenticada no Antigravity CLI. Abra Modelo e esforço → Gemini Helium → Conectar conta Google.",
+                            "Conta Google não autenticada no Antigravity CLI. Conecte sua conta Google no servidor do PC (start-server.bat).",
                         )
                         .extra("code", "ANTIGRAVITY_AUTH_REQUIRED"));
                     }
@@ -1995,7 +2041,7 @@ impl AntigravityClient {
             );
             return Err(Error::new(
                 409,
-                "Gemini Helium via CLI exige conexão com o servidor do PC.",
+                "Modelos via Antigravity CLI exigem conexão com o servidor do PC.",
             )
             .extra("code", "REMOTE_MODEL_UNAVAILABLE"));
         }
@@ -2124,7 +2170,7 @@ impl AntigravityClient {
                 self.0.status.lock().unwrap_or_else(|e| e.into_inner()).authenticated = false;
                 return Err(Error::new(
                     401,
-                    "Conta Google desconectada no ModularChat. Use a opção [3] no start-server.bat ou Modelo e esforço → Gemini Helium → Conectar conta Google.",
+                    "Conta Google desconectada no ModularChat. Use a opção [3] no start-server.bat no servidor do PC.",
                 )
                 .extra("code", "ANTIGRAVITY_AUTH_REQUIRED"));
             }
@@ -2132,7 +2178,7 @@ impl AntigravityClient {
                 if !Self::has_saved_token_at(&self.0.profile_dir) {
                     return Err(Error::new(
                         401,
-                        "Conta Google não conectada ao Antigravity CLI. Abra Modelo e esforço → Gemini Helium → Conectar conta Google no PC.",
+                        "Conta Google não conectada ao Antigravity CLI. Conecte sua conta Google no servidor do PC (start-server.bat).",
                     )
                     .extra("code", "ANTIGRAVITY_AUTH_REQUIRED"));
                 }
@@ -2167,7 +2213,7 @@ impl AntigravityClient {
                         if err.status == 504 {
                             return Err(Error::new(
                                 401,
-                                "Conta Google não autenticada no Antigravity CLI. Use a opção [3] no start-server.bat ou conecte pelo app.",
+                                "Conta Google não autenticada no Antigravity CLI. Use a opção [3] no start-server.bat no servidor do PC.",
                             )
                             .extra("code", "ANTIGRAVITY_AUTH_REQUIRED"));
                         }
@@ -2346,10 +2392,11 @@ impl AntigravityClient {
                 (text, seed_state)
             };
 
-            // Select model (gemini-helium) when creating/resuming or when model changed.
+            // Select model (gemini-helium / gemini-4-neon) when creating/resuming or when model changed.
             let target_model = strip_model_prefix(model);
+            let mut model_updated = false;
             if let Some((config_id, model_value)) =
-                select_helium_model(&config_options, &target_model)
+                select_antigravity_model(&config_options, &target_model)
             {
                 let needs_model_update = !reused_session
                     || current_model
@@ -2388,6 +2435,7 @@ impl AntigravityClient {
                                 config_options = updated.clone();
                             }
                             current_model = Some(model_value);
+                            model_updated = true;
                         }
                         Some(Err(err)) => {
                             guard.in_flight_rpc = false;
@@ -2401,11 +2449,12 @@ impl AntigravityClient {
                 }
             }
 
-            // Select thought level (high / medium / off-minimal) when creating or when toggled/changed.
+            // Select thought level (high / medium / low / off-minimal) when creating, switching models, or when toggled/changed.
             if let Some((config_id, thought_value)) =
                 select_thought_level(&config_options, thinking_enabled, effort)
             {
                 let needs_thought_update = !reused_session
+                    || model_updated
                     || current_thought
                         .as_deref()
                         .is_none_or(|t| !t.eq_ignore_ascii_case(&thought_value));
@@ -2568,7 +2617,7 @@ impl AntigravityClient {
                                 .authenticated = false;
                             break Err(Error::new(
                                 401,
-                                "Sessão do Antigravity CLI expirou. Reconecte sua conta Google em Modelo e esforço → Gemini Helium.",
+                                "Sessão do Antigravity CLI expirou. Reconecte sua conta Google no servidor do PC (start-server.bat).",
                             )
                             .extra("code", "ANTIGRAVITY_AUTH_REQUIRED"));
                         }
@@ -2812,12 +2861,20 @@ mod tests {
         assert!(is_antigravity_route("gemini-helium"));
         assert!(is_antigravity_route("gemini-4-helium"));
         assert!(is_antigravity_route("helium"));
+        assert!(is_antigravity_route("antigravity:gemini-4-neon"));
+        assert!(is_antigravity_route("gemini-4-neon"));
+        assert!(is_antigravity_route("gemini-neon"));
+        assert!(is_antigravity_route("neon"));
         assert!(!is_antigravity_route("colab:gemma-4-31b"));
         assert_eq!(
             strip_model_prefix("antigravity:gemini-helium"),
             "gemini-helium"
         );
         assert_eq!(strip_model_prefix("gemini-helium"), "gemini-helium");
+        assert_eq!(
+            strip_model_prefix("antigravity:gemini-4-neon"),
+            "gemini-4-neon"
+        );
     }
 
     #[test]
@@ -2871,6 +2928,7 @@ mod tests {
             "category": "model",
             "type": "select",
             "options": [
+                {"value": "gemini-pro-orchestrator-neon"},
                 {"value": "gemini-4-neon"},
                 {"value": "gemini-helium"},
                 {"value": "gemini-4-carbon"}
@@ -2879,6 +2937,18 @@ mod tests {
         assert_eq!(
             select_helium_model(&opts, "gemini-helium"),
             Some(("model".into(), "gemini-helium".into()))
+        );
+        assert_eq!(
+            select_antigravity_model(&opts, "gemini-4-neon"),
+            Some(("model".into(), "gemini-4-neon".into()))
+        );
+        assert_eq!(
+            select_antigravity_model(&opts, "gemini-neon"),
+            Some(("model".into(), "gemini-4-neon".into()))
+        );
+        assert_eq!(
+            select_antigravity_model(&opts, "neon"),
+            Some(("model".into(), "gemini-4-neon".into()))
         );
     }
 

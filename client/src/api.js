@@ -4,6 +4,7 @@ import { privateGet, privateSet, initializePrivacy, privacyNeedsPairing, clearPr
 import { DEFAULT_PRESETS, narrativePresetVisible, narrativeRouteVisible } from './default-presets.js';
 import { createCacheWriter } from './storage-writes.js';
 import { createLatestRequest } from './connection-lifetime.js';
+import { canDeleteHostEntry } from './hosting-pairing.js';
 import { currentServer, configuredConnection, configureConnection, setConfiguredServer, hasConfiguredServer,
   acquireTarget, selectedKind, hasEmbeddedServer, invalidateConnection, connectionFailed,
   switchToLocal, switchToPc, probePc, connectionSnapshot, resolveTarget } from './server-connection.js';
@@ -192,7 +193,7 @@ const settingsReads = createLatestRequest(connectionSnapshot);
 function invalidateSettings() { globalSettingsCache = null; settingsReads.cancel(); }
 const CACHE_LIST = 'chats';
 const CACHE_CHAT = (id) => `chat.${id}`;
-const PUBLIC_PRESETS = new Set(['gemini-helium', 'gemma-4', 'mobile-local', 'mobile-api']);
+const PUBLIC_PRESETS = new Set(['gemini-helium', 'gemini-neon', 'gemma-4', 'mobile-local', 'mobile-api']);
 export const publicPresets = data => data ? {
   ...data,
   presets: (data.presets || [])
@@ -217,6 +218,9 @@ export function normalizeChatPreset(chat) {
     if (/^antigravity:gemini-?(?:4-)?helium|gemini-?(?:4-)?helium(?:[^0-9]|$)|(?:^|[/:])helium(?:-|$)/.test(r)) {
       return { ...chat, presetId: 'gemini-helium' };
     }
+    if (/^antigravity:gemini-?(?:4-)?neon|gemini-?(?:4-)?neon(?:[^0-9]|$)|(?:^|[/:])neon(?:-|$)/.test(r) && !r.includes('orchestrator')) {
+      return { ...chat, presetId: 'gemini-neon' };
+    }
   }
   return chat;
 }
@@ -229,7 +233,7 @@ export function mergeWithDefaults(data, { injectMissing = true } = {}) {
   })) };
   const defaults = publicPresets(DEFAULT_PRESETS);
   if (!data?.presets?.length) return defaults;
-  const hasStandardPresets = data.presets.some(p => p.id === 'gemini-helium' || p.id === 'gemma-4');
+  const hasStandardPresets = data.presets.some(p => p.id === 'gemini-helium' || p.id === 'gemini-neon' || p.id === 'gemma-4');
   if (!hasStandardPresets) return data;
 
   const map = new Map(data.presets.map((p) => [p.id, p]));
@@ -334,7 +338,12 @@ export const api = {
   startPairing: () => request('POST', '/api/pair/start', undefined, { pc: config.connection.local || config.connection.remote || '' }),
   status: () => request('GET', '/api/status'),
   devices: (options) => request('GET', '/api/devices', undefined, options),
-  revokeDevice: (id, options) => request('DELETE', `/api/devices/${id}`, undefined, options),
+  revokeDevice: (id, options) => {
+    if (!id || String(id).trim().toLowerCase() === 'local' || (options?.device && !canDeleteHostEntry(options.device))) {
+      return Promise.reject(new ApiError('O host Android embutido não pode ser removido.', 403, { code: 'PROTECTED_LOCAL_HOST' }));
+    }
+    return request('DELETE', `/api/devices/${id}`, undefined, options);
+  },
   localStatus: (options) => request('GET', '/api/local/status', undefined, embeddedOptions(options)),
   localProviders: (options) => request('GET', '/api/local/providers', undefined, embeddedOptions(options)),
   localDiscovery: (options) => request('GET', '/api/local/discovery', undefined, embeddedOptions(options)),
@@ -347,8 +356,6 @@ export const api = {
   remoteLlm: (options) => request('GET', '/api/remote-llm', undefined, options),
   saveRemoteLlm: (body, options) => request('PUT', '/api/remote-llm', body, options),
   remoteLlmHealth: (options) => request('GET', '/api/remote-llm/health', undefined, options),
-  antigravityStatus: (options) => request('GET', '/api/antigravity/status', undefined, options),
-  antigravityLogin: (options) => request('POST', '/api/antigravity/login', {}, options),
 
   // ----- conversas -----
   async listChats(archived = false, q = '', options = {}) {
@@ -422,7 +429,13 @@ export const api = {
     try { return await request('PUT', '/api/settings/global', patch); }
     finally { invalidateSettings(); }
   },
-  purgeTrash: (item) => request('POST', '/api/trash/purge', item),
+  purgeTrash: async (item) => {
+    const r = await request('POST', '/api/trash/purge', item);
+    if (item?.type === 'conversation' && item?.id) {
+      await cache.remove(CACHE_CHAT(item.id)).catch(() => {});
+    }
+    return r;
+  },
   purgeAllTrash: () => request('POST', '/api/trash/purge', { all: true }),
 
   // ----- mensagens -----

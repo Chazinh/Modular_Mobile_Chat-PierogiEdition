@@ -1,0 +1,1964 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>ModularChat 5.0 — Server Manager</title>
+<style>
+  :root {
+    --bg-base: #100b10;
+    --bg-mid: #160e15;
+    --gl-top: rgba(42, 24, 38, 0.74);
+    --gl-bot: rgba(23, 14, 22, 0.86);
+    --gl-rail: rgba(26, 15, 25, 0.84);
+    --gl-input: rgba(14, 9, 15, 0.62);
+    --plum-top: #822257;
+    --plum-bot: #4c1133;
+    --plum-soft: #e692c4;
+    --rose: #f4b6e0;
+    --lilac: #c4b2f6;
+    --ice: #a8d6ec;
+    --gold: #ffdece;
+    --text: #f5eef3;
+    --text-dim: rgba(240, 224, 235, 0.72);
+    --text-muted: rgba(230, 206, 222, 0.52);
+    --hairline: rgba(255, 226, 244, 0.12);
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #fb7185;
+    --shadow: rgba(6, 2, 10, 0.64);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    color: var(--text);
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", system-ui, sans-serif;
+    font-size: 13px;
+    background-color: var(--bg-base);
+    background-image:
+      radial-gradient(125% 58% at 4% 0%, rgba(132, 34, 90, 0.30), transparent 64%),
+      radial-gradient(110% 56% at 96% 100%, rgba(74, 28, 92, 0.25), transparent 64%),
+      radial-gradient(90% 45% at 50% 48%, rgba(102, 24, 68, 0.12), transparent 72%),
+      linear-gradient(175deg, #170f16, #100b10 48%, #150e17);
+    user-select: none;
+  }
+  input, select, textarea, code, pre, .selectable { user-select: text; }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* Frosted acrylic panel with 1px plum-pearl soap-film rim */
+  .glass {
+    position: relative;
+    isolation: isolate;
+    border-radius: 16px;
+    border: 1px solid var(--hairline);
+    background:
+      linear-gradient(180deg, rgba(255,255,255,0.055) 0%, rgba(255,255,255,0.01) 44%, rgba(0,0,0,0.16) 100%),
+      linear-gradient(180deg, var(--gl-top), var(--gl-bot));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 10px 26px -14px var(--shadow);
+  }
+  .glass::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    padding: 1px;
+    background: conic-gradient(from 215deg, var(--rose), var(--gold) 18%, var(--lilac) 38%, var(--ice) 56%, var(--plum-soft) 78%, var(--rose));
+    opacity: 0.34;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+
+  /* Top Header */
+  .topbar {
+    height: 56px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    gap: 12px;
+    border-bottom: 1px solid var(--hairline);
+    background: rgba(20, 12, 20, 0.72);
+    backdrop-filter: blur(18px) saturate(140%);
+  }
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .term-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(230, 146, 196, 0.34);
+    background: linear-gradient(180deg, rgba(64, 30, 54, 0.85), rgba(34, 17, 30, 0.92));
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16), 0 4px 12px -4px var(--shadow);
+    transition: transform .14s ease, border-color .16s ease, background .16s ease;
+  }
+  .term-toggle:hover { border-color: var(--plum-soft); }
+  .term-toggle:active { transform: scale(0.96); }
+  .term-toggle.active {
+    background: linear-gradient(180deg, rgba(130, 34, 87, 0.92), rgba(76, 17, 51, 0.95));
+    border-color: rgba(255, 212, 240, 0.45);
+  }
+  .term-icon {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 12px;
+    color: var(--plum-soft);
+    font-weight: 700;
+  }
+  .term-toggle.active .term-icon { color: #fff; }
+  .term-badge {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--ok);
+    box-shadow: 0 0 8px var(--ok);
+    display: none;
+  }
+  .term-badge.show { display: inline-block; }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-left: 2px;
+  }
+  .brand-logo {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    object-fit: cover;
+    box-shadow: 0 2px 10px rgba(130, 34, 87, 0.5), inset 0 0 0 1px rgba(255,255,255,0.18);
+  }
+  .brand-name { font-weight: 700; font-size: 14px; letter-spacing: 0.01em; line-height: 1.1; }
+  .brand-sub { font-size: 11px; color: var(--text-muted); line-height: 1.15; }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline);
+    background: rgba(32, 19, 30, 0.85);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #8a7885;
+  }
+  .dot.running { background: var(--ok); box-shadow: 0 0 9px rgba(52, 211, 153, 0.8); }
+  .dot.starting, .dot.building { background: var(--warn); box-shadow: 0 0 9px rgba(251, 191, 36, 0.8); animation: pulse 1.1s infinite; }
+  .dot.error { background: var(--err); box-shadow: 0 0 9px rgba(251, 113, 133, 0.8); }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+
+  .lang-group {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline);
+    background: rgba(16, 10, 16, 0.72);
+    gap: 2px;
+  }
+  .lang-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background .15s ease, color .15s ease;
+  }
+  .lang-btn:hover { color: #fff; }
+  .lang-btn.active {
+    background: linear-gradient(180deg, var(--plum-top), var(--plum-bot));
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.22);
+  }
+
+  /* Main Shell */
+  .shell {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Left Rail */
+  .rail {
+    width: 286px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-right: 1px solid var(--hairline);
+    background: var(--gl-rail);
+    overflow-y: auto;
+  }
+  .rail-card {
+    padding: 12px;
+    border-radius: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .btn-row { display: flex; gap: 7px; }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 13px;
+    border-radius: 11px;
+    border: 1px solid var(--hairline);
+    background: linear-gradient(180deg, rgba(50, 30, 46, 0.88), rgba(30, 18, 29, 0.94));
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform .12s ease, border-color .15s ease, filter .15s ease;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { border-color: rgba(230, 146, 196, 0.42); filter: brightness(1.07); }
+  .btn:active:not(:disabled) { transform: scale(0.97); }
+  .btn:disabled { opacity: 0.46; cursor: not-allowed; }
+  .btn-primary {
+    border-color: rgba(255, 212, 240, 0.28);
+    background:
+      radial-gradient(125% 130% at 24% 0%, rgba(255,255,255,0.22), transparent 58%),
+      linear-gradient(180deg, rgba(130, 34, 87, 0.96), rgba(76, 17, 51, 0.98));
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 8px 20px -8px rgba(130, 34, 87, 0.72);
+  }
+  .btn-danger {
+    border-color: rgba(251, 113, 133, 0.36);
+    background: linear-gradient(180deg, rgba(136, 26, 56, 0.92), rgba(84, 16, 36, 0.96));
+    color: #ffe4ea;
+  }
+  .btn-sm { height: 28px; padding: 0 10px; font-size: 11.5px; border-radius: 9px; }
+  .btn-full { width: 100%; }
+
+  .url-box {
+    background: var(--gl-input);
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 10px;
+    padding: 7px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .url-label { font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .url-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+  .url-val {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
+    color: var(--rose);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+  }
+  .mini-copy {
+    border: 1px solid var(--hairline);
+    background: rgba(255,255,255,0.06);
+    color: var(--text-dim);
+    border-radius: 6px;
+    font-size: 10px;
+    padding: 2px 6px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .mini-copy:hover { color: #fff; border-color: var(--plum-soft); }
+
+  .pair-chip {
+    background: linear-gradient(135deg, rgba(130, 34, 87, 0.25), rgba(38, 20, 36, 0.85));
+    border: 1px solid rgba(230, 146, 196, 0.30);
+    border-radius: 11px;
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .pair-digits {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #fff;
+  }
+
+  .nav {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .nav-btn {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    text-align: left;
+    padding: 9px 12px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .15s ease, color .15s ease, border-color .15s ease;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,0.045); color: #fff; }
+  .nav-btn.active {
+    color: #fff;
+    border-color: rgba(230, 146, 196, 0.34);
+    background:
+      radial-gradient(130% 90% at 15% 0%, rgba(154, 42, 104, 0.32), transparent 65%),
+      linear-gradient(180deg, rgba(48, 26, 44, 0.88), rgba(28, 16, 27, 0.94));
+    box-shadow: 0 6px 18px -10px var(--shadow);
+  }
+  .nav-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--plum-soft); opacity: 0.65; flex-shrink: 0; }
+  .nav-btn.active .nav-dot { opacity: 1; box-shadow: 0 0 8px var(--plum-soft); }
+
+  /* Workspace + Collapsible Terminal */
+  .content-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .workspace {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 18px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .workspace::-webkit-scrollbar, .rail::-webkit-scrollbar, .term-body::-webkit-scrollbar { width: 7px; }
+  .workspace::-webkit-scrollbar-thumb, .rail::-webkit-scrollbar-thumb, .term-body::-webkit-scrollbar-thumb {
+    background: rgba(230, 146, 196, 0.22);
+    border-radius: 999px;
+  }
+
+  .page-head h1 { margin: 0 0 3px; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+  .page-head p { margin: 0; color: var(--text-dim); font-size: 12.5px; }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+  .grid-overview { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr); gap: 13px; }
+  .grid-overview .card > .kv-grid { grid-template-columns: 122px minmax(0, 1fr); }
+  .card { padding: 15px 16px; display: flex; flex-direction: column; gap: 11px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .card-title { font-size: 14px; font-weight: 700; margin: 0; }
+  .badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(230, 146, 196, 0.28);
+    background: rgba(130, 34, 87, 0.24);
+    color: var(--rose);
+  }
+  .badge.ok { border-color: rgba(52, 211, 153, 0.36); background: rgba(16, 185, 129, 0.16); color: #86efac; }
+  .badge.warn { border-color: rgba(251, 191, 36, 0.36); background: rgba(245, 158, 11, 0.15); color: #fde68a; }
+  .badge.err { border-color: rgba(251, 113, 133, 0.36); background: rgba(244, 63, 94, 0.16); color: #fda4af; }
+
+  .desc { margin: 0; color: var(--text-dim); font-size: 12px; line-height: 1.45; }
+  .note {
+    font-size: 11.5px;
+    color: var(--text-dim);
+    background: rgba(52, 211, 153, 0.08);
+    border: 1px solid rgba(52, 211, 153, 0.24);
+    border-radius: 10px;
+    padding: 8px 10px;
+    line-height: 1.4;
+  }
+  .note-warn {
+    background: rgba(230, 146, 196, 0.09);
+    border-color: rgba(230, 146, 196, 0.28);
+  }
+
+  .path-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    max-width: 100%;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--rose);
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11.5px;
+    padding: 3px 6px;
+    margin-left: -6px;
+    cursor: pointer;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background .14s ease, border-color .14s ease, color .14s ease;
+  }
+  .path-link:hover:not(:disabled) {
+    background: rgba(230, 146, 196, 0.12);
+    border-color: rgba(230, 146, 196, 0.30);
+    color: #fff;
+  }
+  .path-link:disabled { color: var(--text-muted); cursor: default; }
+  .runtime-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    background: transparent;
+    border: 0;
+    color: var(--text);
+    padding: 0;
+    cursor: pointer;
+    text-align: left;
+    gap: 10px;
+  }
+  .runtime-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .runtime-chevron {
+    display: inline-block;
+    font-size: 11px;
+    color: var(--plum-soft);
+    transition: transform .18s ease;
+  }
+  .runtime-card.open .runtime-chevron { transform: rotate(90deg); }
+  .runtime-body {
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 226, 244, 0.08);
+  }
+  .runtime-card.open .runtime-body { display: flex; }
+  .kv-grid { display: grid; grid-template-columns: 150px 1fr; gap: 6px 10px; align-items: center; font-size: 12px; }
+  .kv-k { color: var(--text-muted); }
+  .kv-v {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11.5px;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11.5px; font-weight: 600; color: var(--text-dim); }
+  .field-hint { font-size: 11px; color: var(--text-muted); }
+  .input-row { display: flex; gap: 6px; align-items: center; }
+  input[type="text"], input[type="password"], input[type="number"], select {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 226, 244, 0.14);
+    background: var(--gl-input);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12.5px;
+    outline: none;
+    transition: border-color .15s ease;
+  }
+  input:focus, select:focus { border-color: var(--plum-soft); }
+  select option { background: #1a0f19; color: #f5eef3; }
+
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 0;
+  }
+  .switch-label { font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .mc-switch {
+    position: relative;
+    width: 40px;
+    height: 22px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(255,255,255,0.12);
+    cursor: pointer;
+    padding: 2px;
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    transition: background .2s ease;
+  }
+  .mc-switch > span {
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #fff;
+    transition: transform .22s cubic-bezier(.22,1.15,.36,1);
+  }
+  .mc-switch.on {
+    background: linear-gradient(135deg, var(--plum-top), #a63274);
+    border-color: rgba(255, 206, 236, 0.36);
+  }
+  .mc-switch.on > span { transform: translateX(18px); }
+  .mc-switch:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline);
+    background: rgba(255,255,255,0.05);
+    color: var(--text-dim);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .chip:hover { color: #fff; border-color: var(--plum-soft); }
+  .chip.active { background: rgba(130, 34, 87, 0.45); border-color: var(--plum-soft); color: #fff; }
+
+  .qr-wrap {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+  .qr-box {
+    width: 134px;
+    height: 134px;
+    flex: none;
+    border-radius: 13px;
+    overflow: hidden;
+    background: #faf4f8;
+    padding: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 20px -8px var(--shadow);
+  }
+  .qr-kv {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr);
+    gap: 5px 8px;
+    align-items: center;
+    font-size: 11px;
+  }
+  .qr-kv .kv-v {
+    font-size: 10.5px;
+  }
+  .qr-box svg { width: 100%; height: 100%; display: block; }
+
+  .test-box {
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    border: 1px solid var(--hairline);
+    background: rgba(14, 9, 15, 0.58);
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .test-box.show { display: flex; }
+  .test-box.ok { border-color: rgba(52, 211, 153, 0.36); color: #bbf7d0; }
+  .test-box.err { border-color: rgba(251, 113, 133, 0.36); color: #fecdd3; }
+
+  /* Collapsible Terminal Drawer */
+  .term-drawer {
+    flex: none;
+    height: 0;
+    overflow: hidden;
+    border-top: 0 solid var(--hairline);
+    background: rgba(11, 7, 12, 0.94);
+    transition: height .22s cubic-bezier(.22, 1, .36, 1);
+    display: flex;
+    flex-direction: column;
+  }
+  .term-drawer.open {
+    height: 290px;
+    border-top-width: 1px;
+  }
+  .rail { padding: 10px 11px; gap: 8px; }
+  .rail-card { padding: 10px 11px; gap: 7px; }
+  .nav { gap: 3px; }
+  .nav-btn { padding: 7px 11px; font-size: 12px; }
+  .rail-qr-card { margin-top: auto; padding: 10px 11px; gap: 7px; }
+  .rail-qr-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .rail-qr-title { font-size: 11.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rail-qr-body { display: flex; align-items: center; gap: 9px; }
+  .rail-qr-box {
+    width: 104px;
+    height: 104px;
+    flex: none;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #faf4f8;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 6px 16px -6px var(--shadow);
+  }
+  .rail-qr-box svg { width: 100%; height: 100%; display: block; }
+  .rail-qr-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+  .rail-qr-digits {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    color: #fff;
+    line-height: 1.1;
+  }
+  .rail-qr-line {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 10px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rail-qr-hint { font-size: 10.5px; color: var(--text-muted); line-height: 1.32; margin: 0; }
+  .term-bar {
+    height: 34px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    background: rgba(28, 16, 27, 0.9);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .term-tools { display: flex; align-items: center; gap: 8px; }
+  .term-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 12px;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11.5px;
+    line-height: 1.48;
+  }
+  .log-line { white-space: pre-wrap; word-break: break-word; }
+  .log-time { color: rgba(230, 206, 222, 0.42); margin-right: 6px; }
+  .log-src { color: var(--plum-soft); font-weight: 700; margin-right: 6px; }
+  .log-warn { color: #fde68a; }
+  .log-error { color: #fda4af; }
+
+  .toast {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 90;
+    padding: 9px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(230, 146, 196, 0.36);
+    background: rgba(34, 18, 32, 0.95);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    box-shadow: 0 12px 28px -8px rgba(0,0,0,0.7);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.err { border-color: rgba(251, 113, 133, 0.52); background: rgba(74, 16, 32, 0.96); }
+  .hidden { display: none !important; }
+  .divider { height: 1px; background: var(--hairline); margin: 2px 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="btn-terminal" class="term-toggle" title="Toggle live console">
+        <span class="term-icon">&gt;_</span>
+        <span data-i18n="header.terminal">Terminal</span>
+        <span id="term-badge" class="term-badge"></span>
+      </button>
+      <div class="brand">
+        <img class="brand-logo" src="/assets/logo.png" alt="ModularChat" />
+        <div>
+          <div class="brand-name" data-i18n="app.brand">ModularChat 5.0</div>
+          <div class="brand-sub" data-i18n="app.subtitle">Native Rust Server Manager</div>
+        </div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="status-pill">
+        <span id="hdr-dot" class="dot"></span>
+        <span id="hdr-status">Stopped</span>
+        <span id="hdr-port" style="color:var(--text-muted);font-family:monospace;">:3000</span>
+      </div>
+      <div class="lang-group" role="group" aria-label="Language">
+        <button class="lang-btn" data-lang="en">EN</button>
+        <button class="lang-btn" data-lang="pt-BR">PT-BR</button>
+        <button class="lang-btn" data-lang="zh-TW">繁體</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <!-- Left Rail (Always Visible Controls + Flat Navigation) -->
+    <aside class="rail">
+      <div class="glass rail-card">
+        <div class="btn-row">
+          <button id="btn-start-stop" class="btn btn-primary" style="flex:1;" data-i18n="ctrl.start">Start Server</button>
+          <button id="btn-restart" class="btn" data-i18n="ctrl.restart">Restart</button>
+        </div>
+        <button id="btn-open-ui" class="btn btn-full" data-i18n="ctrl.openChat">Open Chat UI</button>
+
+        <div class="url-box">
+          <span class="url-label" data-i18n="ctrl.localUrl">PC URL</span>
+          <div class="url-row">
+            <span id="rail-local-url" class="url-val selectable">http://127.0.0.1:3000</span>
+            <button class="mini-copy" id="copy-local-url" data-i18n="ctrl.copy">Copy</button>
+          </div>
+        </div>
+
+        <div id="rail-lan-wrap" class="url-box">
+          <span class="url-label" data-i18n="ctrl.lanUrl">Mobile LAN URL</span>
+          <div class="url-row">
+            <span id="rail-lan-url" class="url-val selectable">—</span>
+            <button class="mini-copy" id="copy-lan-url" data-i18n="ctrl.copy">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="overview"><span class="nav-dot"></span><span data-i18n="nav.overview">Overview &amp; Server</span></button>
+        <button class="nav-btn" data-tab="models"><span class="nav-dot"></span><span data-i18n="nav.models">Models &amp; Providers</span></button>
+        <button class="nav-btn" data-tab="accounts"><span class="nav-dot"></span><span data-i18n="nav.accounts">Accounts &amp; Pairing</span></button>
+        <button class="nav-btn" data-tab="settings"><span class="nav-dot"></span><span data-i18n="nav.settings">Server Settings</span></button>
+      </nav>
+
+      <!-- Quick Mobile Pairing (QR + 6-digit code in bottom-left rail, always visible) -->
+      <div class="glass rail-card rail-qr-card">
+        <div class="rail-qr-head">
+          <span class="rail-qr-title" data-i18n="overview.pairingCard">Quick Mobile Pairing</span>
+          <button id="btn-new-code-ov" class="mini-copy" type="button" data-i18n="ctrl.refreshCode">New Code</button>
+        </div>
+        <div id="ov-qr-empty" class="rail-qr-hint" data-i18n="overview.pairingHint">
+          Start the server to display the 6-digit pairing code and scannable LAN QR code.
+        </div>
+        <div id="ov-qr-live" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+          <div class="rail-qr-body">
+            <div id="ov-qr-box" class="rail-qr-box"></div>
+            <div class="rail-qr-meta">
+              <div class="url-label" data-i18n="ctrl.pairingCode">Pairing Code</div>
+              <div id="ov-pair-code" class="rail-qr-digits selectable">------</div>
+              <button class="mini-copy" id="copy-pair-code" type="button" style="width:fit-content;" data-i18n="ctrl.copy">Copy</button>
+              <span id="ov-hostname" class="rail-qr-line selectable" title="PC Name">—</span>
+              <span id="ov-mac" class="rail-qr-line selectable" title="MAC Address">—</span>
+            </div>
+          </div>
+          <p class="rail-qr-hint" data-i18n="overview.scanQr"></p>
+          <details id="ov-sec-ips-wrap" class="hidden" style="font-size:10px;color:var(--text-muted);">
+            <summary data-i18n="overview.otherIps">Secondary adapters</summary>
+            <div id="ov-sec-ips" class="selectable" style="font-family:monospace;margin-top:3px;"></div>
+          </details>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace + Bottom Collapsible Terminal -->
+    <div class="content-col">
+      <main class="workspace">
+        <!-- TAB 1: OVERVIEW -->
+        <section id="tab-overview" class="tab-panel" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="page-head">
+            <h1 data-i18n="overview.title">Server Control &amp; Overview</h1>
+            <p data-i18n="overview.desc">Start, monitor, pair mobile devices, and compile updates silently without external command prompts.</p>
+          </div>
+
+          <!-- Background Build & Update -->
+          <div class="glass card">
+            <div class="card-head">
+              <h2 class="card-title" data-i18n="overview.buildCard">Build &amp; Update (Background)</h2>
+              <button id="btn-build" class="btn btn-primary" data-i18n="overview.buildBtn">Compile / Update App</button>
+            </div>
+            <p id="ov-build-desc" class="desc" data-i18n="overview.buildDesc"></p>
+            <div id="ov-build-out-wrap" class="field">
+              <label data-i18n="overview.buildOutputLabel">Build Output Folder</label>
+              <div class="input-row">
+                <input id="b-outdir" type="text" placeholder="Default (repo dist-windows)" />
+                <button id="btn-b-browse" class="btn btn-sm" type="button" data-i18n="settings.browse">Browse...</button>
+                <button id="btn-b-desktop" class="btn btn-sm" type="button" data-i18n="overview.desktop">Desktop</button>
+                <button id="btn-b-clear" class="btn btn-sm" type="button" data-i18n="overview.clear">Clear</button>
+                <button id="btn-b-open" class="btn btn-sm" type="button" data-i18n="overview.openFolder">Open</button>
+              </div>
+            </div>
+            <div id="ov-build-msg" class="note note-warn hidden"></div>
+          </div>
+
+          <!-- Server Runtime (Compact & Collapsed by Default) -->
+          <div id="runtime-card" class="glass card runtime-card" style="padding:11px 15px;gap:8px;">
+            <button id="btn-runtime-toggle" class="runtime-toggle" type="button" aria-expanded="false">
+              <span style="display:inline-flex;align-items:center;gap:8px;">
+                <span class="runtime-chevron">&#9654;</span>
+                <span class="card-title" data-i18n="overview.serverCard">Server Runtime</span>
+                <span id="ov-status-badge" class="badge">Stopped</span>
+                <span id="ov-pid-pill" class="badge hidden" style="font-family:monospace;">PID —</span>
+              </span>
+              <span class="runtime-meta">
+                <span id="ov-runtime-label" data-i18n="overview.showDetails">Show details</span>
+              </span>
+            </button>
+            <div id="runtime-body" class="runtime-body">
+              <div class="kv-grid">
+                <span class="kv-k" data-i18n="overview.pid">Process PID</span>
+                <span id="ov-pid" class="kv-v">—</span>
+                <span class="kv-k" data-i18n="overview.binary">Server Executable</span>
+                <button id="ov-binary" class="path-link" type="button" disabled>—</button>
+                <span class="kv-k" data-i18n="overview.clientDist">Web UI Bundle</span>
+                <button id="ov-dist" class="path-link" type="button" disabled>—</button>
+                <span class="kv-k" data-i18n="overview.dataDir">Protected Data Directory</span>
+                <button id="ov-datadir" class="path-link" type="button" disabled>—</button>
+              </div>
+              <div class="note" data-i18n="overview.vaultSafe">
+                Encrypted vault, keys, providers, and backups are preserved safely and never overwritten.
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: MODELS & PROVIDERS -->
+        <section id="tab-models" class="tab-panel hidden" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="page-head">
+            <h1 data-i18n="models.title">Models &amp; Providers</h1>
+            <p data-i18n="models.desc"></p>
+          </div>
+
+          <!-- Card 1: LAN / OpenAI-Compatible Router -->
+          <div class="glass card">
+            <div class="card-head">
+              <h2 class="card-title" data-i18n="models.lan.title">LAN / OpenAI-Compatible Router</h2>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span id="nr-badge" class="badge">9Router offline</span>
+                <button id="btn-start-9router" class="btn btn-sm" data-i18n="models.lan.start9Router">Start 9Router</button>
+              </div>
+            </div>
+            <p class="desc" data-i18n="models.lan.desc"></p>
+            <div id="provider-chips" class="chip-row"></div>
+            <div class="grid-2">
+              <div class="field">
+                <label data-i18n="models.lan.providerId">Provider ID</label>
+                <input id="p-id" type="text" value="9router" />
+              </div>
+              <div class="field">
+                <label data-i18n="models.lan.baseUrl">Base URL (/v1)</label>
+                <input id="p-url" type="text" value="http://127.0.0.1:20128/v1" />
+                <span class="field-hint" data-i18n="models.lan.httpNote"></span>
+              </div>
+              <div class="field">
+                <label data-i18n="models.lan.apiKey">API Key (masked)</label>
+                <div class="input-row">
+                  <input id="p-key" type="password" placeholder="Leave blank to keep existing key" />
+                  <button id="btn-p-reveal" class="btn btn-sm" data-i18n="models.lan.reveal">Show</button>
+                  <button id="btn-p-clear" class="btn btn-sm" data-i18n="models.lan.clearKey">Clear</button>
+                </div>
+                <span id="p-key-status" class="field-hint"></span>
+              </div>
+              <div class="field">
+                <label data-i18n="models.lan.maxConcurrent">Provider Max Concurrent</label>
+                <input id="p-maxc" type="number" min="0" max="32" value="1" />
+              </div>
+            </div>
+            <div class="field">
+              <label data-i18n="models.lan.models">Default Models (comma-separated, optional)</label>
+              <input id="p-models" type="text" placeholder="deepseek/deepseek-v4.1-flash, z-ai/glm-5.2" />
+              <span class="field-hint" data-i18n="models.lan.modelsHint"></span>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label" data-i18n="models.lan.makeDefault">Use as default provider</span>
+              <button id="sw-p-default" class="mc-switch on" type="button"><span></span></button>
+            </div>
+            <div class="btn-row">
+              <button id="btn-p-test" class="btn" data-i18n="models.lan.testBtn">Test Connection &amp; Fetch Models</button>
+              <button id="btn-p-save" class="btn btn-primary" data-i18n="models.lan.saveBtn">Save to providers.json</button>
+            </div>
+            <div id="p-test-result" class="test-box"></div>
+          </div>
+
+          <!-- Card 2: Antigravity CLI -->
+          <div class="glass card">
+            <div class="card-head">
+              <h2 class="card-title" data-i18n="models.ag.title">Antigravity CLI (Gemini)</h2>
+              <span id="ag-badge" class="badge">Gemini Helium / Neon</span>
+            </div>
+            <p class="desc" data-i18n="models.ag.desc"></p>
+            <div class="switch-row">
+              <span class="switch-label" data-i18n="models.ag.enable">Enable Antigravity CLI backend</span>
+              <button id="sw-ag-enabled" class="mc-switch on" type="button"><span></span></button>
+            </div>
+            <div class="kv-grid">
+              <span class="kv-k" data-i18n="models.ag.binary">Detected CLI Binary</span>
+              <span id="ag-bin" class="kv-v">—</span>
+              <span class="kv-k" data-i18n="models.ag.authState">Account Status</span>
+              <span id="ag-auth" class="kv-v">—</span>
+              <span class="kv-k" data-i18n="models.ag.availableModels">Available Routes</span>
+              <span class="kv-v">antigravity:gemini-helium, antigravity:gemini-4-neon</span>
+            </div>
+            <div class="btn-row" style="flex-wrap:wrap;">
+              <button id="btn-ag-login" class="btn btn-primary" data-i18n="models.ag.loginBtn">Connect / Switch Account</button>
+              <button id="btn-ag-logout" class="btn" data-i18n="models.ag.logoutBtn">Disconnect (ModularChat only)</button>
+              <button id="btn-ag-test" class="btn" data-i18n="models.ag.testBtn">Refresh &amp; Check CLI</button>
+            </div>
+          </div>
+
+          <!-- Card 3: Gemma on Colab + Local Memory -->
+          <div class="glass card">
+            <div class="card-head">
+              <h2 class="card-title" data-i18n="models.colab.title">Gemma on Colab &amp; Local Memory Models</h2>
+              <span class="badge" data-i18n="models.colab.badge">Colab L4 + llama.cpp</span>
+            </div>
+            <p class="desc" data-i18n="models.colab.desc"></p>
+            <div class="switch-row">
+              <span class="switch-label" data-i18n="models.colab.enable">Enable Remote Colab LLM</span>
+              <button id="sw-colab-enabled" class="mc-switch" type="button"><span></span></button>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label data-i18n="models.colab.baseUrl">Colab Gateway URL (/v1)</label>
+                <input id="c-url" type="text" placeholder="https://gemma-colab.example.workers.dev/v1" />
+              </div>
+              <div class="field">
+                <label data-i18n="models.colab.model">Model ID</label>
+                <input id="c-model" type="text" value="gemma-4-31b" />
+              </div>
+            </div>
+            <div class="field">
+              <label data-i18n="models.colab.apiKey">Gateway API Key</label>
+              <div class="input-row">
+                <input id="c-key" type="password" placeholder="Leave blank to keep existing key" />
+                <button id="btn-c-reveal" class="btn btn-sm" data-i18n="models.lan.reveal">Show</button>
+                <button id="btn-c-clear" class="btn btn-sm" data-i18n="models.lan.clearKey">Clear</button>
+              </div>
+              <span id="c-key-status" class="field-hint"></span>
+            </div>
+            <div class="btn-row" style="flex-wrap:wrap;">
+              <button id="btn-c-test" class="btn" data-i18n="models.colab.testBtn">Test Connection (/health)</button>
+              <button id="btn-c-save" class="btn btn-primary" data-i18n="models.colab.saveBtn">Save remote-llm.json</button>
+              <button id="btn-colab-status" class="btn btn-sm" data-i18n="models.colab.statusBtn">Check Colab Status</button>
+              <button id="btn-colab-stop" class="btn btn-sm" data-i18n="models.colab.stopBtn">Stop Colab GPU</button>
+              <button id="btn-colab-switch" class="btn btn-sm" data-i18n="models.colab.switchBtn">Switch Colab Account</button>
+            </div>
+            <div id="c-test-result" class="test-box"></div>
+
+            <div class="divider"></div>
+            <div class="card-head">
+              <h3 class="card-title" style="font-size:13px;" data-i18n="models.local.title">Local Memory Models (llama.cpp, optional)</h3>
+              <button id="sw-local-enabled" class="mc-switch on" type="button"><span></span></button>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label data-i18n="models.local.home">Local Models Home (MC_LOCAL_HOME)</label>
+                <div class="input-row">
+                  <input id="l-home" type="text" placeholder="Auto-detected (%USERPROFILE%\ModularChat-local)" />
+                  <button class="btn btn-sm pick-dir" data-target="l-home" data-i18n="settings.browse">Browse...</button>
+                </div>
+              </div>
+              <div class="field">
+                <label data-i18n="models.local.server">llama-server.exe (LLAMA_SERVER)</label>
+                <div class="input-row">
+                  <input id="l-srv" type="text" placeholder="Auto-detected" />
+                  <button class="btn btn-sm pick-file" data-target="l-srv" data-i18n="settings.browse">Browse...</button>
+                </div>
+              </div>
+              <div class="field">
+                <label data-i18n="models.local.chatModel">Chat Memory GGUF (LOCAL_CHAT_MODEL)</label>
+                <div class="input-row">
+                  <input id="l-chat" type="text" placeholder="Auto-detected" />
+                  <button class="btn btn-sm pick-file" data-target="l-chat" data-i18n="settings.browse">Browse...</button>
+                </div>
+              </div>
+              <div class="field">
+                <label data-i18n="models.local.embedModel">Embedding GGUF (LOCAL_EMBED_MODEL)</label>
+                <div class="input-row">
+                  <input id="l-embed" type="text" placeholder="Auto-detected" />
+                  <button class="btn btn-sm pick-file" data-target="l-embed" data-i18n="settings.browse">Browse...</button>
+                </div>
+              </div>
+            </div>
+            <div class="input-row" style="justify-content:space-between;flex-wrap:wrap;">
+              <div class="field" style="width:240px;">
+                <label data-i18n="models.local.idleMs">Idle Unload Timeout (ms)</label>
+                <input id="l-idle" type="number" min="30000" max="86400000" step="10000" value="900000" />
+              </div>
+              <button id="btn-l-save" class="btn btn-primary" data-i18n="models.local.saveBtn">Save Local Model Paths</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: ACCOUNTS & PAIRING -->
+        <section id="tab-accounts" class="tab-panel hidden" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="page-head">
+            <h1 data-i18n="accounts.title">Accounts &amp; Device Pairing</h1>
+            <p data-i18n="accounts.desc"></p>
+          </div>
+          <div class="grid-2">
+            <div class="glass card">
+              <div class="card-head">
+                <h2 class="card-title" data-i18n="accounts.agCard">Antigravity CLI Google Account</h2>
+                <span id="acc-ag-badge" class="badge">—</span>
+              </div>
+              <div class="kv-grid">
+                <span class="kv-k" data-i18n="models.ag.authState">Account Status</span>
+                <span id="acc-ag-state" class="kv-v">—</span>
+                <span class="kv-k" data-i18n="models.ag.binary">Detected CLI Binary</span>
+                <span id="acc-ag-bin" class="kv-v">—</span>
+              </div>
+              <div class="note" data-i18n="accounts.agNote"></div>
+              <div class="btn-row" style="flex-wrap:wrap;">
+                <button id="btn-acc-ag-login" class="btn btn-primary" data-i18n="models.ag.loginBtn">Connect / Switch Account</button>
+                <button id="btn-acc-ag-logout" class="btn" data-i18n="models.ag.logoutBtn">Disconnect</button>
+                <button id="btn-acc-ag-refresh" class="btn btn-sm" data-i18n="models.ag.testBtn">Refresh</button>
+              </div>
+            </div>
+
+            <div class="glass card">
+              <div class="card-head">
+                <h2 class="card-title" data-i18n="accounts.colabCard">Google Colab Account</h2>
+                <span id="acc-colab-badge" class="badge">—</span>
+              </div>
+              <div class="kv-grid">
+                <span class="kv-k" data-i18n="accounts.colabCli">Colab CLI</span>
+                <span id="acc-colab-path" class="kv-v">—</span>
+              </div>
+              <p class="desc" data-i18n="accounts.colabNote"></p>
+              <div class="btn-row" style="flex-wrap:wrap;">
+                <button id="btn-acc-colab-switch" class="btn btn-primary" data-i18n="models.colab.switchBtn">Switch Colab Account</button>
+                <button id="btn-acc-colab-status" class="btn" data-i18n="models.colab.statusBtn">Check Colab Status</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="glass card">
+            <div class="card-head">
+              <h2 class="card-title" data-i18n="accounts.devicesCard">Mobile &amp; Browser Pairing</h2>
+              <button id="btn-new-code-acc" class="btn btn-sm" data-i18n="ctrl.refreshCode">New Code</button>
+            </div>
+            <p class="desc" data-i18n="accounts.devicesNote"></p>
+            <div id="acc-qr-live" class="qr-wrap hidden">
+              <div id="acc-qr-box" class="qr-box"></div>
+              <div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:0;">
+                <div class="pair-digits selectable" id="acc-pair-code">------</div>
+                <div class="kv-grid" style="grid-template-columns:110px 1fr;">
+                  <span class="kv-k" data-i18n="overview.pcName">PC Name</span>
+                  <span id="acc-hostname" class="kv-v selectable">—</span>
+                  <span class="kv-k" data-i18n="ctrl.lanUrl">Mobile LAN URL</span>
+                  <span id="acc-lan-url" class="kv-v selectable">—</span>
+                  <span class="kv-k" data-i18n="overview.macAddress">MAC Address</span>
+                  <span id="acc-mac" class="kv-v selectable">—</span>
+                </div>
+                <p class="desc" data-i18n="accounts.openBrowserNote"></p>
+              </div>
+            </div>
+            <div id="acc-qr-empty" class="note note-warn" data-i18n="overview.pairingHint"></div>
+          </div>
+        </section>
+
+        <!-- TAB 4: SERVER SETTINGS -->
+        <section id="tab-settings" class="tab-panel hidden" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="page-head">
+            <h1 data-i18n="settings.title">Server Configuration</h1>
+            <p data-i18n="settings.desc"></p>
+          </div>
+
+          <div class="glass card">
+            <h2 class="card-title" data-i18n="settings.storageCard">Data Directory &amp; Safety</h2>
+            <div class="field">
+              <label data-i18n="settings.dataDir">Data Directory (DATA_DIR)</label>
+              <div class="input-row">
+                <input id="s-datadir" type="text" />
+                <button class="btn pick-dir" data-target="s-datadir" data-i18n="settings.browse">Browse...</button>
+              </div>
+            </div>
+            <div class="note" data-i18n="settings.dataWarn"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="glass card">
+              <h2 class="card-title" data-i18n="settings.networkCard">Network &amp; Security</h2>
+              <div class="field">
+                <label data-i18n="settings.host">Bind Address (HOST)</label>
+                <select id="s-host">
+                  <option value="0.0.0.0" data-i18n="settings.hostLan">0.0.0.0 (Allow Mobile LAN + PC)</option>
+                  <option value="127.0.0.1" data-i18n="settings.hostLocal">127.0.0.1 (This PC Only)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label data-i18n="settings.port">Server Port (PORT)</label>
+                <input id="s-port" type="number" min="1024" max="65535" value="3000" />
+              </div>
+              <div class="switch-row">
+                <div>
+                  <div class="switch-label" data-i18n="settings.requirePairing">Require 6-digit device pairing</div>
+                  <div class="field-hint" data-i18n="settings.pairingLanHint"></div>
+                </div>
+                <button id="sw-s-pairing" class="mc-switch on" type="button"><span></span></button>
+              </div>
+              <div class="switch-row">
+                <span class="switch-label" data-i18n="settings.auto9Router">Auto-start 9Router with server</span>
+                <button id="sw-s-9router" class="mc-switch" type="button"><span></span></button>
+              </div>
+              <div class="field">
+                <label data-i18n="settings.nineRouterPort">9Router Port</label>
+                <input id="s-nrport" type="number" min="1024" max="65535" value="20128" />
+              </div>
+            </div>
+
+            <div class="glass card">
+              <h2 class="card-title" data-i18n="settings.tokensCard">Token &amp; Concurrency Limits</h2>
+              <div class="field">
+                <label data-i18n="settings.contextLimit">Default Context Hard Limit (tokens)</label>
+                <input id="s-ctx" type="number" min="4000" max="1000000" step="1000" value="32000" />
+                <div class="chip-row" style="margin-top:4px;">
+                  <button class="chip ctx-preset" data-val="16000">16k</button>
+                  <button class="chip ctx-preset" data-val="32000">32k</button>
+                  <button class="chip ctx-preset" data-val="40000">40k</button>
+                  <button class="chip ctx-preset" data-val="64000">64k</button>
+                  <button class="chip ctx-preset" data-val="128000">128k</button>
+                </div>
+                <span class="field-hint" data-i18n="settings.contextHint"></span>
+              </div>
+              <div class="field">
+                <label data-i18n="settings.maxGenerations">Max Parallel Generations</label>
+                <input id="s-maxgen" type="number" min="1" max="32" value="4" />
+              </div>
+              <div class="field">
+                <label data-i18n="settings.maxConcurrent">Max Concurrent Upstream Requests</label>
+                <input id="s-maxup" type="number" min="0" max="32" value="1" />
+                <span class="field-hint" data-i18n="settings.maxConcurrentHint"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="btn-row" style="justify-content:flex-end;align-items:center;">
+            <span id="s-restart-note" class="desc hidden" data-i18n="settings.restartHint"></span>
+            <button id="btn-s-save" class="btn btn-primary" data-i18n="settings.saveBtn">Save Server Settings</button>
+          </div>
+        </section>
+      </main>
+
+      <!-- Collapsible Live Terminal Drawer -->
+      <section id="term-drawer" class="term-drawer" aria-label="Console">
+        <div class="term-bar">
+          <span data-i18n="terminal.title">Live Console Output</span>
+          <div class="term-tools">
+            <label style="display:inline-flex;align-items:center;gap:5px;font-weight:500;cursor:pointer;">
+              <input id="chk-autoscroll" type="checkbox" checked />
+              <span data-i18n="terminal.autoScroll">Auto-scroll</span>
+            </label>
+            <button id="btn-term-copy" class="mini-copy" data-i18n="terminal.copy">Copy</button>
+            <button id="btn-term-clear" class="mini-copy" data-i18n="terminal.clear">Clear</button>
+            <button id="btn-term-close" class="mini-copy" data-i18n="terminal.close">Close</button>
+          </div>
+        </div>
+        <div id="term-body" class="term-body selectable"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+(() => {
+  const TOKEN = "__MC_SESSION_TOKEN__";
+  let dicts = {};
+  let lang = "en";
+  let appState = null;
+  let logSeq = 0;
+  let termOpen = false;
+  let clearProviderKey = false;
+  let clearColabKey = false;
+  let hydratedOnce = false;
+
+  const $ = (id) => document.getElementById(id);
+
+  function t(key) {
+    return (dicts[lang] && dicts[lang][key]) || (dicts["en"] && dicts["en"][key]) || key;
+  }
+
+  function applyTranslations() {
+    document.documentElement.lang = lang;
+    document.title = t("app.title");
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const k = el.getAttribute("data-i18n");
+      if (k) el.textContent = t(k);
+    });
+    $("btn-terminal").title = t("header.terminalTooltip");
+    $("p-key").placeholder = t("models.lan.apiKeyPlaceholder");
+    $("c-key").placeholder = t("models.lan.apiKeyPlaceholder");
+    $("b-outdir").placeholder = t("overview.buildOutputPlaceholder");
+    document.querySelectorAll(".lang-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.lang === lang);
+    });
+    if (appState) renderDynamic(appState);
+  }
+
+  let toastTimer = null;
+  function showToast(msg, isErr = false) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.toggle("err", isErr);
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
+  }
+
+  async function api(path, method = "GET", body = null) {
+    const opts = {
+      method,
+      headers: { "X-MC-Token": TOKEN }
+    };
+    if (body !== null) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const resp = await fetch(path, opts);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    return data;
+  }
+
+  function setSwitch(el, on) {
+    el.classList.toggle("on", !!on);
+    el.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  function isSwitchOn(el) {
+    return el.classList.contains("on");
+  }
+
+  function copyText(text, btn) {
+    if (!text) return;
+    navigator.clipboard.writeText(text).then(() => {
+      const prev = btn.textContent;
+      btn.textContent = t("ctrl.copied");
+      setTimeout(() => (btn.textContent = prev), 1200);
+    }).catch(() => {});
+  }
+
+  function populateProviderForm(p) {
+    if (!p) return;
+    $("p-id").value = p.id || "9router";
+    $("p-url").value = p.baseUrl || "http://127.0.0.1:20128/v1";
+    $("p-key").value = "";
+    clearProviderKey = false;
+    $("p-key-status").textContent = p.hasApiKey
+      ? `${t("models.lan.apiKeySaved")}: ${p.apiKeyPreview}`
+      : (p.apiKeyEnv ? `ENV: ${p.apiKeyEnv}` : "");
+    $("p-models").value = (p.models || []).join(", ");
+    $("p-maxc").value = p.maxConcurrent ?? 1;
+    setSwitch($("sw-p-default"), !!p.isDefault);
+    document.querySelectorAll("#provider-chips .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.pid === p.id);
+    });
+  }
+
+  function hydrateForms(st) {
+    const c = st.config;
+    $("s-datadir").value = c.dataDir || "";
+    $("s-host").value = c.host === "127.0.0.1" ? "127.0.0.1" : "0.0.0.0";
+    $("s-port").value = c.port || 3000;
+    setSwitch($("sw-s-pairing"), c.host !== "127.0.0.1" ? true : !!c.requirePairing);
+    $("sw-s-pairing").disabled = c.host !== "127.0.0.1";
+    setSwitch($("sw-s-9router"), !!c.autoStart9router);
+    $("s-nrport").value = c.nineRouterPort || 20128;
+    $("s-ctx").value = c.contextHardLimit || 32000;
+    $("s-maxgen").value = c.maxGenerations || 4;
+    $("s-maxup").value = c.upstreamMaxConcurrent ?? 1;
+
+    setSwitch($("sw-ag-enabled"), !!c.antigravityEnabled);
+    setSwitch($("sw-local-enabled"), !!c.localModelsEnabled);
+    $("l-home").value = c.localHome || "";
+    $("l-srv").value = c.llamaServer || "";
+    $("l-chat").value = c.localChatModel || "";
+    $("l-embed").value = c.localEmbedModel || "";
+    $("l-idle").value = c.localIdleMs || 900000;
+    $("b-outdir").value = c.buildOutputDir || "";
+
+    // Providers chips
+    const chips = $("provider-chips");
+    chips.innerHTML = "";
+    const list = (st.providers && st.providers.providers) || [];
+    list.forEach((p) => {
+      const btn = document.createElement("button");
+      btn.className = "chip";
+      btn.dataset.pid = p.id;
+      btn.textContent = p.isDefault ? `${p.id} ★` : p.id;
+      btn.onclick = () => populateProviderForm(p);
+      chips.appendChild(btn);
+    });
+    const addBtn = document.createElement("button");
+    addBtn.className = "chip";
+    addBtn.textContent = "+ Custom";
+    addBtn.onclick = () => populateProviderForm({ id: "custom", baseUrl: "https://openrouter.ai/api/v1", models: [], maxConcurrent: 1, isDefault: false, hasApiKey: false });
+    chips.appendChild(addBtn);
+    if (list.length > 0) populateProviderForm(list.find((x) => x.isDefault) || list[0]);
+
+    // Remote Colab LLM
+    const r = st.remoteLlm || {};
+    setSwitch($("sw-colab-enabled"), !!r.enabled);
+    $("c-url").value = r.baseUrl || "";
+    $("c-model").value = r.model || "gemma-4-31b";
+    $("c-key").value = "";
+    clearColabKey = false;
+    $("c-key-status").textContent = r.hasApiKey
+      ? `${t("models.lan.apiKeySaved")}: ${r.apiKeyPreview}`
+      : "";
+  }
+
+  function renderDynamic(st) {
+    const srv = st.server;
+    const isRunning = srv.state === "running";
+    const isBusy = srv.state === "starting" || srv.state === "stopping";
+
+    // Header status
+    const statusKey = srv.building ? "status.building" : `status.${srv.state}`;
+    $("hdr-status").textContent = t(statusKey);
+    $("hdr-port").textContent = `:${srv.port || st.config.port}`;
+    $("hdr-dot").className = "dot " + (srv.building ? "building" : srv.state);
+
+    // Rail buttons
+    const ssBtn = $("btn-start-stop");
+    ssBtn.disabled = isBusy;
+    if (isRunning) {
+      ssBtn.textContent = t("ctrl.stop");
+      ssBtn.className = "btn btn-danger";
+    } else {
+      ssBtn.textContent = t("ctrl.start");
+      ssBtn.className = "btn btn-primary";
+    }
+    $("btn-restart").disabled = !isRunning;
+    $("btn-open-ui").disabled = !isRunning;
+
+    // URLs (single primary verified LAN IP!)
+    $("rail-local-url").textContent = st.localUrl;
+    $("rail-lan-url").textContent = st.lanUrl || "127.0.0.1 only";
+    $("rail-lan-wrap").classList.toggle("hidden", !st.lanUrl);
+
+    // Pairing code + QR
+    const hasPairing = isRunning && !!srv.pairingCode;
+    $("btn-new-code-ov").disabled = !isRunning;
+    $("btn-new-code-acc").disabled = !isRunning;
+    $("ov-qr-live").classList.toggle("hidden", !hasPairing);
+    $("ov-qr-empty").classList.toggle("hidden", hasPairing);
+    $("acc-qr-live").classList.toggle("hidden", !hasPairing);
+    $("acc-qr-empty").classList.toggle("hidden", hasPairing);
+
+    if (hasPairing) {
+      $("ov-pair-code").textContent = srv.pairingCode;
+      $("acc-pair-code").textContent = srv.pairingCode;
+      $("ov-hostname").textContent = st.lan.hostname || "ModularChat-PC";
+      $("ov-hostname").title = st.lan.hostname || "ModularChat-PC";
+      $("acc-hostname").textContent = st.lan.hostname || "ModularChat-PC";
+      $("acc-lan-url").textContent = st.lanUrl || st.localUrl;
+      $("ov-mac").textContent = st.lan.primaryMac || "—";
+      $("ov-mac").title = st.lan.primaryMac || "—";
+      $("acc-mac").textContent = st.lan.primaryMac || "—";
+      if (st.qrSvg) {
+        $("ov-qr-box").innerHTML = st.qrSvg;
+        $("acc-qr-box").innerHTML = st.qrSvg;
+      }
+      const sec = (st.lan && st.lan.secondaryIps) || [];
+      $("ov-sec-ips-wrap").classList.toggle("hidden", sec.length === 0);
+      $("ov-sec-ips").textContent = sec.map((ip) => `http://${ip}:${st.config.port}`).join(" · ");
+    }
+
+    // Overview card (collapsible Server Runtime with clickable Explorer paths)
+    const ovBadge = $("ov-status-badge");
+    ovBadge.textContent = t(statusKey);
+    ovBadge.className = "badge " + (isRunning ? "ok" : srv.state === "error" ? "err" : srv.building ? "warn" : "");
+    const pidPill = $("ov-pid-pill");
+    pidPill.classList.toggle("hidden", !srv.pid);
+    pidPill.textContent = srv.pid ? `PID ${srv.pid}` : "";
+    $("ov-pid").textContent = srv.pid ? String(srv.pid) : "—";
+    setPathLink($("ov-binary"), st.serverExe, "Not compiled yet");
+    setPathLink($("ov-dist"), st.clientDist, "Not built yet");
+    setPathLink($("ov-datadir"), st.config.dataDir, "—");
+    const isRtOpen = $("runtime-card").classList.contains("open");
+    $("ov-runtime-label").textContent = isRtOpen ? t("overview.hideDetails") : t("overview.showDetails");
+
+    // Build card
+    const bBtn = $("btn-build");
+    bBtn.disabled = !st.hasSourceTree || srv.building;
+    bBtn.textContent = srv.building ? t("overview.buildingBtn") : t("overview.buildBtn");
+    $("ov-build-desc").textContent = st.hasSourceTree ? t("overview.buildDesc") : t("overview.standaloneNote");
+    $("ov-build-out-wrap").classList.toggle("hidden", !st.hasSourceTree);
+    $("btn-b-open").disabled = !($("b-outdir").value.trim() || st.defaultBuildOutputDir);
+    const bMsg = $("ov-build-msg");
+    if (srv.buildMessage) {
+      bMsg.textContent = srv.buildMessage;
+      bMsg.classList.remove("hidden");
+    } else {
+      bMsg.classList.add("hidden");
+    }
+
+    // 9Router badge
+    const nr = $("nr-badge");
+    nr.textContent = srv.nineRouterRunning ? t("models.lan.nineRouterRunning") : t("models.lan.nineRouterStopped");
+    nr.className = "badge " + (srv.nineRouterRunning ? "ok" : "");
+
+    // Antigravity info
+    const ag = st.antigravity;
+    const agStateText = ag.disconnected
+      ? t("models.ag.disconnected")
+      : ag.authenticated
+        ? (ag.accountSummary ? `${t("models.ag.connected")} (${ag.accountSummary})` : t("models.ag.connected"))
+        : t("models.ag.needsLogin");
+    const agCls = ag.authenticated ? "ok" : ag.binaryFound ? "warn" : "err";
+    $("ag-bin").textContent = ag.binaryPath || t("models.ag.notFound");
+    $("ag-auth").textContent = agStateText;
+    $("ag-badge").className = "badge " + agCls;
+    $("acc-ag-badge").textContent = agStateText;
+    $("acc-ag-badge").className = "badge " + agCls;
+    $("acc-ag-state").textContent = agStateText;
+    $("acc-ag-bin").textContent = ag.binaryPath || t("models.ag.notFound");
+
+    // Colab CLI info
+    const colabFound = st.colab && st.colab.cliFound;
+    $("acc-colab-badge").textContent = colabFound ? "CLI Ready" : "CLI Not Found";
+    $("acc-colab-badge").className = "badge " + (colabFound ? "ok" : "warn");
+    $("acc-colab-path").textContent = (st.colab && st.colab.cliPath) || "—";
+
+    // Context preset highlight
+    const ctxVal = String($("s-ctx").value);
+    document.querySelectorAll(".ctx-preset").forEach((b) => {
+      b.classList.toggle("active", b.dataset.val === ctxVal);
+    });
+  }
+
+  function renderLogs(entries) {
+    const body = $("term-body");
+    if (entries.length === 0) {
+      if (!body.hasChildNodes()) {
+        body.innerHTML = `<div style="color:var(--text-muted);">${t("terminal.empty")}</div>`;
+      }
+      return;
+    }
+    if (body.firstChild && !body.firstChild.classList?.contains("log-line")) {
+      body.innerHTML = "";
+    }
+    const frag = document.createDocumentFragment();
+    for (const e of entries) {
+      const div = document.createElement("div");
+      div.className = "log-line" + (e.level === "error" ? " log-error" : e.level === "warn" ? " log-warn" : "");
+      div.innerHTML = `<span class="log-time">${e.time}</span><span class="log-src">[${e.source}]</span>`;
+      div.appendChild(document.createTextNode(e.line));
+      frag.appendChild(div);
+    }
+    body.appendChild(frag);
+    if (!termOpen) $("term-badge").classList.add("show");
+    if ($("chk-autoscroll").checked) {
+      body.scrollTop = body.scrollHeight;
+    }
+  }
+
+  async function refreshState(hydrate = false) {
+    try {
+      const st = await api("/api/state");
+      appState = st;
+      if (hydrate || !hydratedOnce) {
+        hydrateForms(st);
+        hydratedOnce = true;
+      }
+      renderDynamic(st);
+    } catch (_) {}
+  }
+
+  async function pollLogs() {
+    try {
+      const data = await api(`/api/logs?since=${logSeq}`);
+      if (data.entries && data.entries.length > 0) {
+        renderLogs(data.entries);
+      }
+      if (typeof data.head === "number") logSeq = data.head;
+    } catch (_) {}
+  }
+
+  function toggleTerminal(forceOpen) {
+    termOpen = typeof forceOpen === "boolean" ? forceOpen : !termOpen;
+    $("term-drawer").classList.toggle("open", termOpen);
+    $("btn-terminal").classList.toggle("active", termOpen);
+    if (termOpen) {
+      $("term-badge").classList.remove("show");
+      pollLogs();
+    }
+  }
+
+  function collectFullConfig() {
+    const base = (appState && appState.config) ? { ...appState.config } : {};
+    return {
+      ...base,
+      dataDir: $("s-datadir").value.trim(),
+      host: $("s-host").value,
+      port: parseInt($("s-port").value, 10) || 3000,
+      requirePairing: $("s-host").value !== "127.0.0.1" ? true : isSwitchOn($("sw-s-pairing")),
+      autoStart9router: isSwitchOn($("sw-s-9router")),
+      nineRouterPort: parseInt($("s-nrport").value, 10) || 20128,
+      contextHardLimit: parseInt($("s-ctx").value, 10) || 32000,
+      maxGenerations: parseInt($("s-maxgen").value, 10) || 4,
+      upstreamMaxConcurrent: parseInt($("s-maxup").value, 10) || 0,
+      antigravityEnabled: isSwitchOn($("sw-ag-enabled")),
+      localModelsEnabled: isSwitchOn($("sw-local-enabled")),
+      localHome: $("l-home").value.trim(),
+      llamaServer: $("l-srv").value.trim(),
+      localChatModel: $("l-chat").value.trim(),
+      localEmbedModel: $("l-embed").value.trim(),
+      localIdleMs: parseInt($("l-idle").value, 10) || 900000,
+      buildOutputDir: $("b-outdir").value.trim() || null,
+    };
+  }
+
+  async function saveConfigNow() {
+    try {
+      const res = await api("/api/config/save", "POST", collectFullConfig());
+      appState = res.state;
+      renderDynamic(appState);
+      if (appState.server.state === "running") {
+        $("s-restart-note").classList.remove("hidden");
+      }
+      showToast(t("settings.savedMsg"));
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  }
+
+  function setPathLink(el, path, fallback) {
+    if (path) {
+      el.textContent = `📁 ${path}`;
+      el.dataset.path = path;
+      el.title = `${t("overview.openInExplorer")}: ${path}`;
+      el.disabled = false;
+    } else {
+      el.textContent = fallback;
+      el.dataset.path = "";
+      el.title = "";
+      el.disabled = true;
+    }
+  }
+
+  $("btn-runtime-toggle").onclick = () => {
+    const card = $("runtime-card");
+    const open = card.classList.toggle("open");
+    $("btn-runtime-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+    $("ov-runtime-label").textContent = open ? t("overview.hideDetails") : t("overview.showDetails");
+  };
+
+  ["ov-binary", "ov-dist", "ov-datadir"].forEach((id) => {
+    $(id).onclick = async () => {
+      const target = $(id).dataset.path;
+      if (!target) return;
+      try {
+        await api("/api/open-path", "POST", { path: target });
+      } catch (err) {
+        showToast(`${t("toast.error")}: ${err.message}`, true);
+      }
+    };
+  });
+
+  // Event Wiring
+  $("btn-terminal").onclick = () => toggleTerminal();
+  $("btn-term-close").onclick = () => toggleTerminal(false);
+  $("btn-term-clear").onclick = async () => {
+    await api("/api/logs/clear", "POST");
+    $("term-body").innerHTML = `<div style="color:var(--text-muted);">${t("terminal.empty")}</div>`;
+  };
+  $("btn-term-copy").onclick = () => copyText($("term-body").innerText, $("btn-term-copy"));
+
+  document.querySelectorAll(".lang-btn").forEach((b) => {
+    b.onclick = async () => {
+      const next = b.dataset.lang;
+      lang = next;
+      applyTranslations();
+      try { await api("/api/language", "POST", { language: next }); } catch (_) {}
+    };
+  });
+
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.onclick = () => {
+      const target = b.dataset.tab;
+      document.querySelectorAll(".nav-btn").forEach((x) => x.classList.toggle("active", x === b));
+      document.querySelectorAll(".tab-panel").forEach((p) => {
+        p.classList.toggle("hidden", p.id !== `tab-${target}`);
+      });
+    };
+  });
+
+  document.querySelectorAll(".mc-switch").forEach((sw) => {
+    sw.onclick = () => {
+      if (sw.disabled) return;
+      setSwitch(sw, !isSwitchOn(sw));
+      if (sw.id === "sw-ag-enabled" || sw.id === "sw-local-enabled") {
+        saveConfigNow();
+      }
+    };
+  });
+
+  $("s-host").onchange = () => {
+    const isLan = $("s-host").value !== "127.0.0.1";
+    if (isLan) setSwitch($("sw-s-pairing"), true);
+    $("sw-s-pairing").disabled = isLan;
+  };
+
+  document.querySelectorAll(".ctx-preset").forEach((b) => {
+    b.onclick = () => {
+      $("s-ctx").value = b.dataset.val;
+      document.querySelectorAll(".ctx-preset").forEach((x) => x.classList.toggle("active", x === b));
+    };
+  });
+
+  $("btn-start-stop").onclick = async () => {
+    try {
+      const running = appState && appState.server.state === "running";
+      const res = await api(running ? "/api/server/stop" : "/api/server/start", "POST");
+      if (res.state) { appState = res.state; renderDynamic(appState); }
+      pollLogs();
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+      toggleTerminal(true);
+      await refreshState();
+    }
+  };
+  $("btn-restart").onclick = async () => {
+    try {
+      const res = await api("/api/server/restart", "POST");
+      if (res.state) { appState = res.state; renderDynamic(appState); }
+      $("s-restart-note").classList.add("hidden");
+      pollLogs();
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+      toggleTerminal(true);
+    }
+  };
+  $("btn-open-ui").onclick = async () => {
+    try { await api("/api/server/open-ui", "POST"); } catch (_) {}
+  };
+  $("btn-build").onclick = async () => {
+    try {
+      const res = await api("/api/server/build", "POST");
+      if (res.state) { appState = res.state; renderDynamic(appState); }
+      toggleTerminal(true);
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  };
+  $("b-outdir").onchange = () => saveConfigNow();
+  $("btn-b-browse").onclick = async () => {
+    try {
+      const res = await api("/api/pick-folder", "POST", {
+        initialDir: $("b-outdir").value.trim() || (appState && appState.defaultBuildOutputDir) || "",
+        title: t("overview.buildOutputLabel"),
+      });
+      if (res.path) {
+        $("b-outdir").value = res.path;
+        await saveConfigNow();
+      }
+    } catch (_) {}
+  };
+  $("btn-b-desktop").onclick = async () => {
+    if (appState && appState.desktopDir) {
+      $("b-outdir").value = appState.desktopDir;
+      await saveConfigNow();
+    }
+  };
+  $("btn-b-clear").onclick = async () => {
+    $("b-outdir").value = "";
+    await saveConfigNow();
+  };
+  $("btn-b-open").onclick = async () => {
+    const target = $("b-outdir").value.trim() || (appState && appState.defaultBuildOutputDir);
+    if (!target) return;
+    try {
+      await api("/api/open-path", "POST", { path: target });
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  };
+
+  async function refreshPairCode() {
+    if (!appState || appState.server.state !== "running") {
+      showToast(t("overview.startFirstForQr"), true);
+      return;
+    }
+    try {
+      const res = await api("/api/server/pair-code", "POST");
+      if (res.state) { appState = res.state; renderDynamic(appState); }
+      showToast(`${t("ctrl.pairingCode")}: ${res.code}`);
+    } catch (err) {
+      const msg = err.message && err.message.includes("SERVER_NOT_RUNNING")
+        ? t("overview.startFirstForQr")
+        : err.message;
+      showToast(`${t("toast.error")}: ${msg}`, true);
+    }
+  }
+  $("btn-new-code-ov").onclick = refreshPairCode;
+  $("btn-new-code-acc").onclick = refreshPairCode;
+
+  $("copy-local-url").onclick = () => copyText($("rail-local-url").textContent, $("copy-local-url"));
+  $("copy-lan-url").onclick = () => copyText($("rail-lan-url").textContent, $("copy-lan-url"));
+  $("copy-pair-code").onclick = () => copyText($("ov-pair-code").textContent, $("copy-pair-code"));
+
+  // Providers
+  $("btn-p-reveal").onclick = () => {
+    const inp = $("p-key");
+    const showing = inp.type === "text";
+    inp.type = showing ? "password" : "text";
+    $("btn-p-reveal").textContent = showing ? t("models.lan.reveal") : t("models.lan.hide");
+  };
+  $("btn-p-clear").onclick = () => {
+    $("p-key").value = "";
+    clearProviderKey = true;
+    $("p-key-status").textContent = "";
+  };
+  $("btn-p-save").onclick = async () => {
+    try {
+      const models = $("p-models").value.split(",").map((s) => s.trim()).filter(Boolean);
+      const res = await api("/api/providers/save", "POST", {
+        id: $("p-id").value.trim(),
+        baseUrl: $("p-url").value.trim(),
+        apiKey: $("p-key").value.trim() || null,
+        clearApiKey: clearProviderKey,
+        models,
+        maxConcurrent: parseInt($("p-maxc").value, 10) || 1,
+        makeDefault: isSwitchOn($("sw-p-default")),
+      });
+      clearProviderKey = false;
+      $("p-key").value = "";
+      if (appState) appState.providers = res.providers;
+      hydrateForms(appState);
+      showToast(t("toast.saved"));
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  };
+  $("btn-p-test").onclick = async () => {
+    const box = $("p-test-result");
+    box.className = "test-box show";
+    box.textContent = "...";
+    try {
+      const res = await api("/api/providers/test", "POST", {
+        id: $("p-id").value.trim(),
+        baseUrl: $("p-url").value.trim(),
+        apiKey: $("p-key").value.trim(),
+      });
+      box.className = "test-box show " + (res.ok ? "ok" : "err");
+      if (res.ok) {
+        box.innerHTML = `<div>${t("toast.testOk")} (${res.latencyMs} ms) — ${res.models.length} models</div>`;
+        if (res.models.length > 0) {
+          const row = document.createElement("div");
+          row.className = "chip-row";
+          res.models.slice(0, 12).forEach((m) => {
+            const c = document.createElement("button");
+            c.className = "chip";
+            c.textContent = `+ ${m}`;
+            c.onclick = () => {
+              const cur = $("p-models").value.split(",").map((s) => s.trim()).filter(Boolean);
+              if (!cur.includes(m)) cur.push(m);
+              $("p-models").value = cur.join(", ");
+            };
+            row.appendChild(c);
+          });
+          box.appendChild(row);
+        }
+      } else {
+        box.textContent = `${t("toast.testFail")}: ${res.error || "Unknown error"}`;
+      }
+    } catch (err) {
+      box.className = "test-box show err";
+      box.textContent = err.message;
+    }
+  };
+  $("btn-start-9router").onclick = async () => {
+    try {
+      const res = await api("/api/9router/start", "POST");
+      showToast(res.message || "9Router started");
+      await refreshState();
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  };
+
+  // Remote Colab LLM
+  $("btn-c-reveal").onclick = () => {
+    const inp = $("c-key");
+    const showing = inp.type === "text";
+    inp.type = showing ? "password" : "text";
+    $("btn-c-reveal").textContent = showing ? t("models.lan.reveal") : t("models.lan.hide");
+  };
+  $("btn-c-clear").onclick = () => {
+    $("c-key").value = "";
+    clearColabKey = true;
+    $("c-key-status").textContent = "";
+  };
+  $("btn-c-save").onclick = async () => {
+    try {
+      const res = await api("/api/remote-llm/save", "POST", {
+        enabled: isSwitchOn($("sw-colab-enabled")),
+        baseUrl: $("c-url").value.trim(),
+        model: $("c-model").value.trim() || "gemma-4-31b",
+        apiKey: $("c-key").value.trim() || null,
+        clearApiKey: clearColabKey,
+      });
+      clearColabKey = false;
+      $("c-key").value = "";
+      if (appState) appState.remoteLlm = res.remoteLlm;
+      $("c-key-status").textContent = res.remoteLlm.hasApiKey
+        ? `${t("models.lan.apiKeySaved")}: ${res.remoteLlm.apiKeyPreview}` : "";
+      showToast(t("toast.saved"));
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  };
+  $("btn-c-test").onclick = async () => {
+    const box = $("c-test-result");
+    box.className = "test-box show";
+    box.textContent = "...";
+    try {
+      const res = await api("/api/remote-llm/test", "POST", {
+        baseUrl: $("c-url").value.trim(),
+        apiKey: $("c-key").value.trim(),
+      });
+      box.className = "test-box show " + (res.ok ? "ok" : "err");
+      box.textContent = res.ok
+        ? `${t("toast.testOk")} (${res.latencyMs} ms) — ${res.url}`
+        : `${t("toast.testFail")}: ${res.error || "Offline"}`;
+    } catch (err) {
+      box.className = "test-box show err";
+      box.textContent = err.message;
+    }
+  };
+
+  // Antigravity + Colab Account Actions
+  async function doAgLogin() {
+    try {
+      const res = await api("/api/antigravity/login", "POST");
+      showToast(res.message || "Login started");
+      toggleTerminal(true);
+    } catch (err) { showToast(`${t("toast.error")}: ${err.message}`, true); }
+  }
+  async function doAgLogout() {
+    try {
+      await api("/api/antigravity/logout", "POST");
+      showToast(t("models.ag.disconnected"));
+      await refreshState();
+    } catch (err) { showToast(`${t("toast.error")}: ${err.message}`, true); }
+  }
+  async function doAgRefresh() {
+    try {
+      const res = await api("/api/antigravity/refresh", "POST");
+      if (appState) { appState.antigravity = res.antigravity; renderDynamic(appState); }
+      showToast(res.antigravity.authenticated ? t("models.ag.connected") : t("models.ag.needsLogin"));
+    } catch (err) { showToast(`${t("toast.error")}: ${err.message}`, true); }
+  }
+  $("btn-ag-login").onclick = doAgLogin;
+  $("btn-acc-ag-login").onclick = doAgLogin;
+  $("btn-ag-logout").onclick = doAgLogout;
+  $("btn-acc-ag-logout").onclick = doAgLogout;
+  $("btn-ag-test").onclick = doAgRefresh;
+  $("btn-acc-ag-refresh").onclick = doAgRefresh;
+
+  async function doColab(action) {
+    try {
+      const res = await api("/api/colab/action", "POST", { action });
+      showToast(res.message || action);
+      toggleTerminal(true);
+    } catch (err) { showToast(`${t("toast.error")}: ${err.message}`, true); }
+  }
+  $("btn-colab-status").onclick = () => doColab("status");
+  $("btn-acc-colab-status").onclick = () => doColab("status");
+  $("btn-colab-stop").onclick = () => doColab("stop");
+  $("btn-colab-switch").onclick = () => doColab("switch-account");
+  $("btn-acc-colab-switch").onclick = () => doColab("switch-account");
+
+  // Settings & Local Model Save
+  $("btn-s-save").onclick = saveConfigNow;
+  $("btn-l-save").onclick = saveConfigNow;
+
+  // Native folder / file pickers
+  document.querySelectorAll(".pick-dir").forEach((b) => {
+    b.onclick = async () => {
+      const target = $(b.dataset.target);
+      try {
+        const res = await api("/api/pick-folder", "POST", { initialDir: target.value, title: "Select Folder" });
+        if (res.path) target.value = res.path;
+      } catch (_) {}
+    };
+  });
+  document.querySelectorAll(".pick-file").forEach((b) => {
+    b.onclick = async () => {
+      const target = $(b.dataset.target);
+      try {
+        const res = await api("/api/pick-file", "POST", { initialDir: target.value, title: "Select File" });
+        if (res.path) target.value = res.path;
+      } catch (_) {}
+    };
+  });
+
+  // Bootstrap
+  async function boot() {
+    const i18nData = await api("/api/i18n");
+    dicts = i18nData.dictionaries || {};
+    lang = i18nData.language || "en";
+    applyTranslations();
+    await refreshState(true);
+    await pollLogs();
+    setInterval(() => refreshState(false), 2500);
+    setInterval(() => pollLogs(), 900);
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

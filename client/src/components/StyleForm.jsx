@@ -19,8 +19,27 @@ export default function StyleForm({ onChange }) {
   const [limits, setLimits] = useState({ botCharsMin: 500, botCharsMax: 8000, contentMax: 1500, tempMin: 0.2, tempMax: 1.4 });
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
+  const [retrying, setRetrying] = useState(false);
   const timer = useRef(null);
   const mounted = useRef(true);
+
+  async function saveNow() {
+    setRetrying(true);
+    setSaved('Salvando…');
+    try {
+      const r = await flushStyleSettings();
+      if (!mounted.current) return;
+      setError('');
+      setSaved('Salvo');
+      if (r) onChange?.(r.settings);
+    } catch (e) {
+      if (!mounted.current) return;
+      setSaved('');
+      setError(e.message || tr("Não foi possível salvar."));
+    } finally {
+      if (mounted.current) setRetrying(false);
+    }
+  }
 
   async function load() {
     try {
@@ -46,21 +65,10 @@ export default function StyleForm({ onChange }) {
   function change(patch) {
     setS((cur) => ({ ...cur, ...patch }));
     queueStyleSettings(patch);
+    setError('');
     setSaved('Salvando…');
     clearTimeout(timer.current);
-    timer.current = setTimeout(async () => {
-      try {
-        const r = await flushStyleSettings();
-        if (!mounted.current) return;
-        setError('');
-        setSaved('Salvo no PC');
-        if (r) onChange?.(r.settings);
-      } catch (e) {
-        if (!mounted.current) return;
-        setSaved('');
-        setError(e.message || tr("Não foi possível salvar."));
-      }
-    }, 500);
+    timer.current = setTimeout(() => { void saveNow(); }, 450);
   }
 
   if (!s) {
@@ -91,7 +99,7 @@ export default function StyleForm({ onChange }) {
         <input
           type="range" min={limits.botCharsMin} max={limits.botCharsMax} step="100" value={s.botChars}
           onChange={(e) => change({ botChars: Number(e.target.value) })}
-          className="w-full accent-[#7c3aed]" aria-label={tr("Tamanho da resposta")}
+          className="w-full accent-accentPurple" aria-label={tr("Tamanho da resposta")}
         />
         <div className="flex flex-wrap gap-2">
           {[500, 1000, 2000, 4000, 6000, 8000].map((n) => (
@@ -113,7 +121,7 @@ export default function StyleForm({ onChange }) {
           <span className="font-medium">{tr("Falas seguidas de cada personagem")}</span>
           <span className="font-mono text-accentPurpleLight">{s.monologueChars === 0 ? tr("Livre") : tr("{0} caracteres", [fmt(s.monologueChars)])}</span>
         </div>
-        <input type="range" min={limits.monologueCharsMin || 100} max={limits.monologueCharsMax || 2000} step="50" value={s.monologueChars || 300} disabled={s.monologueChars === 0} onChange={(e) => change({ monologueChars: Number(e.target.value) })} className="w-full accent-[#7c3aed] disabled:opacity-30" aria-label={tr("Limite de falas seguidas por personagem")} />
+        <input type="range" min={limits.monologueCharsMin || 100} max={limits.monologueCharsMax || 2000} step="50" value={s.monologueChars || 300} disabled={s.monologueChars === 0} onChange={(e) => change({ monologueChars: Number(e.target.value) })} className="w-full accent-accentPurple disabled:opacity-30" aria-label={tr("Limite de falas seguidas por personagem")} />
         <div className="flex flex-wrap gap-2">
           {[150, 300, 600, 0].map((n) => <button key={n} onClick={() => change({ monologueChars: n })} aria-pressed={s.monologueChars === n} className={`mc-bubble rounded-full px-3 py-1 text-xs ${s.monologueChars === n ? 'bg-accentPurple/30 ring-1 ring-accentPurpleLight' : 'bg-composer'}`}>{n === 0 ? tr("Livre") : fmt(n)}</button>)}
         </div>
@@ -134,7 +142,7 @@ export default function StyleForm({ onChange }) {
         <input
           type="range" min="0" max="100" step="5" value={s.dialoguePct}
           onChange={(e) => change({ dialoguePct: Number(e.target.value) })}
-          className="w-full accent-[#7c3aed]" aria-label={tr("Proporção entre narração e falas dos personagens")}
+          className="w-full accent-accentPurple" aria-label={tr("Proporção entre narração e falas dos personagens")}
         />
         <p className="text-xs text-textMuted">{tr("Proporção alvo do texto da próxima resposta. Nos extremos, 0% gera só narração e 100% só falas. Padrão: 35% narração / 65% falas.")}</p>
       </section>
@@ -157,7 +165,7 @@ export default function StyleForm({ onChange }) {
           step="0.05"
           value={s.temperature ?? 0.8}
           onChange={(e) => change({ temperature: Number(e.target.value) })}
-          className="w-full accent-[#7c3aed]"
+          className="w-full accent-accentPurple"
           aria-label={tr("Criatividade do modelo (termômetro do seguimento narrativo)")}
         />
         <div className="flex flex-wrap gap-2">
@@ -208,7 +216,14 @@ export default function StyleForm({ onChange }) {
         <p className="text-right text-xs text-textMuted">{s.content.length}/{limits.contentMax}</p>
       </section>
 
-      {error && <p role="alert" className="text-red-300">{tr(error)}</p>}
+      {error && (
+        <div role="alert" className="sticky bottom-2 z-20 flex items-center justify-between gap-2 rounded-2xl border border-red-400/25 bg-[#2a121e]/95 px-3.5 py-2.5 text-xs text-red-200 shadow-lg">
+          <span className="min-w-0 flex-1">{tr(error)}</span>
+          <button type="button" disabled={retrying} onClick={saveNow} className="shrink-0 rounded-full bg-white/10 px-3 py-1 font-semibold text-white disabled:opacity-40">
+            {retrying ? tr("Salvando…") : tr("Tentar de novo")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

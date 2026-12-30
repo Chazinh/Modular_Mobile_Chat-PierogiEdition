@@ -1,38 +1,46 @@
-/* Liquid glass for the whole app, in the style of current iOS glass and the palette of the Pierogi icon.
-   What gives it volume (and avoids flat glass with the shiny Aero/Win7 band):
-   - nearly colorless, translucent body with a cool hint of indigo; the center stays clear;
-   - the light lives INSIDE the edge: strong specular at the top-left corner, a weaker echo at the bottom-right
-     and a slightly brighter lens around the rim (like the edge of a drop refracting light);
-   - a thin, discreet soap-film rim (ice, lilac, pink, gold, mint);
-   - a soft shadow underneath that lifts the bubble off the background.
-   Only floating islands (headers, send bar, sheets) blur what passes behind them; list and menu bubbles
-   stay translucent without blur (the menu scrim already darkens the background) to fit the 120 Hz frame.
-   Everything goes through the blue-light filter factors (--mc-tr/--mc-tg/--mc-tb, see eyecare.js).
-   Layers: background = body + lens; ::before = iridescent rim (masked ring); ::after = inner rim light.
-   Both layers sit behind the content (isolation + z-index -1) and receive no touches. */
+/* Smoked Plum Acrylic + Subtle Iridescent Rim (ModularChat 5.0).
+   - Continuous plum-obsidian ambient gradient across EVERY screen (list, chat, editor, stacked screens, modals).
+   - Calm dark smoked-plum translucent acrylic surfaces with clean hairline top specular (no heavy 2012 glossy glare).
+   - Discreet plum-pearl iridescent soap-film rim on islands, drawer blocks and CTAs.
+   - All RGB channels pass through Eye Care blue-light factors (--mc-tr/--mc-tg/--mc-tb, see eyecare.js). */
 :root {
-  --gl-top: rgb(calc(50 * var(--mc-tr, 1)) calc(50 * var(--mc-tg, 1)) calc(62 * var(--mc-tb, 1)) / .5);
-  --gl-bot: rgb(calc(26 * var(--mc-tr, 1)) calc(26 * var(--mc-tg, 1)) calc(36 * var(--mc-tb, 1)) / .58);
-  --gl-lens: rgba(var(--mc-white-rgb, 255, 255, 255), .07);
-  --gl-ice: rgb(calc(170 * var(--mc-tr, 1)) calc(207 * var(--mc-tg, 1)) calc(227 * var(--mc-tb, 1)));
-  --gl-lilac: rgb(calc(219 * var(--mc-tr, 1)) calc(206 * var(--mc-tg, 1)) calc(251 * var(--mc-tb, 1)));
-  --gl-rose: rgb(calc(246 * var(--mc-tr, 1)) calc(190 * var(--mc-tg, 1)) calc(232 * var(--mc-tb, 1)));
-  --gl-gold: rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(178 * var(--mc-tb, 1)));
+  --gl-top: rgb(calc(40 * var(--mc-tr, 1)) calc(24 * var(--mc-tg, 1)) calc(36 * var(--mc-tb, 1)) / .72);
+  --gl-bot: rgb(calc(24 * var(--mc-tr, 1)) calc(15 * var(--mc-tg, 1)) calc(23 * var(--mc-tb, 1)) / .82);
+  --gl-lens: rgba(var(--mc-white-rgb, 255, 255, 255), .045);
+  --gl-plum-top: rgb(calc(130 * var(--mc-tr, 1)) calc(34 * var(--mc-tg, 1)) calc(87 * var(--mc-tb, 1)));
+  --gl-plum-bot: rgb(calc(76 * var(--mc-tr, 1)) calc(17 * var(--mc-tg, 1)) calc(51 * var(--mc-tb, 1)));
+  --gl-plum-soft: rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)));
+  --gl-ice: rgb(calc(168 * var(--mc-tr, 1)) calc(214 * var(--mc-tg, 1)) calc(236 * var(--mc-tb, 1)));
+  --gl-lilac: rgb(calc(196 * var(--mc-tr, 1)) calc(178 * var(--mc-tg, 1)) calc(246 * var(--mc-tb, 1)));
+  --gl-rose: rgb(calc(244 * var(--mc-tr, 1)) calc(182 * var(--mc-tg, 1)) calc(224 * var(--mc-tb, 1)));
+  --gl-gold: rgb(calc(255 * var(--mc-tr, 1)) calc(222 * var(--mc-tg, 1)) calc(206 * var(--mc-tb, 1)));
   --gl-mint: rgb(calc(176 * var(--mc-tr, 1)) calc(244 * var(--mc-tg, 1)) calc(226 * var(--mc-tb, 1)));
-  --gl-indigo: rgb(calc(70 * var(--mc-tr, 1)) calc(78 * var(--mc-tg, 1)) calc(211 * var(--mc-tb, 1)));
-  --gl-periwinkle: rgb(calc(141 * var(--mc-tr, 1)) calc(151 * var(--mc-tg, 1)) calc(217 * var(--mc-tb, 1)));
-  --gl-shadow: rgb(calc(4 * var(--mc-tr, 1)) calc(3 * var(--mc-tg, 1)) calc(16 * var(--mc-tb, 1)) / .5);
-  --gl-rim-opacity: .42;
-  /* app background: graphite gray with a veil of dark purple at the top and dark blue at the bottom, very subtle */
+  --gl-indigo: rgb(calc(130 * var(--mc-tr, 1)) calc(34 * var(--mc-tg, 1)) calc(87 * var(--mc-tb, 1)));
+  --gl-periwinkle: rgb(calc(182 * var(--mc-tr, 1)) calc(84 * var(--mc-tg, 1)) calc(142 * var(--mc-tb, 1)));
+  --gl-shadow: rgb(calc(6 * var(--mc-tr, 1)) calc(2 * var(--mc-tg, 1)) calc(10 * var(--mc-tb, 1)) / .62);
+  --gl-hairline: rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .11);
+  --gl-rim-opacity: .38;
+  /* Continuous plum-obsidian ambient gradient used on EVERY full screen so no area falls back to flat gray */
   --mc-bg-grad:
-    radial-gradient(120% 60% at 0% 0%, rgb(calc(62 * var(--mc-tr, 1)) calc(44 * var(--mc-tg, 1)) calc(98 * var(--mc-tb, 1)) / .22), transparent 70%),
-    radial-gradient(110% 60% at 100% 100%, rgb(calc(34 * var(--mc-tr, 1)) calc(50 * var(--mc-tg, 1)) calc(104 * var(--mc-tb, 1)) / .2), transparent 70%),
-    linear-gradient(170deg, rgb(calc(30 * var(--mc-tr, 1)) calc(29 * var(--mc-tg, 1)) calc(38 * var(--mc-tb, 1))), rgb(calc(25 * var(--mc-tr, 1)) calc(25 * var(--mc-tg, 1)) calc(29 * var(--mc-tb, 1))) 45%, rgb(calc(23 * var(--mc-tr, 1)) calc(25 * var(--mc-tg, 1)) calc(36 * var(--mc-tb, 1))));
+    radial-gradient(125% 58% at 4% 0%, rgb(calc(132 * var(--mc-tr, 1)) calc(34 * var(--mc-tg, 1)) calc(90 * var(--mc-tb, 1)) / .28), transparent 64%),
+    radial-gradient(110% 56% at 96% 100%, rgb(calc(74 * var(--mc-tr, 1)) calc(28 * var(--mc-tg, 1)) calc(92 * var(--mc-tb, 1)) / .24), transparent 64%),
+    radial-gradient(90% 45% at 50% 48%, rgb(calc(102 * var(--mc-tr, 1)) calc(24 * var(--mc-tg, 1)) calc(68 * var(--mc-tb, 1)) / .10), transparent 72%),
+    linear-gradient(175deg, rgb(calc(23 * var(--mc-tr, 1)) calc(15 * var(--mc-tg, 1)) calc(22 * var(--mc-tb, 1))), rgb(calc(17 * var(--mc-tr, 1)) calc(11 * var(--mc-tg, 1)) calc(16 * var(--mc-tb, 1))) 48%, rgb(calc(21 * var(--mc-tr, 1)) calc(14 * var(--mc-tg, 1)) calc(23 * var(--mc-tb, 1))));
 }
 
-/* background of full screens (list, chat, stacked screens, editor) */
+/* Continuous plum gradient on EVERY full-screen surface */
+html,
+body,
 .bg-bgDark,
-.mc-list { background-image: var(--mc-bg-grad); }
+.mc-list,
+.mc-chat,
+.mc-screen,
+.mc-editor,
+.mc-desktop-shell {
+  background-color: rgb(calc(16 * var(--mc-tr, 1)) calc(11 * var(--mc-tg, 1)) calc(16 * var(--mc-tb, 1)));
+  background-image: var(--mc-bg-grad);
+  background-attachment: fixed;
+}
 
 .mc-glass-pill,
 .mc-glass,
@@ -41,20 +49,21 @@
 .mc-pill,
 .mc-list-row {
   isolation: isolate;
-  color: var(--mc-white, #fff);
-  border: 0;
+  color: var(--mc-white, #f4edf2);
+  border: 1px solid var(--gl-hairline);
   background:
-    radial-gradient(130% 120% at 50% 45%, transparent 58%, var(--gl-lens) 100%),
+    linear-gradient(180deg, rgba(var(--mc-white-rgb, 255, 255, 255), .065) 0%, rgba(var(--mc-white-rgb, 255, 255, 255), .01) 44%, rgba(0, 0, 0, .16) 100%),
     linear-gradient(180deg, var(--gl-top), var(--gl-bot));
   box-shadow:
-    0 12px 30px -10px var(--gl-shadow),
-    0 2px 8px rgba(0, 0, 0, .22);
+    inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .13),
+    0 10px 26px -12px var(--gl-shadow);
 }
-/* floating islands: blur what scrolls behind (few, static elements) */
+
+/* Floating islands & sheets: smoked acrylic blur (disabled during active drag/pop for 90/120 Hz) */
 .mc-glass-pill,
 .mc-glass {
-  -webkit-backdrop-filter: blur(16px) saturate(170%);
-  backdrop-filter: blur(16px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: blur(20px) saturate(145%);
 }
 .mc-glass-pill:not(.fixed):not(.absolute):not(.sticky),
 .mc-bubble:not(.fixed):not(.absolute),
@@ -62,7 +71,7 @@
 .mc-pill,
 .mc-list-row { position: relative; }
 
-/* rim: thin, discreet soap film */
+/* Subtle plum-pearl iridescent soap-film rim (1px masked conic ring) */
 .mc-glass-pill::before,
 .mc-glass::before,
 .mc-bubble::before,
@@ -71,20 +80,28 @@
 .mc-list-row::before {
   content: '';
   position: absolute;
-  inset: 0;
+  inset: -1px;
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
   padding: 1px;
-  background: conic-gradient(from 210deg, var(--gl-ice), var(--gl-lilac) 12%, var(--gl-rose) 24%, var(--gl-gold) 34%, var(--gl-mint) 44%, var(--gl-ice) 54%, var(--gl-indigo) 66%, var(--gl-lilac) 78%, var(--gl-rose) 90%, var(--gl-ice));
+  background: conic-gradient(
+    from 215deg,
+    var(--gl-rose),
+    var(--gl-gold) 18%,
+    var(--gl-lilac) 38%,
+    var(--gl-ice) 56%,
+    var(--gl-plum-soft) 78%,
+    var(--gl-rose)
+  );
   opacity: var(--gl-rim-opacity);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
 }
-/* inner rim light: specular at the top left, echo at the bottom right, a thin bright line around and a slight
-   soap halo; this is what gives the thickness of a drop instead of a plate */
+
+/* Restraint: ultra-subtle top edge glint instead of heavy multi-shadow glossy 2012 glare */
 .mc-glass-pill::after,
 .mc-glass::after,
 .mc-bubble::after,
@@ -98,137 +115,143 @@
   border-radius: inherit;
   pointer-events: none;
   box-shadow:
-    inset 1.5px 1.5px 1px -.5px rgba(var(--mc-white-rgb, 255, 255, 255), .42),
-    inset -1px -1.5px 1px -.5px rgba(var(--mc-white-rgb, 255, 255, 255), .16),
-    inset 0 0 0 .5px rgba(var(--mc-white-rgb, 255, 255, 255), .1),
-    inset 3px 4px 10px -6px rgb(calc(170 * var(--mc-tr, 1)) calc(207 * var(--mc-tg, 1)) calc(227 * var(--mc-tb, 1)) / .3),
-    inset -3px -4px 10px -6px rgb(calc(246 * var(--mc-tr, 1)) calc(190 * var(--mc-tg, 1)) calc(232 * var(--mc-tb, 1)) / .24),
-    inset 0 -10px 16px -12px rgba(0, 0, 0, .45);
-  transition: opacity .2s ease;
+    inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .14),
+    inset 0 -8px 14px -12px rgba(0, 0, 0, .42);
+  transition: opacity .18s ease;
 }
 
-/* accent (e.g. "+ new chat", primary button): the same glass with the violet accent body */
+/* Primary CTA accent (e.g. "+ Novo Chat", Enviar, Usar modelo): rich plum acrylic */
 .mc-glass-pill.mc-glass-accent,
 .mc-bubble.mc-glass-accent {
+  border-color: rgb(calc(255 * var(--mc-tr, 1)) calc(212 * var(--mc-tg, 1)) calc(240 * var(--mc-tb, 1)) / .24);
   background:
-    radial-gradient(130% 120% at 50% 45%, transparent 55%, rgba(var(--mc-white-rgb, 255, 255, 255), .12) 100%),
-    linear-gradient(180deg, rgb(calc(128 * var(--mc-tr, 1)) calc(86 * var(--mc-tg, 1)) calc(232 * var(--mc-tb, 1)) / .92), rgb(calc(88 * var(--mc-tr, 1)) calc(48 * var(--mc-tg, 1)) calc(190 * var(--mc-tb, 1)) / .94));
+    radial-gradient(125% 130% at 24% 0%, rgba(var(--mc-white-rgb, 255, 255, 255), .22), transparent 58%),
+    linear-gradient(180deg, rgb(calc(130 * var(--mc-tr, 1)) calc(34 * var(--mc-tg, 1)) calc(87 * var(--mc-tb, 1)) / .95), rgb(calc(76 * var(--mc-tr, 1)) calc(17 * var(--mc-tg, 1)) calc(51 * var(--mc-tb, 1)) / .96));
+  box-shadow:
+    inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .28),
+    0 10px 24px -8px rgb(calc(96 * var(--mc-tr, 1)) calc(18 * var(--mc-tg, 1)) calc(62 * var(--mc-tb, 1)) / .65);
   color: var(--mc-onaccent, #fff);
 }
-/* selected: a slightly stronger rim and a lilac light ring */
+
+/* Selected state: soft plum tint + boosted iridescent rim */
 .mc-bubble[aria-pressed="true"],
-.mc-bubble.mc-selected {
-  --gl-rim-opacity: .8;
+.mc-bubble.mc-selected,
+.mc-list-row.mc-list-row-active {
+  --gl-rim-opacity: .72;
+  background:
+    radial-gradient(130% 90% at 15% 0%, rgb(calc(154 * var(--mc-tr, 1)) calc(42 * var(--mc-tg, 1)) calc(104 * var(--mc-tb, 1)) / .26), transparent 65%),
+    linear-gradient(180deg, var(--gl-top), var(--gl-bot));
   box-shadow:
-    0 0 0 3px rgb(calc(167 * var(--mc-tr, 1)) calc(139 * var(--mc-tg, 1)) calc(250 * var(--mc-tb, 1)) / .2),
-    0 12px 30px -10px var(--gl-shadow);
+    0 0 0 1px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .32),
+    0 12px 28px -12px var(--gl-shadow);
 }
 
-/* bounce on press for every button and menu: sinks quickly when pressed and springs back (overshoots a little and
-   settles). Large bubbles sink less. Message actions have their own ring (index.css) and message TEXT
-   (bot and user, .mc-msg) has no feedback at all. */
+/* Press bounce (snappy, modern — message text untouched) */
 button:not(.mc-chat-action),
 [role="button"],
 .mc-row,
 .mc-list-row {
-  --mc-press: .92;
-  transition: transform .52s cubic-bezier(.28, 1.75, .45, 1), opacity .18s ease, background-color .18s ease;
+  --mc-press: .94;
+  transition: transform .36s cubic-bezier(.22, 1.35, .36, 1), opacity .16s ease, background-color .16s ease;
 }
 .mc-row,
 .mc-list-row,
 .mc-bubble:is(button),
-.mc-sheet button.w-full { --mc-press: .965; }
+.mc-sheet button.w-full,
+.mc-group-item { --mc-press: .98; }
 button:not(.mc-chat-action):not(:disabled):active,
 [role="button"]:active,
 .mc-row:active,
 .mc-list-row:active {
   transform: scale(var(--mc-press));
-  transition: transform .11s cubic-bezier(.3, 0, .6, 1), opacity .11s ease, background-color .11s ease;
+  transition: transform .09s cubic-bezier(.3, 0, .6, 1), opacity .09s ease, background-color .09s ease;
 }
 .mc-bubble:is(button):active::after,
 .mc-row:active::after,
 .mc-pill:active::after,
 .mc-list-row:active::after,
-button.mc-glass-pill:active::after { opacity: .55; }
+button.mc-glass-pill:active::after { opacity: .6; }
 .mc-msg,
 .mc-msg * { transform: none !important; transition: none !important; -webkit-tap-highlight-color: transparent; }
 
-/* icon tile inside rows: a smaller drop, lightly tinted indigo */
+/* Clean modern icon tile (replaces bulky glossy 3D droplet) */
 .mc-tile {
   flex: none;
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 14px;
-  color: var(--mc-white, #fff);
-  background:
-    radial-gradient(130% 120% at 50% 45%, transparent 50%, rgba(var(--mc-white-rgb, 255, 255, 255), .14) 100%),
-    linear-gradient(160deg, rgb(calc(110 * var(--mc-tr, 1)) calc(104 * var(--mc-tg, 1)) calc(178 * var(--mc-tb, 1)) / .75), rgb(calc(52 * var(--mc-tr, 1)) calc(50 * var(--mc-tg, 1)) calc(112 * var(--mc-tb, 1)) / .8));
-  box-shadow:
-    inset 1.5px 1.5px 1px -.5px rgba(var(--mc-white-rgb, 255, 255, 255), .5),
-    inset -1px -1px 1px -.5px rgba(var(--mc-white-rgb, 255, 255, 255), .2),
-    inset 0 0 0 .5px rgba(var(--mc-white-rgb, 255, 255, 255), .16),
-    0 3px 8px var(--gl-shadow);
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--gl-plum-soft);
+  background: rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .12);
+  border: 1px solid rgb(calc(238 * var(--mc-tr, 1)) calc(168 * var(--mc-tg, 1)) calc(212 * var(--mc-tb, 1)) / .16);
 }
-.mc-tile-lg { width: 56px; height: 56px; border-radius: 19px; }
+.mc-tile-lg {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  color: var(--mc-onaccent, #fff);
+  background: linear-gradient(145deg, var(--gl-plum-top), var(--gl-plum-bot));
+  border: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(214 * var(--mc-tg, 1)) calc(240 * var(--mc-tb, 1)) / .22);
+}
 .mc-tile-mini {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 8px;
-  color: var(--mc-white, #fff);
-  background: linear-gradient(160deg, var(--gl-periwinkle), var(--gl-indigo));
-  box-shadow: inset 1px 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .45), 0 1px 3px var(--gl-shadow);
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  color: var(--gl-plum-soft);
+  background: rgb(calc(38 * var(--mc-tr, 1)) calc(22 * var(--mc-tg, 1)) calc(34 * var(--mc-tb, 1)));
+  border: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(220 * var(--mc-tg, 1)) calc(242 * var(--mc-tb, 1)) / .22);
 }
 
-/* cards inside sheets and the menu: the same bubble (no flat gray); fields look "sunken" into the glass */
+/* Inner surfaces inside sheets & drawer */
 .mc-sheet .bg-cardDark,
 .mc-drawer-panel .bg-cardDark {
   background: linear-gradient(180deg, var(--gl-top), var(--gl-bot));
-  box-shadow: inset 1px 1px 1px -.5px rgba(var(--mc-white-rgb, 255, 255, 255), .3), inset 0 0 0 .5px rgba(var(--mc-white-rgb, 255, 255, 255), .08), 0 6px 18px -8px var(--gl-shadow);
+  box-shadow: inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .12), 0 6px 18px -8px var(--gl-shadow);
 }
 .mc-sheet .bg-composer,
 .mc-drawer-panel .bg-composer {
-  background-color: rgb(calc(8 * var(--mc-tr, 1)) calc(8 * var(--mc-tg, 1)) calc(16 * var(--mc-tb, 1)) / .4);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35), inset 0 0 0 .5px rgba(var(--mc-white-rgb, 255, 255, 255), .07);
+  background-color: rgb(calc(14 * var(--mc-tr, 1)) calc(9 * var(--mc-tg, 1)) calc(15 * var(--mc-tb, 1)) / .52);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35), inset 0 0 0 .5px rgba(var(--mc-white-rgb, 255, 255, 255), .08);
 }
-.mc-drawer-panel .border-borderDark { border-color: rgba(var(--mc-white-rgb, 255, 255, 255), .1); }
+.mc-drawer-panel .border-borderDark { border-color: rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .09); }
 
-/* on/off switch: a track sunken into the glass; when on, it becomes a violet drop */
+/* Sleek modern plum switch */
 .mc-switch {
   display: inline-flex;
   flex: none;
   align-items: center;
-  width: 46px;
-  height: 26px;
-  padding: 3px;
+  width: 42px;
+  height: 24px;
+  padding: 2px;
   border-radius: 999px;
-  background: rgb(calc(8 * var(--mc-tr, 1)) calc(8 * var(--mc-tg, 1)) calc(16 * var(--mc-tb, 1)) / .55);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .5), inset 0 0 0 .5px rgba(var(--mc-white-rgb, 255, 255, 255), .12);
-  transition: background .2s ease;
+  background: rgba(var(--mc-white-rgb, 255, 255, 255), .12);
+  border: 1px solid rgba(var(--mc-white-rgb, 255, 255, 255), .09);
+  transition: background .22s ease, border-color .22s ease;
 }
 .mc-switch > span {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: 999px;
-  background: radial-gradient(70% 60% at 35% 25%, #fff, var(--gl-lilac));
-  box-shadow: 0 2px 5px rgba(0, 0, 0, .4);
-  transition: transform .4s cubic-bezier(.28, 1.6, .45, 1);
+  background: var(--mc-onaccent, #fff);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+  transition: transform .26s cubic-bezier(.22, 1.15, .36, 1);
 }
 .mc-switch-on {
-  background: linear-gradient(180deg, rgb(calc(132 * var(--mc-tr, 1)) calc(84 * var(--mc-tg, 1)) calc(240 * var(--mc-tb, 1))), rgb(calc(80 * var(--mc-tr, 1)) calc(40 * var(--mc-tg, 1)) calc(180 * var(--mc-tb, 1))));
+  background: linear-gradient(135deg, var(--gl-plum-top), rgb(calc(166 * var(--mc-tr, 1)) calc(50 * var(--mc-tg, 1)) calc(116 * var(--mc-tb, 1))));
+  border-color: rgb(calc(255 * var(--mc-tr, 1)) calc(206 * var(--mc-tg, 1)) calc(236 * var(--mc-tb, 1)) / .32);
 }
-.mc-switch-on > span { transform: translateX(20px); }
+.mc-switch-on > span { transform: translateX(18px); }
 
-/* In the side menu the bubbles sit over the chat text: more body so reading does not compete. */
+/* Denser smoked-plum body in the side drawer so chat text behind never competes */
 .mc-drawer-panel {
-  --gl-top: rgb(calc(46 * var(--mc-tr, 1)) calc(46 * var(--mc-tg, 1)) calc(58 * var(--mc-tb, 1)) / .8);
-  --gl-bot: rgb(calc(26 * var(--mc-tr, 1)) calc(26 * var(--mc-tg, 1)) calc(36 * var(--mc-tb, 1)) / .86);
+  --gl-top: rgb(calc(38 * var(--mc-tr, 1)) calc(22 * var(--mc-tg, 1)) calc(34 * var(--mc-tb, 1)) / .86);
+  --gl-bot: rgb(calc(24 * var(--mc-tr, 1)) calc(14 * var(--mc-tg, 1)) calc(22 * var(--mc-tb, 1)) / .90);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -236,43 +259,57 @@ button.mc-glass-pill:active::after { opacity: .55; }
   button:not(.mc-chat-action), [role="button"] { transition: none; }
 }
 
-/* Collapsed chat top bar: only the status dot at the top center (64x30 touch area). The dot,
-   the bubble and the ring are moved frame by frame by top-bar-motion.js: no CSS transitions on them. */
+/* Collapsed chat top bar: sleek smoked-plum acrylic pill with glowing green status dot + conversation name.
+   TopBarMotion drives transform/opacity on the handle, bubble and ring frame-by-frame. */
 .mc-bar-handle {
   position: fixed;
   left: 0;
   right: 0;
-  z-index: 32;
-  width: 64px;
-  height: 30px;
   margin: 0 auto;
-  display: flex;
+  z-index: 32;
+  width: fit-content;
+  min-width: 64px;
+  max-width: min(68vw, 240px);
+  height: 30px;
+  padding: 0 12px 0 10px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 7px;
+  border-radius: 999px;
   touch-action: none;
   transition: none !important;
 }
 .mc-bar-handle.mc-bar-open { pointer-events: none; }
+.mc-bar-handle-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--mc-white, #f4edf2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .mc-bar-dot {
   width: 9px;
   height: 9px;
   border-radius: 999px;
-  background: rgb(calc(120 * var(--mc-tr, 1)) calc(120 * var(--mc-tg, 1)) calc(132 * var(--mc-tb, 1)));
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, .35), 0 1px 3px rgba(0, 0, 0, .4);
+  flex-shrink: 0;
+  background: rgb(calc(132 * var(--mc-tr, 1)) calc(118 * var(--mc-tg, 1)) calc(128 * var(--mc-tb, 1)));
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .4);
 }
-/* AutoHost (host local Android): bolinha amarela */
+/* AutoHost (local Android host): amber dot */
 .mc-bar-dot.mc-local {
   background: radial-gradient(circle at 35% 30%, rgb(calc(255 * var(--mc-tr, 1)) calc(245 * var(--mc-tg, 1)) calc(160 * var(--mc-tb, 1))), rgb(calc(245 * var(--mc-tr, 1)) calc(158 * var(--mc-tg, 1)) calc(11 * var(--mc-tb, 1))) 60%);
   box-shadow: 0 0 0 2px rgba(0, 0, 0, .3), 0 0 10px rgb(calc(245 * var(--mc-tr, 1)) calc(158 * var(--mc-tg, 1)) calc(11 * var(--mc-tb, 1)) / .7);
 }
 .mc-bar-dot.mc-on {
   background: radial-gradient(circle at 35% 30%, rgb(calc(190 * var(--mc-tr, 1)) calc(255 * var(--mc-tg, 1)) calc(225 * var(--mc-tb, 1))), rgb(calc(52 * var(--mc-tr, 1)) calc(211 * var(--mc-tg, 1)) calc(153 * var(--mc-tb, 1))) 60%);
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, .3), 0 0 10px rgb(calc(52 * var(--mc-tr, 1)) calc(211 * var(--mc-tg, 1)) calc(153 * var(--mc-tb, 1)) / .7);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .3), 0 0 10px rgb(calc(52 * var(--mc-tr, 1)) calc(211 * var(--mc-tg, 1)) calc(153 * var(--mc-tb, 1)) / .75);
 }
-/* home list: the connection is being verified */
 .mc-bar-dot.mc-dot-checking { animation: mc-dot-pulse 1.1s ease-in-out infinite; }
 @keyframes mc-dot-pulse { 50% { opacity: .35; } }
-/* pull-to-refresh indicator on the home list (styled inline while dragging) */
+
+/* Pull-to-refresh indicator */
 .mc-pull {
   opacity: 0;
   transform: translate(-50%, -10px) scale(.6);
@@ -280,14 +317,14 @@ button.mc-glass-pill:active::after { opacity: .55; }
 }
 .mc-pull > svg { transition: color .15s ease; }
 .mc-pull.mc-pull-drag { transition: none; }
-.mc-pull.mc-pull-ready > svg { color: rgb(calc(167 * var(--mc-tr, 1)) calc(139 * var(--mc-tg, 1)) calc(250 * var(--mc-tb, 1))); }
+.mc-pull.mc-pull-ready > svg { color: var(--gl-plum-soft); }
 .mc-pull.mc-pull-spinning { opacity: 1; transform: translate(-50%, 8px) scale(1); }
 @media (prefers-reduced-motion: reduce) {
   .mc-bar-dot.mc-dot-checking { animation: none; opacity: .6; }
   .mc-pull { transition: none; }
 }
-/* The bubble and the ring are plain boxes: top-bar-motion.js writes transform/opacity on them every frame, and the heavy
-   glass style lives on the face inside (writing it on the glass itself re-resolved every gradient/shadow per frame). */
+
+/* Soap bubble & pop ring moved by top-bar-motion.js */
 .mc-bar-bubble,
 .mc-bar-ring {
   position: fixed;
@@ -301,30 +338,25 @@ button.mc-glass-pill:active::after { opacity: .55; }
   transform-origin: center;
   will-change: transform, opacity;
 }
-/* the bubble is real soap: nearly transparent, an iridescent film running around the rim, a round highlight
-   at the top left and a smaller glint at the bottom right */
 .mc-glass-pill.mc-bar-bubble-face {
   border-radius: inherit;
-  --gl-rim-opacity: .95;
+  border: 0;
+  --gl-rim-opacity: .9;
   background:
     radial-gradient(circle at 30% 26%, rgba(var(--mc-white-rgb, 255, 255, 255), .55), rgba(var(--mc-white-rgb, 255, 255, 255), 0) 22%),
     radial-gradient(circle at 70% 76%, rgba(var(--mc-white-rgb, 255, 255, 255), .18), rgba(var(--mc-white-rgb, 255, 255, 255), 0) 16%),
-    radial-gradient(circle, transparent 52%, rgb(calc(219 * var(--mc-tr, 1)) calc(206 * var(--mc-tg, 1)) calc(251 * var(--mc-tb, 1)) / .16) 72%, rgb(calc(170 * var(--mc-tr, 1)) calc(207 * var(--mc-tg, 1)) calc(227 * var(--mc-tb, 1)) / .3) 100%),
-    conic-gradient(from 30deg, rgb(calc(246 * var(--mc-tr, 1)) calc(190 * var(--mc-tg, 1)) calc(232 * var(--mc-tb, 1)) / .22), rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(178 * var(--mc-tb, 1)) / .16), rgb(calc(176 * var(--mc-tr, 1)) calc(244 * var(--mc-tg, 1)) calc(226 * var(--mc-tb, 1)) / .18), rgb(calc(170 * var(--mc-tr, 1)) calc(207 * var(--mc-tg, 1)) calc(227 * var(--mc-tb, 1)) / .22), rgb(calc(141 * var(--mc-tr, 1)) calc(151 * var(--mc-tg, 1)) calc(217 * var(--mc-tb, 1)) / .2), rgb(calc(246 * var(--mc-tr, 1)) calc(190 * var(--mc-tg, 1)) calc(232 * var(--mc-tb, 1)) / .22));
+    radial-gradient(circle, transparent 52%, rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .22) 74%, rgb(calc(168 * var(--mc-tr, 1)) calc(214 * var(--mc-tg, 1)) calc(236 * var(--mc-tb, 1)) / .32) 100%),
+    conic-gradient(from 30deg, rgb(calc(244 * var(--mc-tr, 1)) calc(182 * var(--mc-tg, 1)) calc(224 * var(--mc-tb, 1)) / .24), rgb(calc(255 * var(--mc-tr, 1)) calc(222 * var(--mc-tg, 1)) calc(206 * var(--mc-tb, 1)) / .16), rgb(calc(176 * var(--mc-tr, 1)) calc(244 * var(--mc-tg, 1)) calc(226 * var(--mc-tb, 1)) / .16), rgb(calc(196 * var(--mc-tr, 1)) calc(178 * var(--mc-tg, 1)) calc(246 * var(--mc-tb, 1)) / .22), rgb(calc(244 * var(--mc-tr, 1)) calc(182 * var(--mc-tg, 1)) calc(224 * var(--mc-tb, 1)) / .24));
   box-shadow: 0 8px 22px -8px var(--gl-shadow);
 }
 .mc-bar-ring-face {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 2px solid rgb(calc(219 * var(--mc-tr, 1)) calc(206 * var(--mc-tg, 1)) calc(251 * var(--mc-tb, 1)) / .8);
-  box-shadow: 0 0 12px rgb(calc(170 * var(--mc-tr, 1)) calc(207 * var(--mc-tg, 1)) calc(227 * var(--mc-tb, 1)) / .5), inset 0 0 8px rgb(calc(246 * var(--mc-tr, 1)) calc(190 * var(--mc-tg, 1)) calc(232 * var(--mc-tb, 1)) / .45);
+  border: 2px solid rgb(calc(236 * var(--mc-tr, 1)) calc(174 * var(--mc-tg, 1)) calc(216 * var(--mc-tb, 1)) / .82);
+  box-shadow: 0 0 12px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .45), inset 0 0 8px rgb(calc(178 * var(--mc-tr, 1)) calc(220 * var(--mc-tg, 1)) calc(242 * var(--mc-tb, 1)) / .38);
 }
-/* while the bubble animates, the buttons are moved frame by frame: no bounce transition in the way */
 .mc-bar-animating [data-bar-item] { transition: none !important; }
-/* Frame rate: a backdrop blur under an element that is scaled/faded every frame is recomputed every frame
-   (on a phone GPU that dropped the bubble animation to a few frames). While the bar animates, its islands are
-   plain glass gradients; the blur comes back once they are at rest. The soap bubble never needed blur. */
 .mc-glass-pill.mc-bar-bubble-face,
 .mc-bar-animating .mc-glass-pill {
   -webkit-backdrop-filter: none;
@@ -336,11 +368,34 @@ button.mc-glass-pill:active::after { opacity: .55; }
 .mc-identity-pill {
   height: 44px;
 }
-.mc-screen .bg-cardDark { border-radius: 26px; background: linear-gradient(180deg, var(--gl-top), var(--gl-bot)); box-shadow: inset 1px 1px 1px rgba(var(--mc-white-rgb, 255,255,255), .18), 0 6px 18px -8px var(--gl-shadow); }
-.mc-screen .bg-composer, .mc-sheet .bg-composer, .mc-drawer-panel .bg-composer { border-radius: 20px; background-color: rgb(calc(12 * var(--mc-tr, 1)) calc(12 * var(--mc-tg, 1)) calc(22 * var(--mc-tb, 1)) / .32); }
-.mc-composer-shell { width: 100%; min-height: 44px; transition: width .24s cubic-bezier(.22,1,.36,1); }
-.mc-composer-content { display: flex; position: relative; align-items: flex-end; gap: 8px; padding: 4px 12px 4px 20px; max-height: 168px; opacity: 1; transition: max-height .24s cubic-bezier(.22,1,.36,1), opacity .14s ease; }
-.mc-composer-collapsed { width: 68px; }
+.mc-screen .bg-cardDark {
+  border-radius: 22px;
+  border: 1px solid var(--gl-hairline);
+  background: linear-gradient(180deg, var(--gl-top), var(--gl-bot));
+  box-shadow: inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .12), 0 8px 22px -10px var(--gl-shadow);
+}
+.mc-screen .bg-composer,
+.mc-sheet .bg-composer,
+.mc-drawer-panel .bg-composer {
+  border-radius: 16px;
+  background-color: rgb(calc(14 * var(--mc-tr, 1)) calc(9 * var(--mc-tg, 1)) calc(15 * var(--mc-tb, 1)) / .46);
+}
+.mc-composer-shell {
+  width: 100%;
+  min-height: 44px;
+  transition: width .24s cubic-bezier(.22, 1.08, .36, 1);
+}
+.mc-composer-content {
+  display: flex;
+  position: relative;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 4px 8px 4px 16px;
+  max-height: 168px;
+  opacity: 1;
+  transition: max-height .24s cubic-bezier(.22, 1, .36, 1), opacity .14s ease;
+}
+.mc-composer-collapsed { width: 66px; }
 .mc-composer-collapsed .mc-composer-content { max-height: 0; padding-block: 0; overflow: hidden; opacity: 0; pointer-events: none; }
 .mc-composer-capsule { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; opacity: 0; visibility: hidden; }
 .mc-composer-collapsed .mc-composer-capsule { opacity: 1; visibility: visible; transition: opacity .16s ease .08s; }

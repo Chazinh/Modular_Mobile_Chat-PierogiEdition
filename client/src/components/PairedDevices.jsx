@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { tr, useLanguage } from '../i18n.js';
+import { canDeleteHostEntry, filterRemovablePairedDevices } from '../hosting-pairing.js';
 
 const deviceKey = (origin, id) => JSON.stringify([origin?.kind, origin?.server, id]);
 
@@ -22,7 +23,9 @@ export default function PairedDevices() {
       const result = await api.devices({ onTarget: target => { origin = { server: target.server, kind: target.kind }; } });
       if (revision !== read.current) return;
       originRef.current = origin;
-      setDevices(result.devices.filter(device => !removed.current.has(deviceKey(origin, device.id))));
+      const filtered = filterRemovablePairedDevices(result.devices, { originKind: origin?.kind })
+        .filter(device => !removed.current.has(deviceKey(origin, device.id)));
+      setDevices(filtered);
       setError('');
     } catch (failure) {
       if (revision === read.current) setError(failure.message);
@@ -32,16 +35,22 @@ export default function PairedDevices() {
   async function remove(device) {
     const origin = originRef.current;
     if (!origin || removal.current) return;
+    // Built-in local Android host can NEVER be deleted.
+    if (!canDeleteHostEntry(device)) {
+      setError(tr('O host Android embutido não pode ser removido.'));
+      return;
+    }
     removal.current = device.id;
     read.current++; // An older GET cannot put the removed item back.
     setRemoving(device.id);
     setMessage(''); setError('');
     const sameOrigin = () => originRef.current?.server === origin.server && originRef.current?.kind === origin.kind;
     try {
-      const result = await api.revokeDevice(device.id, { origin });
+      const result = await api.revokeDevice(device.id, { origin, device });
       removed.current.add(deviceKey(origin, device.id));
       if (sameOrigin()) {
-        setDevices(current => (result.devices || current)?.filter(item => !removed.current.has(deviceKey(origin, item.id))));
+        setDevices(current => filterRemovablePairedDevices(result.devices || current, { originKind: origin?.kind })
+          .filter(item => !removed.current.has(deviceKey(origin, item.id))));
         setMessage(tr('Pareamento removido: {0}.', [device.name]));
       }
       if (originRef.current) await load();
@@ -72,18 +81,22 @@ export default function PairedDevices() {
     };
   }, []);
 
-  const active = devices?.filter(device => !device.revoked_at && !removed.current.has(deviceKey(originRef.current, device.id))) || [];
+  const active = filterRemovablePairedDevices(devices, { originKind: originRef.current?.kind })
+    .filter(device => !removed.current.has(deviceKey(originRef.current, device.id)));
+  if (originRef.current?.kind === 'local' && active.length === 0 && !error && !message) {
+    return null;
+  }
   return <>
     {message && <p role="status" className="rounded-xl bg-green-500/10 px-3 py-2 text-xs text-green-300">{message}</p>}
     {error && <p role="alert" className="rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-300">{tr(error)}</p>}
     {devices && <p aria-live="polite" className="text-xs text-textMuted">{tr('Pareamentos ativos: {0}', [active.length])}</p>}
     {active.map(device => <div key={device.id} className="flex items-center justify-between rounded-xl bg-composer px-3 py-2 text-sm">
       <span className="min-w-0 break-words">{device.name}<span className="block text-[11px] text-textMuted">{tr('visto ')}{device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : tr('nunca')}{' · '}{tr('ID {0}', [device.id.slice(-6)])}</span></span>
-      <button type="button" onClick={() => remove(device)} disabled={!!removing}
+      {canDeleteHostEntry(device) && <button type="button" onClick={() => remove(device)} disabled={!!removing}
         aria-label={tr('Remover pareamento de {0}', [device.name])} aria-busy={removing === device.id}
         className="ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-red-300 active:bg-red-500/15 disabled:opacity-40">
         {removing === device.id ? <Loader2 size={18} className="animate-spin" /> : <Trash2 size={18} />}
-      </button>
+      </button>}
     </div>)}
   </>;
 }

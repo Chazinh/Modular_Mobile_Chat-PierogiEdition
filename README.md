@@ -1,362 +1,310 @@
-<p align="center">Hi! &gt;&lt;</p>
+<p align="center">
+  <img width="160" alt="ModularChat Plum Pierogi Dark Icon" src="docs/assets/icon-pierogi-dark.png" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img width="160" alt="ModularChat Plum Pierogi Light Icon" src="docs/assets/icon-pierogi-light.png" />
+</p>
+
+<h1 align="center">ModularChat 5.0 <br /><sub>Pierogi Edition</sub></h1>
 
 <p align="center">
-  <img width="40%" alt="Pierogi Dark" src="client/public/icons/pierogi-dark-512.png" />
-  <img width="40%" alt="Pierogi Light" src="client/public/icons/pierogi-light-512.png" />
+  <strong>Self-hosted character chat with encrypted local memory, Smoked Plum acrylic UI for mobile and desktop, a native Rust PC Server Manager, and one-tap QR Wi-Fi pairing.</strong>
 </p>
 
 <p align="center">
-  <img width="100%" alt="ModularChat presentation" src="assets/showcase.png" />
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Android%20%7C%20Web-7c2257?style=flat-square" />
+  <img alt="Backend" src="https://img.shields.io/badge/backend-Rust%20%2B%20Axum%20%2B%20SQLite-4e1438?style=flat-square" />
+  <img alt="PC Manager" src="https://img.shields.io/badge/PC%20Manager-Native%20Rust%20(No%20Electron)-9c2d6e?style=flat-square" />
+  <img alt="Vault" src="https://img.shields.io/badge/vault-AES--256--GCM%20%2B%20DPAPI-38122b?style=flat-square" />
+  <img alt="Locales" src="https://img.shields.io/badge/locales-EN%20%7C%20PT--BR%20%7C%20ZH--TW-662049?style=flat-square" />
 </p>
 
-# modularchat-pierogiedition
+<p align="center">
+  <img width="100%" alt="ModularChat 5.0 Hero Showcase" src="docs/assets/showcase-v5.png" />
+</p>
 
-A self-hosted character chat. Your **PC runs the server** and keeps all memory encrypted on disk; your **phone (Android app) or any browser** reads and writes the conversation. Text generation goes to any **OpenAI-compatible model provider** you configure (9Router, OpenRouter, a local llama.cpp/vLLM/Ollama server, …), and long-term memory is built **locally** by small GGUF models.
+> Your **PC runs the server** and keeps every conversation and memory encrypted at rest; your **Android app or desktop browser** connects over LAN (or private HTTPS) to read, write, branch, and curate stories. Long-term memory runs **locally** through small GGUF models, while replies come from any **OpenAI-compatible router**, **Google Antigravity CLI** (`Gemini Helium` / `Gemini Neon`), or **Gemma 4 31B on Google Colab**.
 
-> The interface supports **Brazilian Portuguese** (pt-BR) and **English**, selectable in Settings. Code comments and this guide are in English.
+Release history lives in [CHANGELOG.md](CHANGELOG.md) and publishable v5.0 notes live in [RELEASENOTES.md](RELEASENOTES.md).
 
-Project changes and migration assessments are recorded in [CHANGELOG.md](CHANGELOG.md).
+---
 
-## Features
+## What's New in 5.0
 
-- **Rust server** (axum + SQLite) with an AES-256-GCM encrypted vault at rest, with key protection through Windows DPAPI or Android Keystore.
-- **Pluggable providers**: several OpenAI-compatible endpoints at once, selected per conversation (`provider:model` routes).
-- **Presets per model family** with locked reasoning effort and an on/off thinking switch where the provider supports it (DeepSeek, Claude, Gemini, Kimi, GLM, …). New models are added in a JSON file.
-- **Local memory**: each turn is mined for facts, relationships, scene state and timeline by a local model (llama.cpp), with embeddings for retrieval, curation of near-duplicate memories and quote provenance checks.
-- **Context budget**: keeps the last ~30 complete turns, adds the scene, who-knows-what, open threads and a few relevant memories, and shrinks gracefully under pressure.
-- **Android app** (Capacitor) with biometric lock, screenshots blocked, encrypted local cache and selectable home-screen icons.
-- **Private HTTPS hosting** with a configurable Caddy gateway, separate browser login, optional DuckDNS and controlled port-mapping helpers.
-- **Automatic Android connection** between user-configured local and internet HTTPS endpoints, without automatic replay of writes or generation requests.
-- **Liquid-glass UI**: side menu with spring/rubber-band physics, collapsible "soap bubble" top bar, eye-care options (text brightness/color, blue-light filter, paper texture).
-- **Local interface language** (Portuguese/English), with live updates and persistence per device. Interface language does not translate saved conversations or change the model's response-language policy.
-- **Consistent in-app controls**: an anchored language list, plus glass sheets for memory-type choices, custom color palette (HEX and hue/saturation/lightness), and action confirmations.
-- Branches and versions of replies, continue/regenerate, 30-day trash, encrypted backups, export/import, device pairing with 6-digit codes.
+- **Sync 5.0 Stability & Auth Cache**: Active PC writes reuse the validated session without stalling behind health probes or full-vault syncs (`3500 ms` active timeout, 3-miss hysteresis, `25 s` heartbeat). Idle PC links skip 60 s full syncs via `syncDirty` tracking (5-minute safety ceiling). A 300 s in-memory auth cache eliminates SQLite contention while staying immediately revocable via a monotonic `revocation_epoch`, and read-only `SyncStatus` polls no longer trigger full-vault fsyncs.
+- **Plum Wine (Ameixa) Smoked Acrylic Redesign**: Unified plum-obsidian gradient across every screen, smoked-plum acrylic cards and floating islands with subtle plum-pearl iridescent rims, balanced editorial assistant cards with version footer dividers, Plum Wine user bubbles, a compact composer, and a 5-group staircase side drawer that suspends blur while sliding for 90/120 Hz smoothness.
+- **Responsive Desktop 2-Column Workspace**: Browser viewports `>= 960 px` automatically switch to a persistent `316 px` sidebar chat list, docked acrylic header, empty-state hero, and Enter-to-send / Shift+Enter newline composer.
+- **Native Rust PC Server Manager & Windows `.exe` Installer**: Lightweight standalone `ModularChat.exe` and `ModularChat-5.0.0-Setup.exe` built with `tao` + `wry` Edge WebView2 (`windows_subsystem = "windows"`, **no Electron**, no stray console windows). Supports **English, Brazilian Portuguese, and Traditional Chinese** with Windows locale auto-detection, a collapsible **top-left Terminal (`>_`) console drawer**, and strict personal-data preservation.
+- **One-Tap QR Code Wi-Fi Pairing & Protected Local Host**: The PC Server Manager selects your **single primary active LAN IPv4** (filtering out virtual adapters such as WSL, Hyper-V, VirtualBox, VMware, Docker, and Tailscale) and renders a scannable SVG QR code containing the URL, PC hostname, MAC address, and 6-digit pairing code. The built-in `"Android local"` fallback host is hidden from removable lists and protected against deletion on both client and server (`403 PROTECTED_LOCAL_HOST`).
+- **Fast, Reliable Trash**: Set-based bulk `DELETE`s with batched FTS5 sweeps replace slow per-message loops while preserving sync tombstones. The new shared `TrashPanel` features clear **Restore** and **Delete permanently** buttons, spinners, busy locks, visible error/status banners, and instant main-list refresh.
+- **32k Long-Conversation Memory & Editorial Repair**: Stratified timeline selection keeps early anchors, recalled middle episodes, and recent turns coherent across 150–200+ turn chats, with Map-Reduce episode consolidation (`>= 8` turns), fuzzy superseding preserving kinship/pinned facts, expanded retrieval quota (`8 -> 14`, +6 private), a `32,000`-token default sweet spot (`soft = 27,200`, `target = 23,664`), and focused ceiling-hit editorial repair.
+- **Android 16 Live Updates & Bounded Keep-Alive**: Supports Android 16 promoted ongoing notifications (`POST_PROMOTED_NOTIFICATIONS`), a silent `FOREGROUND_SERVICE_IMMEDIATE` channel, bounded `WifiLock` (2 min idle / 30 min generating), adaptive `/api/health` heartbeat (10 min idle cap, zero credentials sent to the service), warm resume without blocking full sync, persistent background SSE, cached Android Keystore keys, and zero-wakeup standby separation while connected to the PC.
+- **Updated Plum Pierogi Icons**: New dark and light frosted-acrylic Pierogi icons across Web/PWA, Android adaptive icons (all 5 densities), documentation previews, and multi-resolution Windows ICO (`16–256 px`).
 
-## Requirements
+---
 
-| Part | Needs |
+## Visual Gallery
+
+*All screenshots and animations below use strictly synthetic fictional English example conversations — zero personal data.*
+
+### Mobile & Desktop UI
+
+<table>
+  <tr>
+    <th align="center">Mobile Home (Plum Wine)</th>
+    <th align="center">Mobile Chat &amp; Editorial Cards</th>
+    <th align="center">5-Group Staircase Drawer</th>
+  </tr>
+  <tr>
+    <td align="center"><img width="240" alt="Mobile Plum Wine chat list" src="docs/assets/mobile-home.png" /></td>
+    <td align="center"><img width="240" alt="Mobile Plum Wine chat view" src="docs/assets/mobile-chat.png" /></td>
+    <td align="center"><img width="240" alt="Mobile 5-group acrylic staircase drawer" src="docs/assets/mobile-drawer.png" /></td>
+  </tr>
+</table>
+
+<p align="center">
+  <strong>Desktop 2-Column Workspace (&ge; 960 px)</strong><br />
+  <img width="92%" alt="ModularChat 5.0 Desktop 2-column browser workspace" src="docs/assets/desktop-chat.png" />
+</p>
+
+### Live Animations (Bubble Top Bar &amp; Staircase Drawer)
+
+<p align="center">
+  <img width="300" alt="ModularChat 5.0 animations: iridescent bubble top bar expanding into 4 floating islands and 5-group staircase drawer" src="docs/assets/animations-v5.gif" /><br />
+  <sub>Real v5.0 motion driven straight by compositor transforms: tapping the top pill swells an iridescent bubble that pops into 4 floating islands, followed by the 5-group smoked-plum staircase drawer opening top-to-bottom and collapsing bottom-to-top.</sub>
+</p>
+
+### Native Rust PC Server Manager &amp; Windows Installer
+
+<table>
+  <tr>
+    <th align="center">Server Control &amp; QR Pairing</th>
+    <th align="center">Models &amp; Providers Config</th>
+  </tr>
+  <tr>
+    <td align="center"><img width="440" alt="ModularChat 5.0 PC Server Manager overview and QR pairing" src="docs/assets/pc-manager-server.png" /></td>
+    <td align="center"><img width="440" alt="ModularChat 5.0 PC Server Manager models and providers" src="docs/assets/pc-manager-models.png" /></td>
+  </tr>
+  <tr>
+    <th align="center">Top-Left Live Terminal Console</th>
+    <th align="center">Windows `.exe` Installer</th>
+  </tr>
+  <tr>
+    <td align="center"><img width="440" alt="ModularChat 5.0 PC Server Manager with top-left terminal drawer open" src="docs/assets/pc-manager-terminal.png" /></td>
+    <td align="center"><img width="440" alt="ModularChat 5.0 native Rust Windows installer" src="docs/assets/pc-installer.png" /></td>
+  </tr>
+</table>
+
+---
+
+## Step-by-Step Installation &amp; Setup
+
+### 1. Windows PC (Recommended — Installer `.exe`)
+
+1. Download **`ModularChat-5.0.0-Setup.exe`** from the GitHub Release page (or grab standalone **`ModularChat.exe`** if you manage binaries manually).
+2. Run **`ModularChat-5.0.0-Setup.exe`**:
+   - The installer auto-detects your Windows language (**English**, **Português (Brasil)**, or **繁體中文**).
+   - Choose your **Installation Directory** (default: `%LOCALAPPDATA%\ModularChat`) and your **Data Directory** (default: `%LOCALAPPDATA%\ModularChat\data` or `$env:MODULARCHAT_DATA`).
+   - Temporary payload extraction happens strictly inside `%TEMP%\ModularChat-Setup-<pid>-<rand>\` and is automatically deleted on exit or error.
+   - **Personal data safety**: Existing encrypted vaults (`*.vault`), key files (`*.key`), `providers.json`, `remote-llm.json`, `.env`, `core-prompt.txt`, and `backups/` are **never overwritten or deleted** during install, upgrade, or uninstall.
+3. Launch **ModularChat 5.0** from the Start Menu or Desktop shortcut.
+4. Click **Start Server** in the PC Server Manager:
+   - Your **PC URL** (`http://127.0.0.1:3000`), single primary **Mobile LAN URL**, **PC Name**, **MAC Address**, **6-digit pairing code**, and scannable **QR code** appear immediately.
+   - Secondary/virtual network adapters stay tucked under **Secondary adapters** so there is zero guesswork when connecting your phone.
+   - Click the top-left **Terminal (`>_`)** button anytime to inspect live server, build, or connection logs without external command-prompt windows.
+   - Click **Open Chat UI** to open the 2-column Desktop workspace right in your PC browser.
+
+### 2. Configuring Models &amp; Providers (PC Server Manager)
+
+Open the **Models &amp; Providers** tab inside `ModularChat.exe`:
+
+1. **LAN / OpenAI-Compatible Router (9Router / OpenRouter / Ollama / vLLM)**:
+   - Enter a **Provider ID** (e.g., `9router` or `openrouter`), **Base URL (`/v1`)**, and optional **API Key** (stored masked; never sent to mobile devices).
+   - Leave the model list empty to auto-discover from `/v1/models`, or specify comma-separated IDs.
+   - Optionally enable **Auto-start 9Router with server** in **Server Settings**.
+   - Click **Test Connection &amp; Fetch Models**, then **Save to providers.json** (atomic write preserving all other providers, aliases, and fallbacks).
+2. **Google Antigravity CLI (`Gemini Helium` &amp; `Gemini Neon`)**:
+   - Enable the Antigravity CLI backend (`agy.exe`) — ModularChat uses its own isolated profile so your main PC session stays untouched.
+   - Open **Accounts &amp; Pairing** (or the Antigravity card) to **Connect / Switch Account** or **Disconnect (ModularChat only)**.
+3. **Gemma 4 31B on Google Colab (`remote-llm.json`)**:
+   - Enter your Colab gateway URL (`/v1`), API key, and model ID (`colab:gemma-4-31b`), then click **Test Connection (`/health`)** and **Save remote-llm.json**.
+   - Use **Check Colab Status**, **Stop Colab GPU**, or **Switch Colab Account** directly from the manager.
+4. **Local Memory Models (`llama.cpp`, optional &amp; recommended)**:
+   - Download pinned GGUF models with SHA-256 verification:
+     ```powershell
+     python scripts/download-memory-models.py --preset deepseek-v4-4b-q6 --install-pc
+     ```
+   - Point `MC_LOCAL_HOME`, `LLAMA_SERVER`, `LOCAL_CHAT_MODEL`, `LOCAL_EMBED_MODEL`, and idle unload timeout (`LOCAL_IDLE_MS`, default `900000` ms) in the PC Server Manager (stale paths automatically fall back to detected installed files).
+5. **Token &amp; Context Limits (**Server Settings** tab)**:
+   - Adjust **Default Context Hard Limit** (default `32,000` tokens), **Max Parallel Generations** (default `4`), **Max Concurrent Upstream Requests** (`0` = unlimited, `1–32` per normalized base URL), listening port (`3000`), and bind address (`0.0.0.0` for LAN + PC, or `127.0.0.1` for PC only).
+   - Settings persist atomically to `launcher-config.json`. Restart the server to apply updated environment variables.
+
+> **Tip**: The **Overview &amp; Server** tab includes a collapsible **Server Runtime** summary (collapsed by default; expand it and click any executable/folder path to open it directly in Windows Explorer) plus a silent **Compile / Update App** button with a selectable **Build Output Folder** (`buildOutputDir`) for copying fresh builds without touching personal data.
+
+### 3. Android App &amp; One-Tap Wi-Fi QR Pairing
+
+1. Install the signed **`ModularChat-5.0.0-android.apk`** on your Android phone (upgrading over an older build? Use `adb install -r ModularChat-5.0.0-android.apk` — **never uninstall** if you want to keep existing encrypted local data).
+2. On the PC, start the server in **ModularChat 5.0 Server Manager** so the **QR Code** is visible.
+3. On Android, open **ModularChat** and tap **Scan QR Code** (on the setup screen or under **Settings → Hosting &amp; Pairing**):
+   - Point your rear camera at the QR code (you can also scan a saved screenshot or paste the URL/JSON payload).
+   - The QR payload encodes:
+     ```text
+     http://<primary-lan-ip>:<PORT>/?pair=<6-digit-code>&name=<url-encoded-pc-hostname>&mac=<url-encoded-mac>
+     ```
+     (`modularchat://pair?...` deep links and JSON payloads are also accepted; loopback, unencrypted public HTTP, embedded credentials, and non-6-digit codes are rejected.)
+4. Review the confirmation card showing **PC name, LAN IP, MAC address, and 6-digit code**, then tap **Accept pairing**.
+5. Your phone pairs, syncs securely with the PC, and switches to **Connected to PC** (green dot on Android when paired with the PC).
+6. If the PC goes offline or out of reach, Android seamlessly preserves access to your protected embedded local host — which can **never** be accidentally deleted from the Hosting screen.
+
+> **Notice**: On Android 13+, allow the optional one-time **Notifications** prompt so Android 16 **Live Updates** and bounded background keep-alive can finish long responses smoothly while the screen is off.
+
+---
+
+## Building from Source (Developers)
+
+### Requirements
+
+| Component | Requirements |
 | --- | --- |
-| Server | **Windows 10/11** (the vault uses DPAPI), [Rust](https://rustup.rs) stable (edition 2024), Node.js ≥ 24 (build/test scripts only) |
-| Generation | At least one OpenAI-compatible provider (API key if it requires one) |
-| Local memory (optional, recommended) | [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server` (CUDA build if you have an NVIDIA GPU) and two GGUF models (~5.6 GB) |
-| Android app (optional) | JDK 21, Android SDK (API 36), a device with Android 7+ |
+| PC Server &amp; Manager | **Windows 10/11** (DPAPI vault &amp; Job Objects), [Rust](https://rustup.rs) stable (edition 2024), Visual Studio Build Tools (MSVC x64), Node.js `>= 24.21.0`, Edge WebView2 Runtime (preinstalled on Windows 11) |
+| Local Memory (optional) | [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server.exe` + two GGUF models (chat + `embeddinggemma-300M-Q8_0.gguf`) |
+| Android APK (optional) | JDK 21, Android SDK (API 36), NDK `28.2.13676358`, `cargo-ndk` (`arm64-v8a`) |
 
-## Quick start (PC)
+### Build &amp; Run PC Release Binaries
 
 ```powershell
 git clone https://github.com/<you>/modularchat-pierogiedition.git
 cd modularchat-pierogiedition
 
-# 1. Build the web client (served by the Rust server)
+# Build web client (client/dist), server-rust, ModularChat.exe, and ModularChat-5.0.0-Setup.exe
+powershell -ExecutionPolicy Bypass -File scripts/build-windows-release.ps1
+```
+
+Outputs land in `dist-windows/`:
+- `dist-windows/ModularChat.exe` — Native Rust PC Server Manager
+- `dist-windows/ModularChat-5.0.0-Setup.exe` — Native Rust Windows Installer (with embedded `.tar.gz` payload verified free of personal files)
+
+For headless / script startup (with encrypted pre-start snapshot backup and automatic MSVC toolset fallback):
+
+```powershell
+.\start-server.bat               # or start-server.ps1 -Sandbox -NoUpstream
+```
+
+### Build Android APK
+
+```powershell
+# 1. Cross-compile embedded ARM64 Rust/JNI server library
+.\scripts\build-android-autohost.ps1
+
+# 2. Build web bundle & copy into Capacitor Android project
+npm.cmd --prefix client run build
 cd client
-npm ci
-npm run build
-cd ..
+npx.cmd --no-install cap copy android
 
-# 2. Build the server
-cargo build --release --manifest-path server-rust/Cargo.toml
-
-# 3. Configure at least one provider (see "Model providers")
-mkdir data
-copy providers.example.json data\providers.json   # then edit it
-$env:OPENROUTER_API_KEY = "sk-or-..."              # whatever your providers.json references
-
-# 4. Start
-.\start-server.bat
+# 3. Assemble signed release APK (requires client/android/keystore.properties or MC_KEYSTORE_PROPS)
+cd android
+.\gradlew.bat assembleRelease
 ```
 
-Open `http://127.0.0.1:3000` on the PC. The console prints a **6-digit pairing code** (valid for 5 minutes, single use); pairing is required for every device, including the PC's own browser. You can also generate a new code later in **Settings → Pairing**.
+Keep `client/android/keystore.properties` safe and outside Git — Android refuses in-place upgrades signed with a different key.
 
-`start-server.ps1` takes an encrypted, verified snapshot of the vault before opening it (`data\backups\`), stops a previous ModularChat instance on the same port, and prints the LAN addresses for your phone. Useful switches:
+### Private HTTPS Hosting (Optional)
 
-| Switch | Effect |
-| --- | --- |
-| `-Port 3000` | Listening port (default 3000) |
-| `-Sandbox` | Works on an isolated copy of the vault (loopback only, port 3011) |
-| `-NoUpstream` | Disables generation (no provider is contacted) |
-| `-Loopback` | Binds Rust only to this PC when using the HTTPS gateway |
-| `-Upstream http://host/v1` | Single provider URL when there is no `providers.json` |
-| `-DataDir C:\path` | Data directory (default `.\data`, or `$env:MODULARCHAT_DATA`) |
+ModularChat includes opt-in PowerShell helpers for a native Windows **Caddy** reverse proxy (`scripts/caddy-host.ps1`) and **DuckDNS** dynamic IPv4/IPv6 updater (`scripts/duckdns-host.ps1`). All runtime files under `hosting/caddy/` (tokens, Argon2id browser login credentials, certificates, state) stay strictly Git-ignored. Pair initially on the local LAN before adding an optional internet HTTPS address in Android Hosting settings.
 
-Keep the vault (`modularchat.db.vault`) **and** its key file (`modularchat.db.key`) together: the key only opens on the same Windows account.
+---
 
-## Private HTTPS hosting
+## Configuration Reference
 
-Hosting is optional and no setup script runs automatically. The repository ships no personal hostname, IP, credentials, certificate, signing key or device identifier. All local hosting directories (`hosting/caddy/`), DuckDNS tokens, state files, generated passwords, certificates, and IP addresses are strictly Git-ignored.
-
-### Caddy & DuckDNS Setup (Step-by-Step)
-
-The project includes built-in scripts to manage a native Windows Caddy reverse proxy and automatic DuckDNS dynamic DNS updates inside the `hosting/caddy/` workspace.
-
-#### 1. Binary Placement
-Place the official Windows 64-bit Caddy executable into:
-```
-hosting/caddy/caddy.exe
-```
-
-#### 2. Prepare Caddy Configuration
-Run the preparation script in PowerShell:
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/caddy-host.ps1 -Action Prepare
-```
-This generates:
-- An Argon2id hashed web login credential in `hosting/caddy/login.txt` (for browser gateway access).
-- The validated gateway `Caddyfile` with secure headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`), rate-limiting, and token forwarding.
-
-#### 3. Configure DuckDNS (Dynamic IP Updates)
-1. Save your DuckDNS account token into:
-   ```
-   hosting/caddy/duckdns-token.txt
-   ```
-2. Enable automatic DNS updates (updates IPv4 and public IPv6 every 5 minutes in background):
-   ```powershell
-   # Run in PowerShell as Administrator:
-   powershell -ExecutionPolicy Bypass -File scripts/duckdns-host.ps1 -Action Enable -Subdomain <your-subdomain>
-   ```
-
-#### 4. Install & Activate Caddy Service
-Once your domain points to your public IP and your router forwards TCP ports 80 and 443 to your PC:
-```powershell
-# Run in PowerShell as Administrator:
-powershell -ExecutionPolicy Bypass -File scripts/caddy-host.ps1 -Action Install -Domain <your-subdomain>.duckdns.org
-powershell -ExecutionPolicy Bypass -File scripts/caddy-host.ps1 -Action Activate -Domain <your-subdomain>.duckdns.org
-```
-
-To stop or inspect status at any time:
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/caddy-host.ps1 -Action Status
-powershell -ExecutionPolicy Bypass -File scripts/caddy-host.ps1 -Action Stop
-```
-
-### Client Connection & Security Model
-
-The Android setup screen accepts a local HTTPS address and an optional internet
-HTTPS address for the same PC. It prefers the local endpoint, probes the remote
-one when necessary, caches its choice for up to 30 seconds, and rechecks after
-resume, network changes or failure. An open request or SSE stream keeps its
-endpoint; endpoint selection never replays a POST. Pair initially on the LAN.
-
-Android trusts system and user CAs and permits HTTP only for the internal
-Capacitor `localhost` origin and the embedded host at `127.0.0.1`. An optional `MC_ANDROID_HOST_TRUST_DIR` resource
-directory can add the public CA of the chosen local host for a private build.
-Generate it with `scripts/configure-android-host.ps1`; the default output is
-Git-ignored. Private keys and the originating host's certificate are not bundled.
-Legacy HTTP endpoints require explicit HTTPS configuration.
-
-Vault/cache encryption protects data at rest; HTTPS protects remote transport.
-This is not end-to-end encryption: the selected provider processes the request,
-and an external provider/router may retain its own request logs.
-
-The side drawer now settles more gently, needs a 12 px inward edge drag, ignores
-controls as gesture origins and clears stale drag events. Button opening, Back,
-glass styling, bottom sheets and reduced motion retain their existing flow.
-
-## Interface language and controls
-
-Open **Settings → Language** to choose Portuguese (Brazil) or English. The
-choice applies immediately, stays on this device/browser and synchronizes across
-browser tabs. The Android biometric prompts use the same saved preference. Saved
-messages, character sheets, persona names, provider routes and generation settings
-keep their content; the backend's current response-language policy remains pt-BR.
-
-The language choice opens an anchored list. Memory-type choices, custom colors
-and deletion/cleanup confirmations open glass sheets inside the app, with its
-purple/lavender palette. Custom colors support HEX and hue, saturation and
-lightness, with preview, validation, Apply and Cancel. Back/Escape cancels the top
-sheet; destructive requests start only after explicit confirmation. Android keeps
-the system's strong biometric authentication and required system file picker.
-
-Context-budget estimates are diagnostics, not a hard veto on saving settings or
-sending a message; the server still applies its context/output limits. Global
-defaults and each conversation's saved overrides keep their existing behavior.
-
-## Model providers
-
-Android's local-host settings seal provider credentials in its own vault; desktop
-credentials are not copied into the app. Local discovery only probes already
-installed, running daemons on the Android host's loopback, without installing or
-starting services or changing saved defaults. 9Router exposes an OpenAI-compatible
-API; OpenCode `serve` uses a native API that this host cannot use for chat
-completions. OpenCode Zen HTTPS is a separate provider. Detection alone does not
-select a provider or model.
-
-Providers are listed in `providers.json` (in the data directory, or the path in `MC_PROVIDERS_FILE`):
+### `providers.json` (in `<dataDir>` or `MC_PROVIDERS_FILE`)
 
 ```json
 {
   "default": "9router",
   "providers": [
     { "id": "9router", "baseUrl": "http://127.0.0.1:20128/v1", "apiKeyEnv": "NINEROUTER_API_KEY" },
-    { "id": "openrouter", "baseUrl": "https://openrouter.ai/api/v1", "apiKeyEnv": "OPENROUTER_API_KEY",
-      "models": ["deepseek/deepseek-v4.1-flash", "z-ai/glm-5.2"] },
+    { "id": "openrouter", "baseUrl": "https://openrouter.ai/api/v1", "apiKeyEnv": "OPENROUTER_API_KEY" },
     { "id": "local", "baseUrl": "http://127.0.0.1:8080/v1" }
   ]
 }
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `id` | Short name, used as the route prefix (no `:`) |
-| `baseUrl` | OpenAI-compatible base URL (the server calls `/models` and `/chat/completions`) |
-| `apiKeyEnv` | Name of the environment variable holding the key (preferred). `apiKey` is also accepted, but keeps the secret in the file |
-| `models` | Optional fixed model list; without it the provider's `/models` is queried |
-| `requestLog` | Optional path to 9Router's SQLite request log, used to confirm the effort the upstream model actually received |
+### Presets (`server-rust/src/presets.json`, `PRESET_VERSION = 15`)
 
-**Routes.** A conversation stores a route: `provider:model` (e.g. `openrouter:deepseek/deepseek-v4.1-flash`). Routes without a known prefix go to the `default` provider, so plain names such as `cbai/deepseek-v4.1-flash` reach 9Router.
+| Preset ID | Display Label | Route / Backend | Efforts | Deep Thinking Toggle | Default Context |
+| --- | --- | --- | --- | --- | --- |
+| `gemini-helium` | Gemini Helium | `antigravity:gemini-helium` | `low`, `medium`, `high` | Yes | 1M (budgeted to 32k) |
+| `gemini-neon` | Gemini Neon | `antigravity:gemini-4-neon` | `low` | Yes | 1M (budgeted to 32k) |
+| `gemma-4` | Gemma 4 31B (Colab) | `colab:gemma-4-31b` | — | No | 16k |
+| `mobile-local` | Nemotron 3.5 Bolt E4B | Embedded Android local | — | No | 4k |
+| `mobile-api` | Mobile-configured API | OpenAI-compatible on Android | `low`, `medium`, `high` | Yes | 8k |
 
-Without a `providers.json`, a single provider is configured from `MC_UPSTREAM_URL` and `MC_UPSTREAM_API_KEY` (`NINEROUTER_URL`/`NINEROUTER_API_KEY` are accepted as aliases). API keys stay on the PC; the phone only receives a pairing token.
+### Key Environment Variables
 
-## Presets (models)
-
-The app offers a model only when its route matches a **preset** in `server-rust/src/presets.json`. A preset defines how to talk to a model family:
-
-```json
-{
-  "id": "glm-52",
-  "label": "GLM",
-  "selectable": true,
-  "family": "glm",
-  "match": ["glm-5\\.2(?:[^0-9]|$)"],
-  "exclude": [],
-  "preferredRoutes": ["cbai/glm-5.2"],
-  "efforts": ["high"],
-  "defaultEffort": "high",
-  "thinkingCanDisable": true,
-  "thinkingDefault": false,
-  "thinkingOffShape": "omit",
-  "thinking": "enabled",
-  "sampling": "default",
-  "providerReserve": 16384,
-  "contextWindow": 1000000,
-  "maxOutput": 131072,
-  "capacitySource": "documented"
-}
-```
-
-- `match` / `exclude`: regular expressions tested against the lowercase route (provider prefix included). The first matching preset wins; the last entry (`generic`) catches everything else and is not offered.
-- `efforts`, `defaultEffort`, `effortByRoute`: reasoning effort sent as `reasoning_effort` (or the provider-specific shape validated by `scripts/validate-routes.mjs`).
-- `thinkingCanDisable`, `thinkingDefault`, `thinkingOffShape`: whether the chat menu shows the thinking switch, its default, and how "off" is sent (`reasoning_effort: "none"`, or `"omit"` to send no reasoning parameter, needed by GLM).
-- `sampling`: `"default"` keeps the provider's sampling; `"temperature"` sends the conversation temperature.
-- `providerReserve`, `contextWindow`, `maxOutput`: token budget planning.
-
-To add a model: add a preset (before `generic`), add its `id` to `PUBLIC_PRESETS` in `client/src/api.js` (and optionally to `client/src/default-presets.js`, the offline fallback), rebuild client and server.
-
-Presets included: DeepSeek V4.1 Flash, Claude Opus 5.5, Claude Sonnet 5.5, Gemini 3.8 Flash, Kimi K3, Muse Spark 1.3, Step 5 Preview, GLM (5.2).
-
-## Local memory models
-
-Memory extraction, curation and embeddings run on two local models through llama.cpp, started and stopped by the server on demand (ports 20481/20482, idle shutdown after 15 minutes):
-
-```powershell
-python scripts/download-memory-models.py   # downloads and verifies the pinned GGUF files into data\model-staging
-```
-
-Then place the files where the server looks for them (defaults under `%USERPROFILE%\ModularChat-local`), or point to them:
-
-| Variable | Default |
-| --- | --- |
-| `MC_LOCAL_HOME` | `%USERPROFILE%\ModularChat-local` |
-| `LLAMA_SERVER` | `<home>\llama-cuda\llama-server.exe` |
-| `LOCAL_CHAT_MODEL` | `<home>\models\Qwen3.5-9B-Q4_K_M.gguf` (falls back to `Qwen3.5-4B-Q5_K_M.gguf` if the 9B is absent) |
-| `LOCAL_CHAT_CTX` | `16384` |
-| `LOCAL_FIT_MARGIN_MIB` | `768` (VRAM left free by `--fit`; the rest of the model goes to RAM) |
-| `LOCAL_CHAT_TIMEOUT_S` | `600` |
-| `LOCAL_EMBED_MODEL` | `<home>\models\embeddinggemma-300M-Q8_0.gguf` |
-| `LOCAL_IDLE_MS` | `900000` |
-
-Without local models, chatting works; memory jobs stay queued until the models are available.
-
-## Android app
-
-```powershell
-.\scripts\build-android-autohost.ps1  # ARM64 Rust/JNI library; requires the existing NDK and Rust target
-cd client
-npm.cmd run build
-npx.cmd --no-install cap copy android
-cd android
-.\gradlew.bat assembleRelease
-```
-
-The native library is applied to `client/android/app/src/main/jniLibs/arm64-v8a`;
-the web build updates `client/dist`, then `cap copy` applies those assets without
-syncing plugin configuration. These steps do not install or launch the app.
-
-To sign the release, create `client/android/keystore.properties` (git-ignored) or point `MC_KEYSTORE_PROPS` to one:
-
-```properties
-storeFile=C:/path/to/release.jks
-storePassword=...
-keyAlias=...
-keyPassword=...
-```
-
-Keep the keystore safe: Android refuses updates signed with a different key. Install `client/android/app/build/outputs/apk/release/app-release.apk` (or `adb install -r <apk>`), open it, enter the PC's **local HTTPS address** and the pairing code. You can also configure an optional internet HTTPS address for the same PC. Pair for the first time on the local network.
-
-For a private local CA, generate the host-specific trust resources before building the APK. The Rust backend can run on loopback HTTP behind the HTTPS gateway; Android connects to the gateway over HTTPS.
-
-## Tests
-
-```powershell
-cargo test --manifest-path server-rust/Cargo.toml   # Rust unit and contract tests
-npm test                                            # Node tests driving the Rust executables
-node scripts/verify-mobile-ui.mjs                   # UI regression in headless Edge (needs client/dist)
-```
-
-`npm test` uses the debug executables in cargo's `debug` build directory (`server-rust/target/debug` unless `CARGO_TARGET_DIR` or a `.cargo/config.toml` moves it) (`cargo build --manifest-path server-rust/Cargo.toml --bins`); set `MC_CONTRACT_EXE`/`MC_SERVER_EXE` to use others. `scripts/validate-routes.mjs` makes a few real, paid calls to check that each preset's effort reaches the provider (9Router request log).
-
-## Rust migration policy
-
-The runtime backend is already Rust: HTTP/SSE, generation, providers, context,
-memory jobs, SQLite and the encrypted vault live in `server-rust/`. Node runs
-client build tools, test fixtures and verification scripts. Language percentages
-do not measure runtime cost or justify replacing the client.
-
-| Area | Assessment | Condition for proceeding |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| Model installer (`scripts/download-memory-models.py`) | A Rust CLI could simplify installation by removing the Python requirement for this utility | Preserve pinned revisions, streamed downloads, SHA-256/size checks, staging and existing-file verification; do not activate models implicitly |
-| Windows launcher (`start-server.ps1`) | Selected responsibilities could move into the existing Rust CLI for maintainability | Preserve verified backups, sandbox isolation, executable staging, port/process ownership checks, environment options and shutdown behavior |
-| Repeated store tests and context benchmarks | Native Rust tests can avoid fixture IPC when that cost matters | Keep equivalent assertions and retain Node HTTP/SSE tests as checks from an independent client; a native context benchmark already exists |
-| Scene parser (`client/src/format.js`) | Consider a small Rust/Wasm module only after client profiling | Compare complete JS/Wasm paths, including text transfer, output conversion, startup and rendering, with the same Unicode/streaming fixtures on PC and Android |
-| React UI, DOM gestures, client networking and browser cache | Keep the current implementation | Optimize measured bottlenecks in place before considering a rewrite |
-| Android Keystore, biometric lock and icon plugins | Keep the native Java integration | Preserve platform key handling, lifecycle and existing cache compatibility |
+| `MODULARCHAT_DATA` / `DATA_DIR` | `.\data` | Directory holding `modularchat.db.vault`, `modularchat.db.key`, and configs |
+| `MC_DEFAULT_CONTEXT_HARD_LIMIT` | `32000` | Default per-chat context token hard ceiling (`soft = 27,200`, `target = 23,664`) |
+| `MC_MAX_GENERATIONS` | `4` | Max concurrent generations (`1–32`) |
+| `MC_UPSTREAM_MAX_CONCURRENT` | `1` | Max concurrent outbound requests per normalized base URL (`0` = unlimited) |
+| `MC_LOCAL_HOME` | `%USERPROFILE%\ModularChat-local` | Base directory for local `llama-server.exe` and GGUF models |
+| `LOCAL_CHAT_MODEL` / `LOCAL_EMBED_MODEL` | Auto-detected | Overrides GGUF paths (falls back to detected files if stale) |
+| `LOCAL_IDLE_MS` | `900000` | Idle unload timeout for local llama.cpp servers (15 min) |
+| `MC_ANTIGRAVITY_DISABLED` | `0` | Set to `1` to disable Antigravity CLI backend |
 
-Prioritize profiling the existing Rust store and vault before expanding the
-migration. Every proposed change must preserve API/JSON/SSE contracts, UTF-16
-limits and reconnect offsets, operation idempotency, branches/versions, memory
-provenance, encrypted storage and confirmed-write durability. Accept performance
-claims only with comparable before/after measurements; accept packaging changes
-only when their maintenance benefit outweighs the added compatibility risk.
+---
 
-This assessment does not implement a new migration or establish a speedup.
+## Architecture &amp; Project Layout
 
-Recommended order: (1) restore the missing test input in
-`tests/fixtures/world-card.txt` and obtain a passing baseline; (2) profile the
-existing Rust vault/store and client; (3) evaluate the model installer CLI;
-(4) move only IPC-heavy test/benchmark workloads that show a benefit;
-(5) consider selected launcher responsibilities; (6) consider the scene parser
-only if device measurements justify Wasm. The React UI and Android platform
-plugins remain in their current stack.
-
-## Project layout
-
-```
-client/            React + Vite web app, also packaged as the Android app (Capacitor)
-  android/         Native shell: biometric lock, Keystore-backed cache, icon switching (Java)
-  src/             UI, gestures and motion, glass material, eye care, API client
-server-rust/       Server: HTTP API, generation, presets, providers, context assembly, memory jobs, vault
-  src/store/       SQLite store (single owner thread), schema, migrations, trash, export
-scripts/           Route validation, benchmarks, UI checks, model download
-hosting/           Generic Caddy template (private runtime state stays outside the repository)
-tests/             Node integration tests and fixtures (fictional data only)
-start-server.ps1   Windows launcher (backup, sandbox, environment)
+```text
+client/            React 19 + Vite + Tailwind web app, packaged for Android via Capacitor 8
+  android/         Native shell: Keystore cache, biometrics, adaptive Pierogi icons, Live Updates & keep-alive
+  src/             Plum Wine acrylic UI, Desktop 2-column shell, Sync 5.0 client, QR pairing, Trash, EN/PT-BR i18n
+server-rust/       Axum + SQLite backend: HTTP/SSE, presets, providers, 32k context engine, memory jobs, AES-256-GCM vault
+  src/store/       Single-owner SQLite thread, schema, migrations, bulk trash, sync tombstones, export
+launcher-rust/     Native Rust PC Server Manager (`ModularChat.exe`, `tao` + `wry` WebView2, EN / PT-BR / ZH-TW)
+installer-rust/    Native Rust Windows Installer (`ModularChat-5.0.0-Setup.exe`, RAII `%TEMP%` staging)
+docs/assets/       v5.0 icons, showcase banner, mobile/desktop screenshots, PC Manager screenshots & animations GIF
+scripts/           Windows/Android release builders, route validator, model downloader, Caddy/DuckDNS helpers, UI checks
+tests/             Node.js integration & regression test suite (fictional data only)
 ```
 
-## Security notes
+---
 
-- The vault is encrypted at rest; the plain database exists only in memory.
-- Every device must pair; tokens can be revoked in **Settings → Pairing**.
-- Provider API keys never leave the PC.
-- Conversation text is sent to the provider you choose for generation and to the local memory models.
+## Privacy, Encryption &amp; Security Guarantees
+
+- **Encrypted vault at rest**: SQLite databases are encrypted using **AES-256-GCM**; keys are sealed with **Windows DPAPI** on PC and **Android Keystore** on mobile. Plaintext DB data exists only in memory.
+- **No personal data in builds or installers**: `scripts/build-windows-release.ps1` and `installer-rust` enforce an allow/deny safety gate refusing `.env`, `providers.json`, `remote-llm.json`, vaults, keys, and backups.
+- **Paired devices &amp; isolated keys**: Provider API keys stay on the host where they were configured and never leave the PC during pairing. Devices authenticate with revocable bearer tokens; revoking a device invalidates its cached token immediately via `revocation_epoch`.
+- **Protected local fallback**: The built-in Android local loopback credential cannot be deleted through the UI or `DELETE /api/devices/:id`.
+- **Not end-to-end encrypted with external providers**: Vault/cache encryption protects data at rest and HTTPS protects remote transport, while conversation prompts are processed by the model provider you select.
+- **App interface languages vs. response language**: Switching the app UI between **English** and **Portuguese (Brazil)** (or the PC Manager between **EN / PT-BR / ZH-TW**) does not translate saved chats or alter model response-language rules.
+
+---
+
+## Automated Verification
+
+```powershell
+# Node.js full integration & regression suite (421 passed, 0 failed, 3 skipped)
+node --test tests/*.test.js
+
+# Rust server unit & contract suites
+cargo test --manifest-path server-rust/Cargo.toml --lib
+cargo test --manifest-path server-rust/Cargo.toml --test contracts --test sync_contracts --test persistence --test backend_boundaries --test m2_concurrency_and_safeguards --test regression_trash_individual_and_bulk --test regression_cast_lifecycle_and_role_lock --test regression_context_40k_and_ceiling_repair
+
+# Native Rust PC Server Manager & Windows Installer
+cargo test --manifest-path launcher-rust/Cargo.toml
+cargo test --manifest-path installer-rust/Cargo.toml
+
+# Android unit tests
+cd client\android && .\gradlew.bat :app:testDebugUnitTest
+```
+
+Verified v5.0.0 baseline:
+- **Node.js**: `421 passed, 0 failed, 3 skipped`
+- **Rust `server-rust --lib`**: `111 passed, 0 failed` (3 ignored) + all targeted integration suites green (`contracts` 49/49, `sync_contracts` 38/38, `persistence` 11/11, `m2_concurrency_and_safeguards` 22/22, `backend_boundaries` 5/5, `regression_trash_individual_and_bulk` 3/3, `regression_cast_lifecycle_and_role_lock` 4/4, `regression_context_40k_and_ceiling_repair` 2/2)
+- **Rust `launcher-rust`**: `21 passed, 0 failed` (including external `/api/pair/start` detection, UTF-8 BOM, ANSI stripping, Explorer path resolution &amp; `buildOutputDir` copy tests)
+- **Rust `installer-rust`**: `5 passed, 0 failed` + silent `%TEMP%` sandbox install & personal-data preservation check
+- **Android JUnit**: `6 passed, 0 failed`
 
 ---
 

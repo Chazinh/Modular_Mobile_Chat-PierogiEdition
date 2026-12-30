@@ -1,6 +1,6 @@
 import { tr, useLanguage, setLanguage } from '../i18n.js';
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Download, Upload, Database, KeyRound, Trash2, RotateCcw, Smartphone, Link2Off, Type, Eye, Sparkles, Languages } from 'lucide-react';
+import { Download, Upload, Database, Trash2, RotateCcw, Smartphone, Type, Eye, Sparkles, Languages } from 'lucide-react';
 import { PRESETS, applyEyeCare, loadEyeCare, saveEyeCare, colorsFor } from '../eyecare.js';
 import { api, config, isNative } from '../api.js';
 import { APP_ICONS, getSelectedAppIcon, applyAppIcon, initAppIcon } from '../app-icon.js';
@@ -9,7 +9,8 @@ import { Screen } from './Sheet.jsx';
 import ChoiceField from './ChoiceField.jsx';
 import ColorField from './ColorField.jsx';
 import { useConfirm } from './ConfirmProvider.jsx';
-import PairedDevices from './PairedDevices.jsx';
+import HostingPanel from './HostingPanel.jsx';
+import TrashPanel from './TrashPanel.jsx';
 
 const LocalHostSettings = lazy(() => import('./LocalHostSettings.jsx'));
 
@@ -17,10 +18,8 @@ const LocalHostSettings = lazy(() => import('./LocalHostSettings.jsx'));
 export default function GlobalSettings({ fontSize, onFontSize, onClose, onChanged, onResetServer }) {
   const language = useLanguage();
   const confirm = useConfirm();
-  const [code, setCode] = useState(null);
-  const [deviceError, setDeviceError] = useState('');
-  const [trash, setTrash] = useState(null); // null = loading (or failed: see trashError)
-  const [trashError, setTrashError] = useState('');
+  const [trashDays, setTrashDays] = useState(30);
+  const [trashVersion, setTrashVersion] = useState(0);
   const [eye, setEye] = useState(loadEyeCare);
   const [status, setStatus] = useState(null);
   const [msg, setMsg] = useState('');
@@ -47,20 +46,11 @@ export default function GlobalSettings({ fontSize, onFontSize, onClose, onChange
   }
 
   async function load() {
-    loadTrash();
+    setTrashVersion((v) => v + 1);
     api.status().then(setStatus).catch(() => setStatus(null));
   }
-  // A network/server error must NEVER look like an "empty trash": show the error and allow retrying.
-  async function loadTrash() {
-    try {
-      setTrash(await api.trash());
-      setTrashError('');
-    } catch (e) {
-      setTrashError(e.message || 'Não foi possível carregar a lixeira.');
-    }
-  }
   useEffect(() => {
-    load();
+    api.status().then(setStatus).catch(() => setStatus(null));
   }, []);
 
   function changeEye(patch) {
@@ -92,8 +82,6 @@ export default function GlobalSettings({ fontSize, onFontSize, onClose, onChange
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
 
-  const itemLabel = (t) => (t.type === 'conversation' ? tr('Conversa “{0}”{1}', [t.name, t.count ? tr(' · {0} mensagem(ns)', [t.count]) : '']) : t.type === 'interactions' ? tr('{0} mensagem(ns) apagada(s) em “{1}”', [t.count, t.name]) : tr('{0} resposta(s) apagada(s) em “{1}”', [t.count, t.name]));
-  const daysLeft = (t) => Math.max(0, Math.ceil(((trash?.days || 30) * 86_400_000 - (Date.now() - new Date(t.deletedAt).getTime())) / 86_400_000));
   const preview = colorsFor(eye);
 
   return (
@@ -110,7 +98,7 @@ export default function GlobalSettings({ fontSize, onFontSize, onClose, onChange
             <span>{tr("Tamanho da letra")}</span>
             <span className="font-mono text-accentPurpleLight">{fontSize}{tr("px")}</span>
           </div>
-          <input type="range" min="14" max="22" step="1" value={fontSize} onChange={(e) => onFontSize(Number(e.target.value))} className="w-full accent-[#7c3aed]" />
+          <input type="range" min="14" max="22" step="1" value={fontSize} onChange={(e) => onFontSize(Number(e.target.value))} className="w-full accent-accentPurple" />
           <p className="mc-read rounded-xl bg-composer p-3"><em className="mc-action">{tr('*Sobre a porta, as letras escuras parecem arder.*')}</em><br /><span className="mc-name">Dante:</span> Lasciate ogne speranza, voi ch’intrate.</p>
         </Section>
 
@@ -120,7 +108,7 @@ export default function GlobalSettings({ fontSize, onFontSize, onClose, onChange
               <span>{tr("Brilho das letras")}</span>
               <span className="font-mono text-accentPurpleLight">{eye.brightness}%</span>
             </span>
-            <input type="range" min="50" max="100" step="1" value={eye.brightness} onChange={(e) => changeEye({ brightness: Number(e.target.value) })} className="w-full accent-[#7c3aed]" aria-label={tr("Brilho das letras")} />
+            <input type="range" min="50" max="100" step="1" value={eye.brightness} onChange={(e) => changeEye({ brightness: Number(e.target.value) })} className="w-full accent-accentPurple" aria-label={tr("Brilho das letras")} />
           </label>
           <div>
             <p className="mb-1.5 text-sm">{tr("Cor das letras")}</p>
@@ -144,7 +132,7 @@ export default function GlobalSettings({ fontSize, onFontSize, onClose, onChange
               <span>{tr("Filtro de luz azul")}</span>
               <span className="font-mono text-accentPurpleLight">{eye.blue}%</span>
             </span>
-            <input type="range" min="0" max="60" step="1" value={eye.blue} onChange={(e) => changeEye({ blue: Number(e.target.value) })} className="w-full accent-[#7c3aed]" aria-label={tr("Filtro de luz azul")} />
+            <input type="range" min="0" max="60" step="1" value={eye.blue} onChange={(e) => changeEye({ blue: Number(e.target.value) })} className="w-full accent-accentPurple" aria-label={tr("Filtro de luz azul")} />
             <span className="mt-0.5 block text-xs text-textMuted">{tr("Esquenta as cores do app (fundos, letras e destaques), reduzindo o azul.")}</span>
           </label>
           <label className="block">
@@ -152,7 +140,7 @@ export default function GlobalSettings({ fontSize, onFontSize, onClose, onChange
               <span>{tr("Textura de papel")}</span>
               <span className="font-mono text-accentPurpleLight">{eye.paper}%</span>
             </span>
-            <input type="range" min="0" max="100" step="1" value={eye.paper} onChange={(e) => changeEye({ paper: Number(e.target.value) })} className="w-full accent-[#7c3aed]" aria-label={tr("Textura de papel")} />
+            <input type="range" min="0" max="100" step="1" value={eye.paper} onChange={(e) => changeEye({ paper: Number(e.target.value) })} className="w-full accent-accentPurple" aria-label={tr("Textura de papel")} />
             <span className="mt-0.5 block text-xs text-textMuted">{tr("Granulação sutil por cima da tela, que lembra a aspereza do papel e tira o brilho liso do vidro.")}</span>
           </label>
           <p className="mc-read rounded-xl bg-composer p-3" style={{ color: preview.text }}>
@@ -196,31 +184,8 @@ export default function GlobalSettings({ fontSize, onFontSize, onClose, onChange
           <button type="button" onClick={() => setLocalHostOpen(true)} className="rounded-full bg-composer px-4 py-2.5 text-sm">{tr('Configurar host Android')}</button>
         </Section>}
 
-        <Section title={tr("Pareamento e Conexão")} icon={<Smartphone size={16} />}>
-          {isNative() ? (
-            <>
-              <p className="text-sm text-textMuted">{tr("Servidor ativo: ")}{config.kind === 'local' ? tr('Aparelho Android (Local)') : tr('PC ({0})', [config.server || '—'])}</p>
-              <p className="text-sm text-textMuted">{tr('Rede local:')} {config.connection.local || tr('não configurada')}</p>
-              <p className="text-sm text-textMuted">{tr('Internet:')} {config.connection.remote || tr('não configurada')}</p>
-              <p className="text-xs text-textMuted">{tr('O app prefere a rede local e reavalia a conexão ao voltar ou quando a rede muda.')}</p>
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button onClick={onResetServer} className="flex items-center gap-2 rounded-full bg-composer px-4 py-2.5 text-sm font-medium"><Link2Off size={16} />{tr("Configurar endereço do PC e pareamento")}</button>
-                {config.embeddedReady && config.kind === 'pc' && (
-                  <button onClick={async () => { try { await api.switchToLocal(); onChanged?.(); } catch (e) { setDeviceError(e.message); } }} className="flex items-center gap-2 rounded-full bg-composer px-4 py-2 text-xs"><Smartphone size={14} />{tr("Alternar para host Android")}</button>
-                )}
-                {config.embeddedReady && config.kind === 'local' && (config.connection.local || config.connection.remote) && (
-                  <button onClick={async () => { try { await api.switchToPc(); onChanged?.(); } catch (e) { setDeviceError(e.message); } }} className="flex items-center gap-2 rounded-full bg-composer px-4 py-2 text-xs"><Smartphone size={14} />{tr("Alternar para PC")}</button>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <button onClick={() => run(async () => setCode(await api.startPairing()), tr("Código gerado (vale 15 min)."))} className="flex items-center gap-2 rounded-full bg-composer px-4 py-2.5 text-sm"><KeyRound size={16} />{tr(" Gerar código de pareamento")}</button>
-              {code && <p className="rounded-xl bg-composer p-3 text-center font-mono text-[28px] tracking-[0.3em]">{code.code}</p>}
-            </>
-          )}
-          {deviceError && <p role="alert" className="rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-300">{tr(deviceError)}</p>}
-          <PairedDevices />
+        <Section title={tr("Hospedagem e Pareamento")} icon={<Smartphone size={16} />}>
+          <HostingPanel onResetServer={onResetServer} onChanged={onChanged} />
           <p className="text-xs text-textMuted">{tr('As credenciais dos provedores ficam no host em que foram configuradas (PC ou aparelho). O pareamento não replica essas chaves.')}</p>
         </Section>
 
@@ -240,37 +205,13 @@ export default function GlobalSettings({ fontSize, onFontSize, onClose, onChange
           </div>
         </Section>
 
-        <Section title={tr("Lixeira ({0} dias)", [trash?.days || 30])} icon={<RotateCcw size={16} />}>
-          {trashError && (
-            <div role="alert" className="flex items-center justify-between gap-3 rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-300">
-              <span className="min-w-0 flex-1">{tr("Não foi possível carregar a lixeira (")}{trashError}{tr("). Seus itens continuam guardados no servidor de origem (PC ou aparelho).")}</span>
-              <button onClick={loadTrash} className="shrink-0 rounded-full bg-cardDark px-3 py-1.5 text-xs text-white">{tr("Tentar de novo")}</button>
-            </div>
-          )}
-          {!trash && !trashError && <p className="text-sm text-textMuted">{tr("Carregando…")}</p>}
-          {trash && trash.items.length === 0 && !trashError && <p className="text-sm text-textMuted">{tr("Vazia.")}</p>}
-          {trash?.items.map((t) => (
-            <div key={`${t.type}:${t.id || t.convId}:${t.batch || ''}`} className="space-y-2 rounded-xl bg-composer px-3 py-2.5 text-sm">
-              <div className="min-w-0">
-                <p className="break-words">{itemLabel(t)}</p>
-                {t.preview && <p className="mt-0.5 line-clamp-2 break-words text-[13px] italic text-textMuted">“{t.preview}”</p>}
-                <p className="mt-0.5 text-[11px] text-textMuted">{tr("apagado em ")}{new Date(t.deletedAt).toLocaleString()}{tr(" · restam ")}{daysLeft(t)}{tr(" dia(s)")}</p>
-              </div>
-              <div className="flex gap-2">
-                <button onClick={() => run(() => api.restoreTrash(t), tr("Restaurado."))} className="rounded-full bg-cardDark px-3 py-1.5 text-xs">{tr("Restaurar")}</button>
-                <button
-                  onClick={async () => await confirm(tr("Apagar DE VEZ? Esta ação não pode ser desfeita.")) && run(() => api.purgeTrash(t), tr("Apagado definitivamente."))}
-                  className="rounded-full bg-red-500/15 px-3 py-1.5 text-xs text-red-300"
-                >{tr("\n                  Apagar de vez\n                ")}</button>
-              </div>
-            </div>
-          ))}
-          {trash?.items.length > 0 && (
-            <button
-              onClick={async () => await confirm(tr("Esvaziar a lixeira? Tudo o que está nela será apagado de vez e não poderá ser restaurado.")) && run(api.purgeAllTrash, tr("Lixeira esvaziada."))}
-              className="rounded-full bg-red-500/15 px-4 py-2.5 text-sm text-red-300"
-            >{tr("\n              Esvaziar lixeira\n            ")}</button>
-          )}
+        <Section title={tr("Lixeira ({0} dias)", [trashDays])} icon={<RotateCcw size={16} />}>
+          <TrashPanel
+            key={trashVersion}
+            variant="section"
+            onChanged={onChanged}
+            onDaysChange={setTrashDays}
+          />
         </Section>
 
         <Section title={tr("Servidor ativo (PC ou aparelho)")} icon={<Database size={16} />}>

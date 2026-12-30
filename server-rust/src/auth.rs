@@ -12,6 +12,10 @@ use std::{
 use tokio::sync::Mutex;
 
 pub const PAIRING_TTL: Duration = Duration::from_secs(900);
+/// Matches `find_device`'s 5-minute `last_seen_at` renewal window so authenticated HTTP requests
+/// do not contend on the single SQLite worker thread during vault flushes or sync bursts.
+const AUTH_CACHE_TTL: Duration = Duration::from_secs(300);
+const AUTH_CACHE_MAX: usize = 512;
 
 pub(crate) fn valid_android_token(token: &str) -> bool {
     (32..=256).contains(&token.len())
@@ -77,18 +81,40 @@ struct PairState {
     wrong: u32,
     fails: HashMap<IpAddr, VecDeque<Instant>>,
 }
+#[derive(Default)]
+struct AuthCache {
+    epoch: u64,
+    entries: HashMap<String, (Value, Instant)>,
+}
 #[derive(Clone)]
 pub struct Auth {
     pub required: bool,
     store: Store,
     state: Arc<Mutex<PairState>>,
+    cache: Arc<std::sync::RwLock<AuthCache>>,
 }
 impl Auth {
     pub fn new(store: Store, required: bool) -> Self {
+        let initial_epoch = store.revocation_epoch();
         Self {
             store,
             required,
             state: Arc::default(),
+            cache: Arc::new(std::sync::RwLock::new(AuthCache {
+                epoch: initial_epoch,
+                entries: HashMap::new(),
+            })),
+        }
+    }
+    pub fn invalidate_cache(&self) {
+        if let Ok(mut guard) = self.cache.write() {
+            guard.entries.clear();
+            guard.epoch = self.store.revocation_epoch();
+        }
+    }
+    pub fn invalidate_device(&self, device_id: &str) {
+        if let Ok(mut guard) = self.cache.write() {
+            guard.entries.retain(|_, (device, _)| device["id"].as_str() != Some(device_id));
         }
     }
     pub async fn start(&self) -> Value {
@@ -116,9 +142,40 @@ impl Auth {
         if token.is_empty() || token.len() > 256 {
             return Ok(Value::Null);
         }
-        self.store
-            .call(Request::FindDevice(rules::hash(token)))
-            .await
+        let hash = rules::hash(token);
+        let epoch_before = self.store.revocation_epoch();
+        if let Ok(guard) = self.cache.read()
+            && guard.epoch == epoch_before
+            && let Some((device, cached_at)) = guard.entries.get(&hash)
+            && cached_at.elapsed() < AUTH_CACHE_TTL
+        {
+            return Ok(device.clone());
+        }
+        let device = self.store.call(Request::FindDevice(hash.clone())).await?;
+        let epoch_after = self.store.revocation_epoch();
+        if epoch_after == epoch_before
+            && let Ok(mut guard) = self.cache.write()
+        {
+            if guard.epoch != epoch_after {
+                guard.entries.clear();
+                guard.epoch = epoch_after;
+            }
+            if device.is_null() {
+                guard.entries.remove(&hash);
+            } else {
+                if guard.entries.len() >= AUTH_CACHE_MAX && !guard.entries.contains_key(&hash) {
+                    let now = Instant::now();
+                    guard
+                        .entries
+                        .retain(|_, (_, at)| now.saturating_duration_since(*at) < AUTH_CACHE_TTL);
+                    if guard.entries.len() >= AUTH_CACHE_MAX {
+                        guard.entries.clear();
+                    }
+                }
+                guard.entries.insert(hash, (device.clone(), Instant::now()));
+            }
+        }
+        Ok(device)
     }
     /// Register the app-local secret supplied by the native bridge, storing only its hash.
     /// The bridge must generate >=256 random bits, persist them in its own sandbox and never
@@ -348,5 +405,62 @@ mod tests {
         for bad in ["evil.com", "evil.com:3000", "localhost.evil.com", "127.0.0.1.nip.io", "[evil]:1"] {
             assert!(!host_allowed_in(bad, &allowed), "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn verify_caches_active_device_and_invalidates_immediately_on_device_revocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let auth = Auth::new(store.clone(), true);
+        let code1 = auth.start().await;
+        let paired1 = auth
+            .pair(&json!({"code": code1["code"], "deviceName": "Cache Phone"}), "192.168.1.44".parse().unwrap())
+            .await
+            .unwrap();
+        let token1 = paired1["token"].as_str().unwrap().to_owned();
+        let device1 = paired1["deviceId"].as_str().unwrap().to_owned();
+
+        let code2 = auth.start().await;
+        let paired2 = auth
+            .pair(&json!({"code": code2["code"], "deviceName": "Second Phone"}), "192.168.1.45".parse().unwrap())
+            .await
+            .unwrap();
+        let token2 = paired2["token"].as_str().unwrap().to_owned();
+        let device2 = paired2["deviceId"].as_str().unwrap().to_owned();
+
+        // Populates in-memory auth cache for both devices
+        assert_eq!(auth.verify(&token1).await.unwrap()["id"], device1);
+        assert_eq!(auth.verify(&token2).await.unwrap()["id"], device2);
+
+        // Prove second verify is served from in-memory cache without re-querying SQLite
+        let hash1 = rules::hash(&token1);
+        {
+            let mut guard = auth.cache.write().unwrap();
+            guard.entries.get_mut(&hash1).unwrap().0["name"] = json!("CachedSentinel");
+        }
+        assert_eq!(
+            auth.verify(&token1).await.unwrap()["name"],
+            "CachedSentinel",
+            "second verify must be served from in-memory cache"
+        );
+
+        // Explicit invalidate_device evicts only the targeted device
+        auth.invalidate_device(&device1);
+        {
+            let guard = auth.cache.read().unwrap();
+            assert!(!guard.entries.contains_key(&hash1));
+            assert!(guard.entries.contains_key(&rules::hash(&token2)));
+        }
+
+        // Re-populate cache for device1, then revoke directly via Store::call(Request::RevokeDevice)
+        // WITHOUT calling auth.invalidate_device: revocation_epoch must invalidate immediately.
+        assert_eq!(auth.verify(&token1).await.unwrap()["id"], device1);
+        store.call(Request::RevokeDevice(device1.clone())).await.unwrap();
+        assert!(
+            auth.verify(&token1).await.unwrap().is_null(),
+            "revoked device must be rejected immediately even when revoked directly through Store"
+        );
+        // Unrevoked device remains valid after epoch bump
+        assert_eq!(auth.verify(&token2).await.unwrap()["id"], device2);
     }
 }

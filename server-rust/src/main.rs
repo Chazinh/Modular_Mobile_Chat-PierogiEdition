@@ -148,11 +148,11 @@ async fn run() -> Result<()> {
     );
     if ag_status["available"] == true {
         println!(
-            "Antigravity CLI (Gemini Helium): {}",
+            "Antigravity CLI (Gemini Helium / Neon): {}",
             if ag_status["authenticated"] == true {
                 "autenticado (perfil isolado pronto)"
             } else {
-                "aguardando login Google (use start-server.ps1 -AntigravityLogin ou Modelo e esforço -> Gemini Helium)"
+                "aguardando login Google (use start-server.ps1 -AntigravityLogin)"
             }
         );
     }

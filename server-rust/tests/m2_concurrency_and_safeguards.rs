@@ -471,7 +471,7 @@ async fn queued_generation_cancellation_exits_immediately_without_leaking_permit
     // Stop queued g2 while g1 holds the semaphore permit -> must finish promptly (<< 35s stop deadline) without hitting upstream
     tokio::time::timeout(
         Duration::from_secs(5),
-        manager.stop(c2["id"].as_str().unwrap(), &g2.id),
+        manager.stop(c2["id"].as_str().unwrap(), &g2.id, None),
     )
     .await
     .unwrap()
@@ -1811,7 +1811,7 @@ async fn manager_stop_cancellation_wakeup_stress_multi_thread() {
 
             let stop_res = match tokio::time::timeout(
                 Duration::from_secs(1),
-                manager.stop(c_queued["id"].as_str().unwrap(), &g2.id),
+                manager.stop(c_queued["id"].as_str().unwrap(), &g2.id, None),
             )
             .await
             {
@@ -1859,7 +1859,7 @@ async fn manager_stop_cancellation_wakeup_stress_multi_thread() {
             }
             let stop_res = tokio::time::timeout(
                 Duration::from_secs(1),
-                manager.stop(c_fast["id"].as_str().unwrap(), &g_fast.id),
+                manager.stop(c_fast["id"].as_str().unwrap(), &g_fast.id, None),
             )
             .await
             .expect("fast-finishing Manager::stop must never lose wakeup");
@@ -2702,7 +2702,7 @@ async fn style_repair_cancellation_race_suppresses_spurious_repair_posts() {
             let manager = manager.clone();
             let conv = conv_a.clone();
             let gid = g0.id.clone();
-            async move { manager.stop(&conv, &gid).await }
+            async move { manager.stop(&conv, &gid, None).await }
         });
         tokio::time::sleep(Duration::from_millis(2)).await;
         drop(output_guard);
@@ -2794,7 +2794,7 @@ async fn style_repair_cancellation_race_suppresses_spurious_repair_posts() {
             let gid = g0.id.clone();
             async move {
                 barrier.wait().await;
-                manager.stop(&conv, &gid).await
+                manager.stop(&conv, &gid, None).await
             }
         });
 

@@ -230,20 +230,30 @@ impl Database {
             rel
         })
         .collect();
-        let threads = self
+        let all_open_threads: Vec<Value> = self
             .rows(
-                "SELECT * FROM threads WHERE conv_id=? ORDER BY created_at",
+                "SELECT * FROM threads WHERE conv_id=? ORDER BY created_at, rowid",
                 &[json!(c)],
             )?
-            .iter()
+            .into_iter()
             .filter(|t| {
                 (t["opened_interaction_id"].is_null()
                     || eligible.seq.contains_key(&s(t, "opened_interaction_id")))
                     && !eligible.seq.contains_key(&s(t, "resolved_interaction_id"))
             })
-            .take(12)
             .map(|t| json!({"id":t["id"],"text":t["text"]}))
             .collect();
+        let threads = if all_open_threads.len() <= 16 {
+            all_open_threads
+        } else {
+            // Preserve the 3 oldest overarching hooks + the 13 most recent active threads
+            // so early unresolved threads never crowd out middle/current plot hooks.
+            all_open_threads[..3]
+                .iter()
+                .chain(all_open_threads[all_open_threads.len() - 13..].iter())
+                .cloned()
+                .collect()
+        };
         Ok((relationships, threads))
     }
     pub(super) fn add_memory(&self, c: &str, p: &Value) -> Result<Value> {
@@ -643,18 +653,15 @@ impl Database {
                 self.exec("UPDATE memories SET importance=max(importance,?),last_confirmed_at=? WHERE id=?",&[json!(importance),json!(now()),json!(mid)])?;
             }
             if let Some(replaces) = f["replaces"].as_str().filter(|s| !s.is_empty())
-                && let Some(old) = existing.iter().find(|m| {
-                    m["id"] != mid
-                        && m["kind"] == kind
-                        && rules::key(&s(m, "subject")) == rules::key(subject.unwrap_or_default())
-                        && rules::fact_key(&s(m, "content")) == rules::fact_key(replaces)
-                })
+                && let Some(old_id) =
+                    find_superseded_memory(&existing, &mid, kind, subject, replaces)
             {
-                self.exec("INSERT OR IGNORE INTO memory_replacements(conv_id,old_id,new_id) VALUES(?,?,?)",&[json!(c),old["id"].clone(),json!(mid)])?;
+                self.exec("INSERT OR IGNORE INTO memory_replacements(conv_id,old_id,new_id) VALUES(?,?,?)",&[json!(c),json!(old_id),json!(mid)])?;
                 self.exec(
                     "UPDATE memories SET status='historical',superseded_by=? WHERE id=?",
-                    &[json!(mid), old["id"].clone()],
+                    &[json!(mid), json!(old_id)],
                 )?;
+                existing.retain(|m| s(m, "id") != old_id);
             }
             let knows = f["knowledge"].as_array().cloned().unwrap_or_default();
             let persona_key = rules::key(&s(&conv, "persona"));
@@ -1136,6 +1143,77 @@ fn strict_proximity_grounds_kinship(
     }
     grounded
 }
+/// Finds the memory superseded by a new fact's `replaces` clause.
+/// Tier 1: exact normalized content match (same kind and subject).
+/// Tier 2: high token-overlap fallback so small local extractors paraphrasing `replaces`
+/// still supersede stale facts instead of letting old initial state accumulate as `current`.
+fn find_superseded_memory(
+    existing: &[Value],
+    mid: &str,
+    kind: &str,
+    subject: Option<&str>,
+    replaces: &str,
+) -> Option<String> {
+    let subj_key = rules::key(subject.unwrap_or_default());
+    let rep_fact_key = rules::fact_key(replaces);
+    if let Some(exact) = existing.iter().find(|m| {
+        m["id"] != mid
+            && m["kind"] == kind
+            && rules::key(&s(m, "subject")) == subj_key
+            && rules::fact_key(&s(m, "content")) == rep_fact_key
+    }) {
+        return Some(s(exact, "id"));
+    }
+    if kind == "KINSHIP" {
+        return None;
+    }
+    let rep_tokens = rules::tokens(replaces);
+    if rep_tokens.len() < 3 {
+        return None;
+    }
+    let mut best: Option<(f64, String)> = None;
+    for m in existing {
+        let oid = s(m, "id");
+        if oid == mid || n(m, "pinned") != 0 || m["kind"] == "KINSHIP" {
+            continue;
+        }
+        let m_subj = rules::key(&s(m, "subject"));
+        let subject_ok = if !subj_key.is_empty() && !m_subj.is_empty() {
+            m_subj == subj_key
+        } else if !subj_key.is_empty() {
+            rules::key(&s(m, "content")).contains(&subj_key)
+        } else if !m_subj.is_empty() {
+            rules::key(replaces).contains(&m_subj)
+        } else {
+            true
+        };
+        if !subject_ok {
+            continue;
+        }
+        let m_tokens = rules::tokens(&s(m, "content"));
+        let shared = rep_tokens.intersection(&m_tokens).count();
+        if shared < 3 {
+            continue;
+        }
+        let union = rep_tokens.union(&m_tokens).count();
+        let jaccard = if union == 0 {
+            0.0
+        } else {
+            shared as f64 / union as f64
+        };
+        let overlap = rules::overlap(&rep_tokens, &m_tokens);
+        if jaccard < 0.45 && overlap < 0.72 {
+            continue;
+        }
+        let kind_bonus = if m["kind"] == kind { 0.1 } else { 0.0 };
+        let score = jaccard + 0.5 * overlap + kind_bonus;
+        if best.as_ref().is_none_or(|(b, _)| score > *b) {
+            best = Some((score, oid));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
 /// Field omitted by the model: null or empty text.
 fn blank(v: &Value) -> bool {
     v.is_null() || v.as_str().is_some_and(|t| t.trim().is_empty())

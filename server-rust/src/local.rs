@@ -133,7 +133,29 @@ impl ChatSession {
     }
 }
 fn env_path(name: &str, default: PathBuf) -> PathBuf {
-    std::env::var_os(name).map(PathBuf::from).unwrap_or(default)
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(default)
+}
+fn env_existing_path(name: &str, default: PathBuf) -> PathBuf {
+    match std::env::var_os(name).filter(|v| !v.is_empty()) {
+        Some(raw) => {
+            let path = PathBuf::from(raw);
+            if path.is_file() || !default.is_file() {
+                path
+            } else {
+                tracing::warn!(
+                    env = name,
+                    configured = %path.display(),
+                    fallback = %default.display(),
+                    "caminho configurado não existe; usando modelo detectado automaticamente"
+                );
+                default
+            }
+        }
+        None => default,
+    }
 }
 fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
@@ -512,11 +534,11 @@ impl LocalModels {
         );
         let default_home = base_profile.join("ModularChat-local");
         let home = env_path("MC_LOCAL_HOME", default_home);
-        let exe = env_path("LLAMA_SERVER", home.join("llama-cuda/llama-server.exe"));
+        let exe = env_existing_path("LLAMA_SERVER", home.join("llama-cuda/llama-server.exe"));
         // Memory model: prioritize 4B Qwen3.5 GGUFs that fit 100% inside 6 GB VRAM alongside a 16k KV cache
         // (Q6_K ~3.28 GiB / Q5_K_M ~2.93 GiB), falling back to Nemotron-3.5-Bolt-E4B or Qwen3.5-9B if installed.
         let models = home.join("models");
-        let chat_model = env_path(
+        let chat_model = env_existing_path(
             "LOCAL_CHAT_MODEL",
             [
                 "DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q6_K.gguf",
@@ -534,7 +556,7 @@ impl LocalModels {
                 models.join("DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q6_K.gguf")
             }),
         );
-        let embed_model = env_path(
+        let embed_model = env_existing_path(
             "LOCAL_EMBED_MODEL",
             home.join("models/embeddinggemma-300M-Q8_0.gguf"),
         );
@@ -898,7 +920,7 @@ impl LocalModels {
         } else {
             max_tokens
         };
-        let data=self.post(&self.chat,"/v1/chat/completions",json!({"model":"local","messages":messages,"temperature":temperature,"max_tokens":max_tokens,"stream":false,"chat_template_kwargs":{"enable_thinking":false},"response_format":{"type":"json_schema","json_schema":{"name":"saida","strict":true,"schema":schema}}}),self.chat_timeout).await?;
+        let data=self.post(&self.chat,"/v1/chat/completions",json!({"model":"local","messages":messages,"temperature":temperature,"repeat_penalty":1.06,"presence_penalty":0.2,"max_tokens":max_tokens,"stream":false,"chat_template_kwargs":{"enable_thinking":false},"response_format":{"type":"json_schema","json_schema":{"name":"saida","strict":true,"schema":schema}}}),self.chat_timeout).await?;
         if data["choices"][0]["finish_reason"] == "length" {
             return Err(Error::new(
                 502,
@@ -1201,6 +1223,47 @@ mod lifecycle_tests {
                 .unwrap()
                 .success()
         );
+    }
+
+    #[tokio::test]
+    async fn chat_json_includes_repetition_guards() {
+        use axum::{Json, Router, routing::post};
+        let captured = Arc::new(std::sync::Mutex::new(Value::Null));
+        let sink = captured.clone();
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let sink = sink.clone();
+                async move {
+                    *sink.lock().unwrap() = body;
+                    Json(json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"ok\":true}"}}]}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let local = LocalModels {
+            chat: Arc::new(process(0, PathBuf::new())),
+            embed: Arc::new(process(0, PathBuf::new())),
+            mock: Some(url),
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            chat_timeout: Duration::from_secs(2),
+            mobile: None,
+            embed_digest: Arc::default(),
+            cached_fp: Arc::default(),
+        };
+        let schema = json!({"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]});
+        let out = local
+            .chat_json(vec![json!({"role":"user","content":"teste"})], schema, 256, 0.1)
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(out, json!({"ok": true}));
+        let body = captured.lock().unwrap().clone();
+        assert_eq!(body["repeat_penalty"], json!(1.06));
+        assert_eq!(body["presence_penalty"], json!(0.2));
+        assert_eq!(body["chat_template_kwargs"]["enable_thinking"], json!(false));
     }
 }
 

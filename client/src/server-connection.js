@@ -3,6 +3,7 @@ import { privateGet } from './private-storage.js';
 import { localHost } from './local-host.js';
 import { mobileSync } from './mobile-sync.js';
 import { waitForOperation } from './connection-lifetime.js';
+import { mergePcHealthMeta } from './hosting-pairing.js';
 
 import { normalizeServer, normalizePcServer } from './server-address.js';
 export { normalizeServer, normalizePcServer, isLocalAddress } from './server-address.js';
@@ -27,15 +28,35 @@ export async function testPcConnection(value, { httpsOnly = false, signal, fetch
 }
 
 // Dependencies are explicit so network changes and concurrent probes can be verified in isolation.
+const PC_HEARTBEAT_MS = 25000;
+const PC_SYNC_INTERVAL_MS = 60000;
+const PC_IDLE_SYNC_INTERVAL_MS = 300000;
+const PC_ACTIVE_TIMEOUT_MS = 3500;
+const PC_MAX_MISSES = 3;
+
 export function createServerConnection({ storage, native, token, fetch: probe, now = Date.now, onChange = () => {},
-  onStatus: notifyStatus = () => {}, embedded = null, sync = null, mode = 'legacy', timers = globalThis }) {
+  onStatus: notifyStatus = () => {}, onHealth = null, embedded = null, sync = null, mode = 'legacy', timers = globalThis }) {
   let health = null;
   const onStatus = detail => { health = detail; notifyStatus(detail); };
-  let active = null, validUntil = 0, syncedUntil = 0, syncRetryAt = 0, epoch = 0, pending = null, boundary = null, stopWatching = null;
-  let preferredKind = 'auto', pcMisses = 0;
+  let active = null, validUntil = 0, syncedUntil = 0, idleSyncedUntil = 0, syncDirty = false, syncRetryAt = 0, epoch = 0, pending = null, boundary = null, stopWatching = null;
+  let preferredKind = 'auto', pcMisses = 0, lastSessionSig = '';
   const leases = new Map();
   const capturedEpochs = new WeakMap();
   const local = () => mode === 'auto' && native() ? embedded?.target() : null;
+  function hasGenerationLease() {
+    for (const entry of leases.values()) if (entry?.generation) return true;
+    return false;
+  }
+  function pushSessionState() {
+    if (!native() || typeof embedded?.syncSessionState !== 'function') return;
+    const currentKind = active?.kind === 'pc' ? 'pc' : 'local';
+    const currentServer = currentKind === 'pc' ? (active?.server || '') : '';
+    const generating = hasGenerationLease();
+    const sig = `${currentKind}|${currentServer}|${generating}`;
+    if (sig === lastSessionSig) return;
+    lastSessionSig = sig;
+    void Promise.resolve(embedded.syncSessionState({ kind: currentKind, server: currentServer, generating })).catch(() => {});
+  }
   const error = (code, message) => Object.assign(Error(message), { code });
   const captured = target => {
     if (!target) throw error('ORIGIN_UNAVAILABLE', 'O servidor de origem não está disponível.');
@@ -54,10 +75,17 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
     return { local: read('mc.server').replace(/\/+$/, ''), remote: '' };
   }
   function invalidate() {
-    validUntil = 0; syncedUntil = 0; syncRetryAt = 0; epoch++;
+    validUntil = 0; syncedUntil = 0; idleSyncedUntil = 0; syncRetryAt = 0; epoch++;
     const previous = pending;
     pending = null;
     previous?.controller.abort(error('STALE_CONNECTION', 'A conexão mudou. Tente novamente.'));
+  }
+  // Gentle invalidation: forces the next health check without bumping epoch or aborting in-flight writes.
+  function softInvalidate() {
+    validUntil = 0;
+  }
+  function markSyncDirty() {
+    syncDirty = true;
   }
   function configure({ local: newLocal = '', remote: newRemote = '' } = {}) {
     const normalize = native() ? normalizePcServer : normalizeServer;
@@ -68,11 +96,13 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
     try { storage.removeItem('mc.server'); } catch { /* The new record takes precedence. */ }
     if (!leases.size) active = local();
     pcMisses = 0;
+    pushSessionState();
     invalidate();
     return () => {
       if (previous.record) storage.setItem('mc.connection', previous.record); else storage.removeItem('mc.connection');
       if (previous.legacy) storage.setItem('mc.server', previous.legacy); else storage.removeItem('mc.server');
       active = previous.active;
+      pushSessionState();
       invalidate();
     };
   }
@@ -88,8 +118,8 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
   }
   async function available(server, key, signal, timeoutMs) {
     const timeout = new AbortController();
-    // 400ms caused constant false LAN disconnects on Android Wi-Fi power-save/wake even in the same room.
-    const deadline = timeoutMs || (local() ? (active?.kind === 'pc' ? 2500 : 1200) : 2500);
+    // Tolerate Android Wi-Fi power-save / brief PC disk fsync spikes on an already-active PC session.
+    const deadline = timeoutMs || (local() ? (active?.kind === 'pc' ? PC_ACTIVE_TIMEOUT_MS : 1200) : PC_ACTIVE_TIMEOUT_MS);
     const timer = timers.setTimeout(() => timeout.abort(), deadline);
     try {
       const combined = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
@@ -102,7 +132,11 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       const data = await waitForOperation(response.json(), { signal: combined });
       // Revocation is an authentication event, not a reason to switch computers.
       if (mode === 'legacy' && response.status === 401 && data.code === 'UNPAIRED') return true;
-      return response.ok && data.ok === true && data.name === 'modularchat' && data.encrypted === true;
+      const valid = response.ok && data.ok === true && data.name === 'modularchat' && data.encrypted === true;
+      if (valid && onHealth) {
+        try { onHealth(server, data); } catch { /* metadata hook never blocks connection */ }
+      }
+      return valid;
     } catch (failure) { if (signal?.aborted) throw signal.reason || failure; return false; }
     finally { timers.clearTimeout(timer); }
   }
@@ -114,7 +148,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       if (--job.consumers === 0 && !job.settled) job.controller.abort(error('STALE_CONNECTION', 'A seleção foi cancelada.'));
     }
   }
-  async function resolveTarget(signal, { fresh = false, requiredKind, resolveConflict = false, resolveStrategy = 'prefer-pc' } = {}) {
+  async function resolveTarget(signal, { fresh = false, requiredKind, resolveConflict = false, resolveStrategy = 'prefer-pc', skipPeriodicSync = false } = {}) {
     signal?.throwIfAborted();
     if (!native()) return captured({ server: current() ? normalizeServer(current(), mode === 'auto') : '', kind: 'browser' });
     if (pending?.epoch === epoch && !pending.controller.signal.aborted) {
@@ -174,7 +208,11 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
         selected = null;
       }
       if (!requiredKind && !wasPc && host && selected && now() < syncRetryAt) selected = null;
-      if (host && selected && (requiredKind || now() >= syncRetryAt) && (active?.server !== selected.server || active?.kind !== 'pc' || now() >= syncedUntil)) {
+      const switchingToPc = active?.server !== selected?.server || active?.kind !== 'pc';
+      const periodicSyncDue = !skipPeriodicSync && (syncDirty ? now() >= syncedUntil : now() >= idleSyncedUntil);
+      const shouldSync = host && selected && (requiredKind || now() >= syncRetryAt)
+        && (switchingToPc || periodicSyncDue);
+      if (shouldSync) {
         boundary = controller;
         try {
           if (!sync) throw error('SYNC_REQUIRED', 'A sincronização precisa ser concluída antes de usar o PC.');
@@ -186,13 +224,16 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
             resolveConflict, resolveStrategy });
           check();
           if (syncResult?.converged !== true) throw error('INCOMPLETE_SYNC', 'Os cofres ainda não convergiram.');
-          syncedUntil = now() + 10000;
+          syncedUntil = now() + PC_SYNC_INTERVAL_MS;
+          idleSyncedUntil = now() + PC_IDLE_SYNC_INTERVAL_MS;
+          syncDirty = false;
           syncRetryAt = 0;
         } catch (failure) {
           check();
           syncResult = undefined;
           onStatus({ code: failure.code || 'SYNC_FAILED', message: failure.message, kind: wasPc ? 'pc' : 'local', data: failure.data });
           syncRetryAt = now() + 10000;
+          if (wasPc) syncDirty = true;
           if (requiredKind === 'pc') {
             if (active?.kind !== 'pc') await activate();
             throw failure;
@@ -205,7 +246,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       check();
       if (!selected && !requiredKind && active?.kind === 'pc' && !pcReachable) {
         // Require consecutive probe failures before dropping an active PC session to local host.
-        if (++pcMisses < 2) {
+        if (++pcMisses < PC_MAX_MISSES) {
           selected = active;
         }
       }
@@ -229,7 +270,8 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
       active = selected;
       if (selected.kind !== 'pc') pcMisses = 0;
       write('mc.active_kind', selected.kind);
-      validUntil = now() + (pcMisses > 0 ? 3000 : host ? 10000 : 30000);
+      pushSessionState();
+      validUntil = now() + (pcMisses > 0 ? 3000 : host ? (selected.kind === 'pc' ? PC_HEARTBEAT_MS : 10000) : 30000);
       if (requiredKind) preferredKind = requiredKind === 'local' ? 'local' : 'auto';
       if (changed || requiredKind) onChange(selected.server, { kind: selected.kind, sync: syncResult });
       if (syncResult) onStatus({ code: 'SYNCED', kind: selected.kind, skippedVectors: syncResult.skippedVectors,
@@ -260,49 +302,127 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
         target = captured({ server, kind: fixed.kind });
       }
     } else {
-      target = await resolveTarget(signal, { fresh: write });
+      // Reuse an already-validated active PC target for writes instead of blocking every menu save
+      // behind a fresh health probe + full vault sync. Promotions from local -> PC still probe fresh.
+      const reuseActivePc = active?.kind === 'pc';
+      target = await resolveTarget(signal, { fresh: write && !reuseActivePc, skipPeriodicSync: write && reuseActivePc });
       if (capturedEpochs.get(target) !== epoch) throw error('STALE_CONNECTION', 'A conexão mudou. Tente novamente.');
     }
     signal?.throwIfAborted();
     const id = {};
-    if (write || generation) leases.set(id, target);
+    if (write || generation) {
+      leases.set(id, { ...target, generation: !!generation });
+      if (target.kind === 'pc') syncDirty = true;
+      if (generation) pushSessionState();
+    }
     if (write && (origin || pc !== undefined) && target.kind === 'pc') {
       try {
         const control = new AbortController();
         if (!await available(target.server, target.token, signal || control.signal, 3000)) throw error('ORIGIN_UNAVAILABLE', 'Sem conexão com o PC de origem. O envio não foi repetido.');
         if (capturedEpochs.get(target) !== epoch) throw error('STALE_CONNECTION', 'A conexão mudou. Tente novamente.');
-      } catch (failure) { leases.delete(id); throw failure; }
+      } catch (failure) { leases.delete(id); if (generation) pushSessionState(); throw failure; }
     }
     let released = false;
     return Object.freeze({ ...target, release() {
       if (released) return;
       released = true;
       leases.delete(id);
+      if (generation) pushSessionState();
     } });
   }
   const resolve = async signal => (await resolveTarget(signal)).server;
   function start({ window: win, document: doc, navigator: nav } = {}) {
     stopWatching?.();
     if (!native()) return () => {};
-    let timer = null, stopped = false, watchEpoch = 0;
+    let timer = null, stopped = false, watchEpoch = 0, hiddenAt = 0, lastResumeAt = -1, checkBgOnTick = false;
     const foreground = () => !doc || doc.visibilityState !== 'hidden';
+    const nextDelay = () => (active?.kind === 'pc' ? (pcMisses > 0 ? 3000 : PC_HEARTBEAT_MS) : 10000);
     const tick = async () => {
       const cycle = watchEpoch;
       timer = null;
       if (stopped || !foreground()) return;
-      try { if (!leases.size) await resolveTarget(undefined, { fresh: true }); }
+      const shouldCheckBg = checkBgOnTick;
+      checkBgOnTick = false;
+      let skipSyncOnProbe = false;
+      try {
+        if (shouldCheckBg && active?.kind === 'pc' && typeof embedded?.backgroundState === 'function') {
+          const bg = await Promise.resolve(embedded.backgroundState()).catch(() => null);
+          if (stopped || !foreground() || cycle !== watchEpoch) return;
+          if (bg?.pcAlive === true) {
+            // Native Foreground Service heartbeat kept the PC link alive while backgrounded:
+            // verify /api/health without blocking return on standby + full vault sync.
+            syncedUntil = Math.max(syncedUntil, now() + 5000);
+            idleSyncedUntil = Math.max(idleSyncedUntil, now() + 5000);
+            skipSyncOnProbe = true;
+          } else if (bg && bg.pcAlive === false && bg.backgroundDurationMs > 30000) {
+            syncedUntil = 0;
+            idleSyncedUntil = 0;
+            syncDirty = true;
+            embedded?.invalidateLifecycle?.();
+          }
+        }
+        if (!leases.size) await resolveTarget(undefined, { fresh: true, skipPeriodicSync: skipSyncOnProbe });
+      }
       catch (failure) { if (!stopped && failure.code !== 'STALE_CONNECTION') onStatus({ code: failure.code || 'CONNECTION_FAILED', message: failure.message, kind: kind(), selectionFailed: true }); }
-      finally { if (!stopped && foreground() && cycle === watchEpoch) timer = timers.setTimeout(tick, 10000); }
+      finally { if (!stopped && foreground() && cycle === watchEpoch) timer = timers.setTimeout(tick, nextDelay()); }
     };
-    const changed = () => {
-      watchEpoch++;
-      embedded?.invalidateLifecycle?.();
-      invalidate();
+    const changed = (event) => {
+      const isOffline = event?.type === 'offline';
+      const isResumeEvent = event?.type === 'visibilitychange' || event?.type === 'mc:resume';
+      const activePcPreservable = !isOffline && active?.kind === 'pc' && nav?.onLine !== false;
       if (doc && doc.visibilityState === 'hidden') {
+        hiddenAt = now();
+        lastResumeAt = -1;
         timers.clearTimeout(timer);
         timer = null;
+        pushSessionState();
         return;
       }
+      if (isResumeEvent) {
+        if (stopped || !foreground()) return;
+        const currentNow = now();
+        // Coalesce back-to-back visibilitychange + Capacitor mc:resume events so the second
+        // signal never aborts the first probe with STALE_CONNECTION.
+        if (lastResumeAt >= 0 && currentNow - lastResumeAt < 500 && (timer !== null || pending !== null)) return;
+        lastResumeAt = currentNow;
+        const hiddenDuration = hiddenAt > 0 ? Math.max(0, currentNow - hiddenAt) : 0;
+        hiddenAt = 0;
+        const hasNativeBg = typeof embedded?.backgroundState === 'function';
+        if (activePcPreservable && (hiddenDuration <= 30000 || hasNativeBg)) {
+          validUntil = Math.max(validUntil, currentNow + 5000);
+          syncedUntil = Math.max(syncedUntil, currentNow + 5000);
+          idleSyncedUntil = Math.max(idleSyncedUntil, currentNow + 5000);
+          checkBgOnTick = hasNativeBg;
+          if (!pending) {
+            timers.clearTimeout(timer);
+            timer = timers.setTimeout(tick, leases.size ? 500 : 0);
+          }
+          return;
+        }
+        if (active?.kind === 'local' && hiddenDuration <= 30000) {
+          validUntil = Math.max(validUntil, currentNow + 5000);
+          if (!pending) {
+            timers.clearTimeout(timer);
+            timer = timers.setTimeout(tick, 0);
+          }
+          return;
+        }
+      }
+      if (activePcPreservable && (leases.size > 0 || isResumeEvent || event?.type === 'online')) {
+        // Gentle re-probe without aborting in-flight menu saves or chats on Android resume/focus jitter.
+        embedded?.invalidateLifecycle?.();
+        softInvalidate();
+        if (!pending) {
+          timers.clearTimeout(timer);
+          timer = timers.setTimeout(tick, leases.size ? 500 : 0);
+        }
+        return;
+      }
+      watchEpoch++;
+      hiddenAt = 0;
+      checkBgOnTick = false;
+      embedded?.invalidateLifecycle?.();
+      invalidate();
       timers.clearTimeout(timer);
       timer = null;
       if (foreground() && !stopped) timer = timers.setTimeout(tick, 0);
@@ -365,7 +485,7 @@ export function createServerConnection({ storage, native, token, fetch: probe, n
     if (remote && remote !== lan && await available(remote, pcToken, signal, 2500)) return true;
     return false;
   }
-  return { configured, configure, current, kind, snapshot, health: () => health, hasLocal, hasServer, resolve, resolveTarget, acquireTarget, invalidate, start, switchToLocal, switchToPc, probePc };
+  return { configured, configure, current, kind, snapshot, health: () => health, hasLocal, hasServer, resolve, resolveTarget, acquireTarget, invalidate, softInvalidate, markSyncDirty, start, switchToLocal, switchToPc, probePc };
 }
 
 const native = () => !!(typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.());
@@ -378,6 +498,7 @@ const connection = createServerConnection({
   native, mode: 'auto', embedded: localHost, sync: options => mobileSync.synchronize(options),
   token: () => privateGet('mc.token'), fetch: (...args) => fetch(...args),
   onChange: (server, detail) => window.dispatchEvent(new CustomEvent('mc:connection-change', { detail: { server, ...detail } })),
+  onHealth: (server, data) => { mergePcHealthMeta(server, data); },
   onStatus: detail => {
     window.dispatchEvent(new CustomEvent('mc:connection-health', { detail }));
     if (detail?.code === 'PC_CONNECTION_LOST') {
@@ -399,9 +520,11 @@ export const connectionHealth = () => connection.health();
 export const hasEmbeddedServer = () => connection.hasLocal();
 export const startConnection = () => connection.start({ window, document, navigator });
 export const invalidateConnection = () => connection.invalidate();
+export const notifyPcActivity = () => connection.markSyncDirty();
 export const connectionFailed = target => {
   if (native() && (!target || target.server === connection.current())) {
-    connection.invalidate();
+    if (connection.kind() === 'pc') connection.softInvalidate();
+    else connection.invalidate();
   }
 };
 export const switchToLocal = (signal, options) => connection.switchToLocal(signal, options);

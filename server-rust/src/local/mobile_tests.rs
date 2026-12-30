@@ -599,3 +599,40 @@ async fn regression_nemotron_35_bolt_pin_and_diagnostic() {
     assert_eq!(diagnostic["backend"], "local");
     assert_eq!(diagnostic["effectiveRoute"], "mobile-local");
 }
+
+#[tokio::test]
+async fn standby_parks_worker_with_zero_timer_wakeups_until_reactivated() {
+    use std::sync::atomic::Ordering;
+
+    let dir = tempfile::tempdir().unwrap();
+    let local = mobile_fixture(dir.path(), Duration::from_secs(10)).await;
+    let mobile = local.mobile.as_ref().unwrap().clone();
+
+    local.activate().await.unwrap();
+    assert_eq!(local.embed_text("história", true).await.unwrap(), vec![0.6, 0.8]);
+    assert!(local.embed.child.lock().await.is_some());
+
+    local.standby().await.unwrap();
+    unloaded(&local.embed).await;
+    // Allow the worker loop to finish setting standby_drained and park on Notify.
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let parked_ticks = mobile.wake_ticks.load(Ordering::Relaxed);
+
+    // With interval=10ms, an unparked loop would wake ~10 times in 120ms.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(
+        mobile.wake_ticks.load(Ordering::Relaxed),
+        parked_ticks,
+        "standby drained worker must sleep on Notify with zero periodic wakeups"
+    );
+
+    // Reactivating must wake the parked worker immediately.
+    local.activate().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        mobile.wake_ticks.load(Ordering::Relaxed) > parked_ticks,
+        "activate() must unpark the standby worker"
+    );
+
+    local.stop().await.unwrap();
+}

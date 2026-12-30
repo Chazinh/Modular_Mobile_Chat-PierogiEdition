@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronRight, ChevronLeft, Trash2, MessageSquarePlus, Upload, Download, Check, Users,
-  SlidersHorizontal, Smartphone, Type, Eye, Sparkles, Languages, RotateCcw, Database, Link2Off, KeyRound
+  SlidersHorizontal, Smartphone, Type, Eye, Sparkles, Languages, RotateCcw, Database, X
 } from 'lucide-react';
 import { useConfirm } from './ConfirmProvider.jsx';
 import { tr, useLanguage, setLanguage, currentLanguage } from '../i18n.js';
@@ -15,8 +15,10 @@ import StyleForm from './StyleForm.jsx';
 import ChoiceField from './ChoiceField.jsx';
 import ColorField from './ColorField.jsx';
 import PersonaManager from './PersonaManager.jsx';
-import PairedDevices from './PairedDevices.jsx';
-import { StairList, Row, SubPage, Switch } from './SettingsDrawer.jsx';
+import HostingPanel from './HostingPanel.jsx';
+import TrashPanel from './TrashPanel.jsx';
+import { loadPcHostMeta } from '../hosting-pairing.js';
+import { StairList, GroupRow, Row, SubPage, Switch } from './SettingsDrawer.jsx';
 import '../drawer.css';
 
 const LocalHostSettings = lazy(() => import('./LocalHostSettings.jsx'));
@@ -32,9 +34,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
   const [iconMsg, setIconMsg] = useState('');
   const [personasOpen, setPersonasOpen] = useState(false);
   const [localHostOpen, setLocalHostOpen] = useState(false);
-  const [code, setCode] = useState(null);
-  const [trash, setTrash] = useState(null);
-  const [trashError, setTrashError] = useState('');
+  const [trashDays, setTrashDays] = useState(30);
   const [msg, setMsg] = useState('');
   const fileRef = useRef(null);
 
@@ -63,6 +63,9 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
       motionRef.current = null;
     };
   }, []);
+  useLayoutEffect(() => {
+    motionRef.current?.stagger?.release();
+  }, [page]);
 
   const close = () => (motionRef.current ? motionRef.current.close() : onClose());
   usePanelDrag(rootRef, motionRef, { axis: 'x', enabled: !personasOpen && !localHostOpen });
@@ -100,15 +103,6 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
     }
   }
 
-  async function loadTrash() {
-    try {
-      setTrash(await api.trash());
-      setTrashError('');
-    } catch (e) {
-      setTrashError(e.message || 'Não foi possível carregar a lixeira.');
-    }
-  }
-
   async function runAction(fn, ok) {
     setMsg('');
     try {
@@ -140,99 +134,112 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
         {page === null && (
           <div className="mc-drawer-main-scroller min-h-0 flex-1 overflow-y-auto">
             <StairList className="min-h-full">
-              {/* Botão Novo Chat com animação idêntica ao menu lateral do chat */}
-              <button
-                onClick={handleCreate}
-                className="mc-new-chat-button mc-bubble mc-glass-accent mx-[10px] mt-1 flex items-center justify-center gap-2 overflow-hidden rounded-full py-[18px] font-semibold"
-              >
-                <MessageSquarePlus size={20} />{tr(" Novo Chat")}
-              </button>
+              {/* Bloco 1: Cabeçalho compacto + Novo Chat */}
+              <div className="mb-2 flex items-center gap-2">
+                <button
+                  onClick={handleCreate}
+                  className="mc-bubble mc-glass-accent flex h-[46px] flex-1 items-center justify-center gap-2 overflow-hidden rounded-full text-[14.5px] font-semibold"
+                >
+                  <MessageSquarePlus size={18} />{tr(" Novo Chat")}
+                </button>
+                <button
+                  type="button"
+                  onClick={close}
+                  aria-label={tr("Fechar")}
+                  className="mc-bubble flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full text-textMuted hover:text-white"
+                >
+                  <X size={18} />
+                </button>
+              </div>
 
-              <Row
-                lead={<SlidersHorizontal size={20} />}
-                label={tr("Estilo e limites (global)")}
-                value={gs ? tr('{0}% falas · {1} car.', [gs.dialoguePct, Number(gs.botChars).toLocaleString(currentLanguage())]) : '—'}
-                onClick={() => setPage('style')}
-              />
-
-              <Row
-                lead={<Type size={20} />}
-                label={tr("Leitura")}
-                value={`${fontSize}px`}
-                onClick={() => setPage('reading')}
-              />
-
-              <Row
-                lead={<Eye size={20} />}
-                label={tr("Proteção ocular")}
-                value={eye.preset === 'custom' ? tr('personalizada') : tr(PRESETS[eye.preset]?.label || 'neutro')}
-                onClick={() => setPage('eye')}
-              />
-
-              <Row
-                lead={<Languages size={20} />}
-                label={tr("Idioma")}
-                value={language === 'pt-BR' ? 'Português' : 'English'}
-                onClick={() => setPage('lang')}
-              />
-
-              <Row
-                lead={<Sparkles size={20} />}
-                label={tr("Ícone do aplicativo")}
-                value={APP_ICONS.find(i => i.id === appIcon)?.name || 'Pierogi'}
-                onClick={() => setPage('icon')}
-              />
-
-              <Row
-                lead={<Users size={20} />}
-                label={tr("Perfis de persona")}
-                value={tr("gerenciar")}
-                onClick={() => setPersonasOpen(true)}
-              />
-
-              <Row
-                lead={<Smartphone size={20} />}
-                label={tr("Pareamento / Conectar PC")}
-                value={config.kind === 'local' ? tr('Host local') : config.server ? tr('Conectado') : tr('Configurar')}
-                onClick={() => setPage('pairing')}
-              />
-
-              {isNative() && config.embeddedReady && (
-                <Row
-                  lead={<Smartphone size={20} />}
-                  label={tr("Host Android")}
-                  value={tr("provedores e memória")}
-                  onClick={() => setLocalHostOpen(true)}
+              {/* Bloco 2: Estilo e Leitura */}
+              <div className="mc-bubble mc-drawer-group">
+                <GroupRow
+                  lead={<SlidersHorizontal size={16} />}
+                  label={tr("Estilo e limites (global)")}
+                  value={gs ? tr('{0}% falas · {1} car.', [gs.dialoguePct, Number(gs.botChars).toLocaleString(currentLanguage())]) : '—'}
+                  onClick={() => setPage('style')}
                 />
-              )}
-
-              {(isNative() || config.embeddedReady || config.kind === 'local' || import.meta.env.DEV) && (
-                <Row
-                  lead={<Download size={20} />}
-                  label={tr("Modelos de IA")}
-                  value={tr("opcional · Hugging Face")}
-                  onClick={() => setPage('models')}
+                <GroupRow
+                  lead={<Type size={16} />}
+                  label={tr("Leitura")}
+                  value={`${fontSize}px`}
+                  onClick={() => setPage('reading')}
                 />
-              )}
+                <GroupRow
+                  lead={<Eye size={16} />}
+                  label={tr("Proteção ocular")}
+                  value={eye.preset === 'custom' ? tr('personalizada') : tr(PRESETS[eye.preset]?.label || 'neutro')}
+                  onClick={() => setPage('eye')}
+                />
+                <GroupRow
+                  lead={<Languages size={16} />}
+                  label={tr("Idioma")}
+                  value={language === 'pt-BR' ? 'Português' : 'English'}
+                  onClick={() => setPage('lang')}
+                />
+                <GroupRow
+                  lead={<Sparkles size={16} />}
+                  label={tr("Ícone do aplicativo")}
+                  value={APP_ICONS.find(i => i.id === appIcon)?.name || 'Pierogi'}
+                  onClick={() => setPage('icon')}
+                />
+              </div>
 
-              <Row
-                lead={<Database size={20} />}
-                label={tr("Backup e exportação")}
-                value={tr("salvar ou importar")}
-                onClick={() => setPage('backup')}
-              />
+              {/* Bloco 3: Perfis e Modelos */}
+              <div className="mc-bubble mc-drawer-group">
+                <GroupRow
+                  lead={<Users size={16} />}
+                  label={tr("Perfis de persona")}
+                  value={tr("gerenciar")}
+                  onClick={() => setPersonasOpen(true)}
+                />
+                {(isNative() || config.embeddedReady || config.kind === 'local' || import.meta.env.DEV) && (
+                  <GroupRow
+                    lead={<Download size={16} />}
+                    label={tr("Modelos de IA")}
+                    value={tr("opcional · Hugging Face")}
+                    onClick={() => setPage('models')}
+                  />
+                )}
+              </div>
 
-              <Row
-                lead={<RotateCcw size={20} />}
-                label={tr("Lixeira")}
-                value={tr("recuperar conversas")}
-                onClick={() => {
-                  loadTrash();
-                  setPage('trash');
-                }}
-              />
+              {/* Bloco 4: Conexão e Host */}
+              <div className="mc-bubble mc-drawer-group">
+                <GroupRow
+                  lead={<Smartphone size={16} />}
+                  label={tr("Hospedagem e Pareamento")}
+                  value={config.kind === 'pc'
+                    ? (loadPcHostMeta()?.name || tr('Conectado ao PC'))
+                    : (config.connection.local || config.connection.remote ? tr('Modo offline') : tr('Configurar'))}
+                  onClick={() => setPage('pairing')}
+                />
+                {isNative() && config.embeddedReady && (
+                  <GroupRow
+                    lead={<Smartphone size={16} />}
+                    label={tr("Host Android")}
+                    value={tr("provedores e memória")}
+                    onClick={() => setLocalHostOpen(true)}
+                  />
+                )}
+              </div>
 
-              {/* Status do Host ativo no fim do menu lateral, conforme solicitado pelo usuário */}
+              {/* Bloco 5: Backup e Lixeira */}
+              <div className="mc-bubble mc-drawer-group">
+                <GroupRow
+                  lead={<Database size={16} />}
+                  label={tr("Backup e exportação")}
+                  value={tr("salvar ou importar")}
+                  onClick={() => setPage('backup')}
+                />
+                <GroupRow
+                  lead={<RotateCcw size={16} />}
+                  label={tr("Lixeira")}
+                  value={tr("recuperar conversas")}
+                  onClick={() => setPage('trash')}
+                />
+              </div>
+
               {hostStatus && <div className="my-2">{hostStatus}</div>}
             </StairList>
           </div>
@@ -246,7 +253,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
 
         {page === 'reading' && (
           <SubPage title={tr("Leitura")} onBack={() => setPage(null)}>
-            <div className="mc-bubble mx-[10px] space-y-4 rounded-[26px] p-4 text-sm">
+            <div className="mc-bubble space-y-4 rounded-[26px] p-4 text-sm">
               <div className="flex items-center justify-between">
                 <span>{tr("Tamanho da letra")}</span>
                 <span className="font-mono text-accentPurpleLight">{fontSize}px</span>
@@ -255,7 +262,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
                 type="range" min="14" max="22" step="1"
                 value={fontSize}
                 onChange={(e) => onFontSize(Number(e.target.value))}
-                className="w-full accent-[#7c3aed]"
+                className="w-full accent-accentPurple"
               />
               <p className="mc-read rounded-xl bg-composer p-3 text-sm">
                 <em className="mc-action">{tr('*Sobre a porta, as letras escuras parecem arder.*')}</em><br />
@@ -267,7 +274,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
 
         {page === 'eye' && (
           <SubPage title={tr("Proteção ocular")} onBack={() => setPage(null)}>
-            <div className="mc-bubble mx-[10px] space-y-4 rounded-[26px] p-4 text-sm">
+            <div className="mc-bubble space-y-4 rounded-[26px] p-4 text-sm">
               <label className="block">
                 <span className="flex items-center justify-between">
                   <span>{tr("Brilho das letras")}</span>
@@ -277,7 +284,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
                   type="range" min="50" max="100" step="1"
                   value={eye.brightness}
                   onChange={(e) => changeEye({ brightness: Number(e.target.value) })}
-                  className="w-full accent-[#7c3aed]"
+                  className="w-full accent-accentPurple"
                 />
               </label>
 
@@ -308,7 +315,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
                   type="range" min="0" max="60" step="1"
                   value={eye.blue}
                   onChange={(e) => changeEye({ blue: Number(e.target.value) })}
-                  className="w-full accent-[#7c3aed]"
+                  className="w-full accent-accentPurple"
                 />
               </label>
 
@@ -321,7 +328,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
                   type="range" min="0" max="100" step="1"
                   value={eye.paper}
                   onChange={(e) => changeEye({ paper: Number(e.target.value) })}
-                  className="w-full accent-[#7c3aed]"
+                  className="w-full accent-accentPurple"
                 />
               </label>
 
@@ -342,7 +349,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
 
         {page === 'lang' && (
           <SubPage title={tr("Idioma")} onBack={() => setPage(null)}>
-            <div className="mc-bubble mx-[10px] space-y-3 rounded-[26px] p-4 text-sm">
+            <div className="mc-bubble space-y-3 rounded-[26px] p-4 text-sm">
               <ChoiceField
                 variant="dropdown"
                 label={tr('Idioma da interface')}
@@ -357,7 +364,7 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
 
         {page === 'icon' && (
           <SubPage title={tr("Ícone do aplicativo")} onBack={() => setPage(null)}>
-            <div className="mc-bubble mx-[10px] rounded-[26px] p-4">
+            <div className="mc-bubble rounded-[26px] p-4">
               <div className="grid grid-cols-2 gap-3 pt-1">
                 {APP_ICONS.map((ic) => {
                   const active = appIcon === ic.id;
@@ -384,44 +391,20 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
         )}
 
         {page === 'pairing' && (
-          <SubPage title={tr("Pareamento")} onBack={() => setPage(null)}>
-            <div className="mc-bubble mx-[10px] space-y-3 rounded-[26px] p-4 text-sm">
-              {isNative() ? (
-                <>
-                  <p className="text-sm text-textMuted">{tr("Servidor ativo: ")}{config.kind === 'local' ? tr('Aparelho Android') : config.server || '—'}</p>
-                  <p className="text-sm text-textMuted">{tr('Rede local:')} {config.connection.local || tr('não configurada')}</p>
-                  <p className="text-sm text-textMuted">{tr('Internet:')} {config.connection.remote || tr('não configurada')}</p>
-                  <button
-                    onClick={() => {
-                      close();
-                      onResetServer();
-                    }}
-                    className="flex items-center gap-2 rounded-full bg-composer px-4 py-2.5 text-sm"
-                  >
-                    <Link2Off size={16} />{tr("Conectar PC / trocar pareamento")}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    onClick={() => runAction(async () => setCode(await api.startPairing()), tr("Código gerado (vale 15 min)."))}
-                    className="flex items-center gap-2 rounded-full bg-composer px-4 py-2.5 text-sm"
-                  >
-                    <KeyRound size={16} />{tr(" Gerar código de pareamento")}
-                  </button>
-                  {code && <p className="rounded-xl bg-composer p-3 text-center font-mono text-[28px] tracking-[0.3em]">{code.code}</p>}
-                </>
-              )}
-
-              <PairedDevices />
-              {msg && <p className="text-xs text-accentPurpleLight">{msg}</p>}
+          <SubPage title={tr("Hospedagem e Pareamento")} onBack={() => setPage(null)}>
+            <div className="mc-bubble space-y-3 rounded-[26px] p-4 text-sm">
+              <HostingPanel
+                onResetServer={onResetServer}
+                onChanged={onChanged}
+                onCloseParent={close}
+              />
             </div>
           </SubPage>
         )}
 
         {page === 'backup' && (
           <SubPage title={tr("Backup e exportação")} onBack={() => setPage(null)}>
-            <div className="mc-bubble mx-[10px] space-y-3 rounded-[26px] p-4 text-sm">
+            <div className="mc-bubble space-y-3 rounded-[26px] p-4 text-sm">
               <div className="flex flex-wrap gap-2">
                 <button onClick={() => runAction(api.backup, (r) => tr("Cópia do banco salva no servidor ativo: {0}", [r.file]))} className="flex items-center gap-2 rounded-full bg-composer px-4 py-2.5 text-sm"><Database size={16} />{tr("Backup no servidor ativo")}</button>
                 <button onClick={() => runAction(exportAll, tr("Exportação baixada."))} className="flex items-center gap-2 rounded-full bg-composer px-4 py-2.5 text-sm"><Download size={16} />{tr(" Exportar tudo")}</button>
@@ -442,69 +425,14 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
 
         {page === 'trash' && (
           <SubPage
-            title={tr("Lixeira ({0} dias)", [trash?.days || 30])}
+            title={tr("Lixeira ({0} dias)", [trashDays])}
             onBack={() => setPage(null)}
-            action={trash?.items?.length > 0 ? (
-              <button
-                onClick={async () => {
-                  if (await confirm(tr("Esvaziar a lixeira? Tudo o que está nela será apagado de vez e não poderá ser restaurado."))) {
-                    await runAction(() => api.purgeAllTrash(), tr("Lixeira esvaziada."));
-                    loadTrash();
-                  }
-                }}
-                className="shrink-0 rounded-full bg-red-500/20 px-3 py-1 text-xs font-semibold text-red-300 active:bg-red-500/30"
-              >
-                {tr("Esvaziar")}
-              </button>
-            ) : null}
           >
-            <div className="mc-bubble mx-[10px] space-y-3 rounded-[26px] p-4 text-sm">
-              {trashError && <p className="text-sm text-red-300">{trashError}</p>}
-              {trash?.items?.length === 0 && <p className="text-textMuted">{tr("A lixeira está vazia.")}</p>}
-              {trash?.items?.length > 0 && (
-                <div className="flex items-center justify-between pb-1 border-b border-white/10 text-xs text-textMuted">
-                  <span>{tr("{0} itens na lixeira", [trash.items.length])}</span>
-                  <button
-                    onClick={async () => {
-                      if (await confirm(tr("Esvaziar a lixeira? Tudo o que está nela será apagado de vez e não poderá ser restaurado."))) {
-                        await runAction(() => api.purgeAllTrash(), tr("Lixeira esvaziada."));
-                        loadTrash();
-                      }
-                    }}
-                    className="flex items-center gap-1 text-red-400 hover:text-red-300 font-medium"
-                  >
-                    <Trash2 size={13} />
-                    <span>{tr("Esvaziar lixeira")}</span>
-                  </button>
-                </div>
-              )}
-              {trash?.items?.map((item) => (
-                <div key={item.id || item.batch || item.preview} className="flex items-center justify-between rounded-xl bg-composer px-3 py-2 text-sm gap-2">
-                  <span className="truncate pr-2">{item.name || item.preview || item.id}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      onClick={() => runAction(() => api.restoreTrash(item), tr("Restaurado.")).then(loadTrash)}
-                      className="text-accentPurpleLight font-semibold text-xs"
-                    >
-                      {tr("Restaurar")}
-                    </button>
-                    <button
-                      onClick={async () => {
-                        if (await confirm(tr("Apagar DE VEZ? Esta ação não pode ser desfeita."))) {
-                          await runAction(() => api.purgeTrash(item), tr("Apagado definitivamente."));
-                          loadTrash();
-                        }
-                      }}
-                      className="text-red-400 hover:text-red-300 text-xs p-1"
-                      aria-label={tr("Apagar de vez")}
-                      title={tr("Apagar de vez")}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <TrashPanel
+              onChanged={onChanged}
+              onDaysChange={setTrashDays}
+              onGoToMain={close}
+            />
           </SubPage>
         )}
 

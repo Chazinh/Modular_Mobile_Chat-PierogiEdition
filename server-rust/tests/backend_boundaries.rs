@@ -264,14 +264,14 @@ async fn generation_detaches_releases_output_and_replays_from_persistence_withou
     );
     for _ in 0..2 {
         assert_eq!(
-            state.generation.stop(&conv, &id).await.unwrap(),
+            state.generation.stop(&conv, &id, None).await.unwrap(),
             json!({"ok":true})
         );
     }
     assert_eq!(
         state
             .generation
-            .stop("wrong-chat", &id)
+            .stop("wrong-chat", &id, None)
             .await
             .unwrap_err()
             .status,
@@ -316,7 +316,7 @@ async fn generation_checkpoint_cancel_and_shutdown_keep_the_persisted_partial_re
         .unwrap();
     assert_eq!(checkpoint["status"], "running");
     assert_eq!(checkpoint["content"], REPLY);
-    state.generation.stop(&conv, &first.id).await.unwrap();
+    state.generation.stop(&conv, &first.id, None).await.unwrap();
     assert_eq!(
         first.output.lock().await.final_event.as_ref().unwrap()["status"],
         "interrupted"

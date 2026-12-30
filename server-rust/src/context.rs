@@ -332,6 +332,9 @@ fn history_ladder(
         preferred.saturating_sub(5).max(minimum),
         ((preferred * 2) / 3).max(minimum),
         (preferred / 2).max(minimum),
+        ((preferred * 2) / 5).max(minimum),
+        (preferred / 3).max(minimum),
+        (preferred / 4).max(minimum),
         minimum,
     ];
     if !compact && settings["adaptiveHistory"] != false {
@@ -404,19 +407,23 @@ pub fn retrieval_window_start_with_limits(
     let available = &pairs[pairs.len().saturating_sub(maximum)..];
     let ladder = history_ladder(data, available, minimum, preferred, compact, settings);
 
+    let fixed_overhead_raw = if compact { 600 } else { 2200 }
+        + rules::estimate(&s(&data["conv"], "prompt"))
+        + rules::estimate(&s(&data["current"], "userText"));
+
     let mut selected_take = ladder.last().copied().unwrap_or(minimum).min(available.len());
     for &step in &ladder {
         let take = step.min(available.len());
         let slice = &available[available.len().saturating_sub(take)..];
-        let estimated_history_tokens: usize = slice
+        let slice_raw: usize = slice
             .iter()
             .map(|p| {
-                let u = p["user"].as_str().unwrap_or_default().len();
-                let a = p["assistant"].as_str().unwrap_or_default().len();
-                (u + a) / 3 + 8
+                rules::estimate(p["user"].as_str().unwrap_or_default())
+                    + rules::estimate(p["assistant"].as_str().unwrap_or_default())
+                    + 8
             })
             .sum();
-        if estimated_history_tokens <= soft {
+        if rules::budget_raw(fixed_overhead_raw + slice_raw, None) <= soft {
             selected_take = take;
             break;
         }
@@ -644,7 +651,7 @@ pub fn assemble(
         .take(12)
         .collect::<Vec<_>>();
     let (mut quota, mut secondary, mut timeline_mode, mut level, mut raw_cap) =
-        (8usize, true, 0usize, 0usize, usize::MAX);
+        (14usize, true, 0usize, 0usize, usize::MAX);
     let mut compression = Vec::<String>::new();
     loop {
         let take = ladder[level].min(available.len());
@@ -682,6 +689,21 @@ pub fn assemble(
             .filter(|m| unique_id(m, &mut knowledge_ids))
             .take(quota)
             .collect::<Vec<&Value>>();
+        let recalled_episodes = array(&retrieval["candidates"])
+            .iter()
+            .filter(|e| e["type"] == "episode" && n(e, "toSeq") < window)
+            .filter(|e| e["score"].as_f64().unwrap_or(0.0) >= 0.35)
+            .filter(|e| {
+                !e["text"].as_str().unwrap_or_default().trim().is_empty()
+                    || !e["content"].as_str().unwrap_or_default().trim().is_empty()
+            })
+            .take(3)
+            .collect::<Vec<&Value>>();
+        let recalled_ep_ids: HashSet<&str> = recalled_episodes
+            .iter()
+            .map(|e| id_of(e))
+            .filter(|id| !id.is_empty())
+            .collect();
         let mut knowledge = pinned.clone();
         knowledge.extend(memories.iter().copied());
         if secondary && !present.is_empty() {
@@ -689,7 +711,7 @@ pub fn assemble(
                 .iter()
                 .filter(|m| n(m, "sourceSeq") < window)
                 .filter(|m| unique_id(m, &mut knowledge_ids))
-                .take(4)
+                .take(6)
             {
                 knowledge.push(m);
             }
@@ -704,10 +726,15 @@ pub fn assemble(
             .flat_map(|e| array(&e["interactionIds"]).iter())
             .filter_map(Value::as_str)
             .collect::<HashSet<&str>>();
-        // (from, to, text) of each timeline entry, still borrowed from `data`
         let mut timeline = episodes
             .iter()
-            .map(|e| (&e["fromSeq"], &e["toSeq"], &e["summary"]))
+            .map(|e| TimelineEntry {
+                id: Some(id_of(e)).filter(|id| !id.is_empty()),
+                from_seq: n(e, "fromSeq"),
+                to_seq: n(e, "toSeq"),
+                text: e["summary"].as_str().unwrap_or_default(),
+                is_episode: true,
+            })
             .collect::<Vec<_>>();
         timeline.extend(
             array(&data["notes"])
@@ -716,41 +743,68 @@ pub fn assemble(
                     n(note, "seq") < window
                         && !covered.contains(note["interactionId"].as_str().unwrap_or_default())
                 })
-                .map(|note| (&note["seq"], &note["seq"], &note["summary"])),
+                .map(|note| TimelineEntry {
+                    id: None,
+                    from_seq: n(note, "seq"),
+                    to_seq: n(note, "seq"),
+                    text: note["summary"].as_str().unwrap_or_default(),
+                    is_episode: false,
+                }),
         );
-        timeline.sort_by_key(|t| t.0.as_i64().unwrap_or_default());
+        timeline.sort_by_key(|t| (t.from_seq, t.to_seq));
         let timeline_total = timeline.len();
         if !summarized_history {
-            if timeline_mode == 2 && timeline.len() > 8 {
-                timeline = std::iter::once(timeline[0])
-                    .chain(timeline[timeline.len() - 6..].iter().copied())
-                    .collect();
-            } else if timeline.len() > 12 {
-                timeline = std::iter::once(timeline[0])
-                    .chain(timeline[timeline.len() - 11..].iter().copied())
-                    .collect();
+            let max_items = match timeline_mode {
+                0 => 32,
+                1 => 24,
+                _ => 14,
+            };
+            if timeline.len() > max_items {
+                timeline = select_stratified_timeline(&timeline, max_items, &recalled_ep_ids);
             }
         }
+        let timeline_kept_ids: HashSet<&str> = timeline.iter().filter_map(|e| e.id).collect();
+        let recent_timeline_tail_ids: HashSet<&str> = timeline
+            .iter()
+            .rev()
+            .take(3)
+            .filter_map(|e| e.id)
+            .collect();
+        let timeline_clip = match timeline_mode {
+            0 => None,
+            1 => Some(380usize),
+            _ => Some(260usize),
+        };
         if !timeline.is_empty() {
             live.push(format!(
                 "[LINHA DO TEMPO ANTERIOR]\n{}",
                 timeline
                     .iter()
-                    .map(|(_, _, text)| {
-                        let text = text.as_str().unwrap_or_default();
-                        format!(
-                            "- {}",
-                            if timeline_mode == 0 || summarized_history {
-                                text
-                            } else {
-                                rules::clip(text, 240)
+                    .map(|entry| {
+                        let clipped = match timeline_clip {
+                            Some(max_len) if !summarized_history => {
+                                clip_clean(entry.text, max_len)
                             }
-                        )
+                            _ => entry.text,
+                        };
+                        format!("- {clipped}")
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
             ));
         }
+        let surfaced_recalled_episodes: Vec<&Value> = recalled_episodes
+            .iter()
+            .copied()
+            .filter(|e| {
+                let eid = id_of(e);
+                let omitted = !eid.is_empty() && !timeline_kept_ids.contains(eid);
+                let buried_in_long_timeline =
+                    timeline.len() >= 8 && !recent_timeline_tail_ids.contains(eid);
+                omitted || buried_in_long_timeline
+            })
+            .take(if secondary { 2 } else { 1 })
+            .collect();
         if !data["scene"].is_null() {
             if scene_resolution.transition_detected {
                 let invalidation_clause = if !scene_resolution.invalidated_characters.is_empty() {
@@ -890,34 +944,87 @@ pub fn assemble(
                 cast_entries.join("\n")
             ));
         }
-        let rels = array(&data["relationships"]);
-        if !rels.is_empty() {
+        if !surfaced_recalled_episodes.is_empty() {
             live.push(format!(
-                "[RELAÇÕES]\n{}",
-                rels.iter()
-                    .filter(|r| secondary
-                        || present.iter().any(|p| p == s(r, "a").as_str() || p == s(r, "b").as_str())
-                        || r["a"] == persona
-                        || r["b"] == persona)
-                    .take(if secondary { 12 } else { 6 })
-                    .map(|r| {
-                        let is_directed = r["directed"].as_bool().unwrap_or(false)
-                            || r["direction"].as_str().is_some_and(|d| d == "a_to_b" || d == "forward" || d == "directed")
-                            || r["kind"].as_str().is_some_and(|k| k == "kinship" || k == "directed");
-                        let arrow = if is_directed { "→" } else { "↔" };
-                        format!("{} {} {}: {}", s(r, "a"), arrow, s(r, "b"), s(r, "description"))
+                "[ARCOS ANTERIORES RELEVANTES]\n{}",
+                surfaced_recalled_episodes
+                    .iter()
+                    .map(|e| {
+                        let text = e["text"]
+                            .as_str()
+                            .filter(|t| !t.trim().is_empty())
+                            .or_else(|| e["content"].as_str())
+                            .unwrap_or_default()
+                            .trim();
+                        let clipped = if timeline_mode == 2 {
+                            clip_clean(text, 380)
+                        } else {
+                            clip_clean(text, 650)
+                        };
+                        format!("- {clipped}")
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
             ));
         }
+        let rels = array(&data["relationships"]);
+        if !rels.is_empty() {
+            let present_keys: HashSet<String> = present.iter().map(|p| rules::key(p)).collect();
+            let mut active_rels = Vec::new();
+            let mut other_rels = Vec::new();
+            for r in rels {
+                let ak = rules::key(&s(r, "a"));
+                let bk = rules::key(&s(r, "b"));
+                let touches_scene = present_keys.contains(&ak)
+                    || present_keys.contains(&bk)
+                    || ak == persona_key
+                    || bk == persona_key;
+                if touches_scene {
+                    active_rels.push(r);
+                } else if secondary {
+                    other_rels.push(r);
+                }
+            }
+            let rel_limit = if secondary { 16 } else { 8 };
+            let chosen_rels: Vec<&Value> = active_rels
+                .into_iter()
+                .chain(other_rels)
+                .take(rel_limit)
+                .collect();
+            if !chosen_rels.is_empty() {
+                live.push(format!(
+                    "[RELAÇÕES]\n{}",
+                    chosen_rels
+                        .iter()
+                        .map(|r| {
+                            let is_directed = r["directed"].as_bool().unwrap_or(false)
+                                || r["direction"].as_str().is_some_and(|d| d == "a_to_b" || d == "forward" || d == "directed")
+                                || r["kind"].as_str().is_some_and(|k| k == "kinship" || k == "directed");
+                            let arrow = if is_directed { "→" } else { "↔" };
+                            format!("{} {} {}: {}", s(r, "a"), arrow, s(r, "b"), s(r, "description"))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ));
+            }
+        }
         let threads = array(&data["threads"]);
         if !threads.is_empty() {
+            let thread_limit = if secondary { 10 } else { 6 };
+            let chosen_threads: Vec<&Value> = if threads.len() <= thread_limit {
+                threads.iter().collect()
+            } else {
+                let anchor_old = 2usize.min(thread_limit / 3);
+                let recent_count = thread_limit - anchor_old;
+                threads[..anchor_old]
+                    .iter()
+                    .chain(threads[threads.len() - recent_count..].iter())
+                    .collect()
+            };
             live.push(format!(
                 "[THREADS ABERTAS]\n{}",
-                threads
+                chosen_threads
                     .iter()
-                    .take(8)
                     .map(|t| s(t, "text"))
                     .collect::<Vec<_>>()
                     .join("\n")
@@ -1062,6 +1169,11 @@ pub fn assemble(
                 compression.push("informações secundárias removidas".into());
                 continue;
             }
+            if quota > 10 {
+                quota = 10;
+                compression.push("recuperação reduzida para 10 memórias".into());
+                continue;
+            }
             if quota > 6 {
                 quota = 6;
                 compression.push("recuperação reduzida para 6 memórias".into());
@@ -1082,7 +1194,7 @@ pub fn assemble(
                 continue;
             }
         }
-        let report = json!({"tokens":{"total":total,"system":rules::budget(&system,calibration),"live":rules::budget(&live,calibration),"history":total.saturating_sub(rules::budget(&system,calibration)+rules::budget(&live,calibration)),"method":if calibration.is_some(){"calibrated_estimate"}else{"estimated"},"calibrated":calibration.is_some()},"limits":{"target":target,"soft":soft,"hard":hard},"pairsIncluded":take,"pairsAvailable":data["totalPairs"],"memoriesIncluded":memories.iter().map(|m|m["id"].clone()).collect::<Vec<_>>(),"episodesIncluded":episodes.iter().map(|e|e["id"].clone()).collect::<Vec<_>>(),"timelineItems":timeline_total,"pinnedIncluded":pinned.len(),"rawIncluded":raw.len(),"compression":compression,"pendingTurnsPreserved":uncovered.len(),"pendingTurnsOmitted":pending_omitted,"retrievalMethod":retrieval["method"].as_str().unwrap_or("none"),"embeddingModel":retrieval["embeddingModel"],"sync":data["sync"]});
+        let report = json!({"tokens":{"total":total,"system":rules::budget(&system,calibration),"live":rules::budget(&live,calibration),"history":total.saturating_sub(rules::budget(&system,calibration)+rules::budget(&live,calibration)),"method":if calibration.is_some(){"calibrated_estimate"}else{"estimated"},"calibrated":calibration.is_some()},"limits":{"target":target,"soft":soft,"hard":hard},"pairsIncluded":take,"pairsAvailable":data["totalPairs"],"memoriesIncluded":memories.iter().map(|m|m["id"].clone()).collect::<Vec<_>>(),"episodesIncluded":episodes.iter().map(|e|e["id"].clone()).collect::<Vec<_>>(),"episodesRecalled":surfaced_recalled_episodes.len(),"timelineItems":timeline_total,"timelineRendered":timeline.len(),"pinnedIncluded":pinned.len(),"rawIncluded":raw.len(),"compression":compression,"pendingTurnsPreserved":uncovered.len(),"pendingTurnsOmitted":pending_omitted,"retrievalMethod":retrieval["method"].as_str().unwrap_or("none"),"embeddingModel":retrieval["embeddingModel"],"sync":data["sync"]});
         let reserve = plan.body["max_tokens"].as_u64().unwrap_or(0) as usize;
         let capacity = plan.capacity["contextWindow"].as_u64().unwrap_or(128000) as usize;
         // Heuristic budgets describe the prompt; the provider enforces its actual window.
@@ -1104,6 +1216,126 @@ pub fn assemble(
 /// Items of a JSON array (empty when absent or not an array), borrowed.
 fn array(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+#[derive(Clone, Copy)]
+struct TimelineEntry<'a> {
+    id: Option<&'a str>,
+    from_seq: i64,
+    to_seq: i64,
+    text: &'a str,
+    is_episode: bool,
+}
+
+/// Clips text cleanly to `max_units` UTF-16 units without cutting mid-sentence when possible.
+fn clip_clean(text: &str, max_units: usize) -> &str {
+    if rules::utf16_len(text) <= max_units {
+        return text;
+    }
+    let clipped = rules::clip(text, max_units);
+    rules::trim_to_sentence(clipped)
+}
+
+/// Stratified timeline selector that never drops the entire middle into a vacuum:
+/// preserves the opening anchor, query-recalled middle episodes, a bounded recent tail
+/// (so trailing single-turn notes cannot starve episodes), and evenly spaced middle entries.
+fn select_stratified_timeline<'a>(
+    timeline: &[TimelineEntry<'a>],
+    max_items: usize,
+    recalled_ep_ids: &HashSet<&str>,
+) -> Vec<TimelineEntry<'a>> {
+    if timeline.len() <= max_items || max_items == 0 {
+        return timeline.to_vec();
+    }
+    let len = timeline.len();
+    let mut keep = vec![false; len];
+    let mut kept = 0usize;
+
+    // 1. Opening anchor (first entry)
+    keep[0] = true;
+    kept += 1;
+
+    // 2. Query-recalled episodes (so relevant middle arcs are never evicted)
+    for (i, entry) in timeline.iter().enumerate() {
+        if kept >= max_items {
+            break;
+        }
+        if !keep[i] && entry.id.is_some_and(|id| recalled_ep_ids.contains(id)) {
+            keep[i] = true;
+            kept += 1;
+        }
+    }
+
+    // 3. Recent tail right before the active window, bounded so trailing notes cannot swallow the middle
+    let tail_budget = ((max_items * 2) / 5).max(4).min(max_items.saturating_sub(kept));
+    let mut tail_taken = 0usize;
+    let mut notes_in_tail = 0usize;
+    let max_tail_notes = (tail_budget / 2).max(3);
+    for i in (1..len).rev() {
+        if tail_taken >= tail_budget || kept >= max_items {
+            break;
+        }
+        if keep[i] {
+            continue;
+        }
+        if !timeline[i].is_episode && notes_in_tail >= max_tail_notes {
+            continue;
+        }
+        keep[i] = true;
+        kept += 1;
+        tail_taken += 1;
+        if !timeline[i].is_episode {
+            notes_in_tail += 1;
+        }
+    }
+
+    // 4. Evenly spaced middle coverage across the entire interior (prioritizing multi-turn episodes over single notes)
+    let mid_budget = max_items.saturating_sub(kept);
+    if mid_budget > 0 {
+        let ep_candidates: Vec<usize> = (1..len)
+            .filter(|&i| !keep[i] && timeline[i].is_episode)
+            .collect();
+        let note_candidates: Vec<usize> = (1..len)
+            .filter(|&i| !keep[i] && !timeline[i].is_episode)
+            .collect();
+        let mut pick_spaced = |candidates: &[usize], budget: usize| -> usize {
+            if candidates.is_empty() || budget == 0 {
+                return 0;
+            }
+            if candidates.len() <= budget {
+                for &idx in candidates {
+                    keep[idx] = true;
+                }
+                return candidates.len();
+            }
+            if budget == 1 {
+                keep[candidates[candidates.len() / 2]] = true;
+                return 1;
+            }
+            let mut added = 0usize;
+            for k in 0..budget {
+                let pos = (k * (candidates.len() - 1)) / (budget - 1);
+                let idx = candidates[pos];
+                if !keep[idx] {
+                    keep[idx] = true;
+                    added += 1;
+                }
+            }
+            added
+        };
+        let used = pick_spaced(&ep_candidates, mid_budget);
+        let rem = mid_budget.saturating_sub(used);
+        if rem > 0 {
+            pick_spaced(&note_candidates, rem);
+        }
+    }
+
+    timeline
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| keep[*i])
+        .map(|(_, e)| *e)
+        .collect()
 }
 /// `id` as text (empty when absent), the way `s(m, "id")` reads it, without allocating.
 fn id_of(m: &Value) -> &str {
