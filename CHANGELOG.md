@@ -7,6 +7,23 @@ implemented features.
 
 ## Released
 
+### ModularChat 5.0.7 (Pierogi Edition): Factual vs. Spoken Memory Coherence, Witness & Thread Integrity, ACP Delta Hardening & Desktop Web UX — 2026-12-31
+
+- **Occurred Facts vs. Spoken Hypotheses/Bluffs Discipline (`server-rust/src/{extraction-prompt.txt,extraction-schema.json,jobs.rs,context.rs}`)**:
+  - Added strict separation between physical scene events (narration/actions) and spoken hypotheses, conditionals (e.g., *"could have opened the window"*), bluffs, or opinions across extraction prompts, episodic summarization/reduction prompts, and per-turn context reminders, stopping counterfactual dialogue from mutating established physical scene facts as early as ~26 messages.
+  - Reordered `extraction-schema.json` enums to lead with `EVENT` (kind) and `private` (visibility) and bounded `facts` (`maxItems: 6`), `open_threads` (`maxItems: 3`), and `resolved_threads` (`maxItems: 6`), eliminating 100% `CHARACTER_FACT`/`public` collapse and 11–14 noisy facts per turn on small 4B local extractors while raising desktop `level 0` extraction `chunk_size` from `4000` to `6000` chars so continuation turns are not sliced mid-dialogue.
+- **Scene Witness Completeness & Debunked Thread Resolution (`server-rust/src/{jobs.rs,store/memory.rs}`)**:
+  - Fixed selective amnesia for physically present characters: for non-`SECRET` scene facts, all physically present characters not explicitly marked `unaware` now receive `knows (witnessed)` (canonicalizing short first names against `present` to prevent split entity keys), while absent characters and `SECRET` facts remain strictly isolated against metagaming.
+  - Reordered `apply_extraction` to resolve `resolvedThreads` (with `overlap >= 0.65` and normalized substring matching) **before** inserting `openThreads` and blocked same-turn reopening of just-resolved/debunked threads so invalidated bluffs no longer linger indefinitely in `[THREADS ABERTAS]`.
+- **History Ladder & Antigravity ACP Persistent Session Integrity (`server-rust/src/{context.rs,antigravity.rs}`)**:
+  - Fixed `context::assemble` stalling at `level = 0` when `available.len() < ladder[1]` (e.g., 12 prior pairs with `preferred = 15`), stepping cleanly to the next strictly smaller rung under `softLimit` pressure instead of abruptly dropping history two turns later.
+  - Assigned session-stable `[M#]` indices across persistent Antigravity ACP sessions so chronological memory sorting never reassigns `[M1]`/`[M2]` to different facts mid-session, scoped incremental closed-world rules strictly to newly delivered `[Mi]`, and emitted explicit thread-closure updates whenever previously open threads are resolved or debunked.
+- **Desktop Web Status, Resizable Sidebar & Chat-Only Zoom (`client/src/{components/ChatList.jsx,components/ChatView.jsx,App.jsx,index.css,ui-helpers.js}`)**:
+  - Treated `'browser'` PC sessions alongside `'pc'` as connected green (`mc-on`) so the desktop web status dot no longer stays amber.
+  - Added a drag-resizable desktop sidebar divider (`mc-desktop-resizer`, `220–560 px`, persisted in `mc.desktopSidebarWidth`) and chat-pane-only zoom (`Ctrl/Cmd + / - / 0` and `Ctrl + wheel`, `70%–200%`, persisted in `mc.desktopChatZoom`).
+- **Version Bump & Fresh PC/Android Runtime (`package.json`, `client/`, `launcher-rust/`, `installer-rust/`, `scripts/build-windows-release.ps1`)**:
+  - Bumped all PC, client, installer, and Android (`versionCode=130`, `versionName="5.0.7"`) metadata and shortcuts to `5.0.7`, rebuilt Windows PC binaries (`modularchat-server.exe`, `ModularChat.exe`, `ModularChat-5.0.7-Setup.exe`) and Android ARM64 `libmodularchat_server.so` (NDK `28.2.13676358`, 16 KiB ELF alignment) + signed APK.
+
 ### ModularChat 5.0.6 (Pierogi Edition): Chronological Memory Ordering, Multi-Version Switcher, PC Light Mode & Mobile QR/Persona Polish — 2026-12-31
 
 - **Long-Conversation Memory Chronological Ordering (`server-rust/src/context.rs`, `server-rust/src/jobs.rs`, `server-rust/src/store/context.rs`, `server-rust/src/store/jobs.rs`, `server-rust/src/store/memory.rs`)**:

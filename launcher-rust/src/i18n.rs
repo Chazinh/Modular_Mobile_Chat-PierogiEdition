@@ -103,8 +103,8 @@ pub fn all_dictionaries() -> BTreeMap<&'static str, BTreeMap<&'static str, &'sta
 
 fn dict_en() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("app.title", "ModularChat 5.0.6 — Server Manager"),
-        ("app.brand", "ModularChat 5.0.6"),
+        ("app.title", "ModularChat 5.0.7 — Server Manager"),
+        ("app.brand", "ModularChat 5.0.7"),
         ("app.subtitle", "Native Rust Server Manager"),
         ("header.terminal", "Terminal"),
         ("header.terminalTooltip", "Toggle live backend, build, and server console"),
@@ -277,8 +277,8 @@ fn dict_en() -> BTreeMap<&'static str, &'static str> {
 
 fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("app.title", "ModularChat 5.0.6 — Gerenciador do Servidor"),
-        ("app.brand", "ModularChat 5.0.6"),
+        ("app.title", "ModularChat 5.0.7 — Gerenciador do Servidor"),
+        ("app.brand", "ModularChat 5.0.7"),
         ("app.subtitle", "Gerenciador Nativo em Rust"),
         ("header.terminal", "Terminal"),
         ("header.terminalTooltip", "Mostrar ou ocultar logs ao vivo do servidor, compilação e conexões"),
@@ -451,8 +451,8 @@ fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
 
 fn dict_zh_tw() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("app.title", "ModularChat 5.0.6 — 伺服器管理器"),
-        ("app.brand", "ModularChat 5.0.6"),
+        ("app.title", "ModularChat 5.0.7 — 伺服器管理器"),
+        ("app.brand", "ModularChat 5.0.7"),
         ("app.subtitle", "原生 Rust 伺服器管理器"),
         ("header.terminal", "終端機"),
         ("header.terminalTooltip", "切換即時後端、建置與伺服器主控台記錄"),
@@ -686,8 +686,8 @@ mod tests {
                 );
             }
             assert!(
-                dict["app.title"].contains("5.0.6") && dict["app.brand"].contains("5.0.6"),
-                "expected 5.0.6 version labels in `{lang}`"
+                dict["app.title"].contains("5.0.7") && dict["app.brand"].contains("5.0.7"),
+                "expected 5.0.7 version labels in `{lang}`"
             );
             assert!(
                 dict["overview.pairingCard"].chars().count() <= 20,

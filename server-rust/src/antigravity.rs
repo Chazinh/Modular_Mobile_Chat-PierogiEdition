@@ -229,6 +229,12 @@ struct SessionContextState {
     #[serde(default)]
     recent_recall_turns: HashMap<String, usize>,
     #[serde(default)]
+    memory_indices: HashMap<String, u32>,
+    #[serde(default)]
+    next_memory_index: u32,
+    #[serde(default)]
+    last_thread_hashes: Vec<String>,
+    #[serde(default)]
     last_scene_hash: Option<String>,
     #[serde(default)]
     last_time_hash: Option<String>,
@@ -476,21 +482,53 @@ fn extract_style_clause(tail_reminder: &str) -> Option<&str> {
     Some(rest[..end].trim())
 }
 
+fn remap_memory_indices_in_line(line: &str, remap: &HashMap<u32, u32>) -> String {
+    if remap.is_empty() || !line.contains("[M") {
+        return line.to_owned();
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut i = 0;
+    while i < line.len() {
+        let Some(rel) = line[i..].find("[M") else {
+            out.push_str(&line[i..]);
+            break;
+        };
+        let start = i + rel;
+        out.push_str(&line[i..start]);
+        let num_start = start + 2;
+        if let Some(close_rel) = line[num_start..].find(']') {
+            let num_end = num_start + close_rel;
+            if let Ok(orig) = line[num_start..num_end].parse::<u32>() {
+                let mapped = remap.get(&orig).copied().unwrap_or(orig);
+                let _ = write!(&mut out, "[M{mapped}]");
+                i = num_end + 1;
+                continue;
+            }
+        }
+        out.push_str("[M");
+        i = num_start;
+    }
+    out
+}
+
 fn line_section_tag(header: &str) -> Option<&'static str> {
     if header.starts_with("[LINHA DO TEMPO ANTERIOR") {
         Some("tl")
     } else if header.starts_with("[RELAÇÕES") {
         Some("rel")
-    } else if header.starts_with("[THREADS ABERTAS") {
-        Some("thr")
     } else {
         None
     }
 }
 
-fn format_compacted_knowledge_body(npc_lines: &[String]) -> String {
+fn format_compacted_knowledge_body(npc_lines: &[String], incremental: bool) -> String {
     if npc_lines.is_empty() {
         String::new()
+    } else if incremental {
+        format!(
+            "Regra fechada (somente para os [Mi] novos abaixo): cada NPC só sabe/acredita nos [Mi] indicados (desconhece os demais novos).\n{}",
+            npc_lines.join("\n")
+        )
     } else {
         format!(
             "Regra fechada: cada NPC só sabe/acredita nos [Mi] listados para si (desconhece os demais).\n{}",
@@ -534,12 +572,9 @@ fn prepare_acp_prompt_and_state(
         .iter()
         .find(|(h, _)| h.starts_with("[MEMÓRIAS RELEVANTES"));
 
-    let (compacted_npc_lines, npc_set_hash) = knowledge_sec
+    let (raw_compacted_npc_lines, npc_set_hash) = knowledge_sec
         .map(|(_, body)| compact_knowledge_lines(body, parts.persona.as_deref()))
         .unwrap_or_else(|| (Vec::new(), String::new()));
-    let compacted_knowledge_body = format_compacted_knowledge_body(&compacted_npc_lines);
-    let knowledge_hash = (!compacted_knowledge_body.is_empty())
-        .then(|| sha256_hex(&compacted_knowledge_body));
 
     let delivered_snapshot: HashSet<String> = if reused {
         state.delivered_line_hashes.iter().cloned().collect()
@@ -557,20 +592,42 @@ fn prepare_acp_prompt_and_state(
     state
         .recent_recall_turns
         .retain(|_, t| current_turn.saturating_sub(*t) <= 6);
+    if !reused {
+        state.memory_indices.clear();
+        state.next_memory_index = 0;
+        state.last_thread_hashes.clear();
+    }
 
+    let mut index_remap: HashMap<u32, u32> = HashMap::new();
     let mut new_memory_lines: Vec<String> = Vec::new();
     let mut new_memory_indices: HashSet<u32> = HashSet::new();
     let mut all_memory_lines: Vec<String> = Vec::new();
     let mut mem_hashes: Vec<(String, bool)> = Vec::new();
     if let Some((_, mem_body)) = memories_sec {
         for line in mem_body.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            all_memory_lines.push(line.to_owned());
             let (idx_opt, norm) = match split_memory_tag(line) {
                 Some((idx, rest)) => (Some(idx), rest),
                 None => (None, line),
             };
-            let is_pinned = norm.starts_with("(fixada, ");
+            let is_pinned = norm.starts_with("(fixada, ") || norm.starts_with("(fixada)");
             let h = sha256_hex(&format!("mem:{norm}"));
+            // Assign a session-stable [M#] index so chronological re-sorting in context.rs never
+            // reuses an earlier turn's [M1]/[M2] label for a different memory in the same session.
+            let (stable_idx_opt, rendered_line) = if let Some(orig_idx) = idx_opt {
+                let stable_idx = if let Some(&existing) = state.memory_indices.get(&h) {
+                    existing
+                } else {
+                    state.next_memory_index = state.next_memory_index.saturating_add(1).max(1);
+                    let assigned = state.next_memory_index;
+                    state.memory_indices.insert(h.clone(), assigned);
+                    assigned
+                };
+                index_remap.insert(orig_idx, stable_idx);
+                (Some(stable_idx), format!("[M{stable_idx}] {norm}"))
+            } else {
+                (None, line.to_owned())
+            };
+            all_memory_lines.push(rendered_line.clone());
             let already_active = if !reused {
                 false
             } else if is_pinned {
@@ -581,9 +638,9 @@ fn prepare_acp_prompt_and_state(
                     .is_some_and(|&t| current_turn.saturating_sub(t) <= RECENT_RECALL_WINDOW_TURNS)
             };
             if !already_active {
-                new_memory_lines.push(line.to_owned());
-                if let Some(idx) = idx_opt {
-                    new_memory_indices.insert(idx);
+                new_memory_lines.push(rendered_line);
+                if let Some(stable_idx) = stable_idx_opt {
+                    new_memory_indices.insert(stable_idx);
                 }
             }
             if is_pinned {
@@ -592,6 +649,14 @@ fn prepare_acp_prompt_and_state(
             mem_hashes.push((h, is_pinned));
         }
     }
+
+    let compacted_npc_lines: Vec<String> = raw_compacted_npc_lines
+        .iter()
+        .map(|l| remap_memory_indices_in_line(l, &index_remap))
+        .collect();
+    let compacted_knowledge_body = format_compacted_knowledge_body(&compacted_npc_lines, false);
+    let knowledge_hash = (!compacted_knowledge_body.is_empty())
+        .then(|| sha256_hex(&compacted_knowledge_body));
 
     let prev_knowledge_hash = saved.and_then(|s| s.context_state.last_knowledge_hash.clone());
     let prev_npc_set_hash = saved.and_then(|s| s.context_state.last_npc_set_hash.clone());
@@ -612,7 +677,7 @@ fn prepare_acp_prompt_and_state(
         let kb = if filtered_npc.is_empty() {
             None
         } else {
-            Some(format_compacted_knowledge_body(&filtered_npc))
+            Some(format_compacted_knowledge_body(&filtered_npc, true))
         };
         (kb, Some(new_memory_lines), false)
     } else if knowledge_hash.is_some() && knowledge_hash != prev_knowledge_hash {
@@ -646,6 +711,15 @@ fn prepare_acp_prompt_and_state(
         state.last_npc_set_hash = Some(npc_set_hash);
     }
 
+    let prev_thread_hashes: Vec<String> = if reused {
+        saved
+            .map(|s| s.context_state.last_thread_hashes.clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut saw_threads_section = false;
+
     for (hdr, body) in &parsed.sections {
         if hdr.starts_with("[CONHECIMENTO POR PERSONAGEM") {
             if let Some(ref kb) = emit_knowledge_body {
@@ -657,6 +731,50 @@ fn prepare_acp_prompt_and_state(
             if let Some(ref ml) = emit_memories_lines {
                 out_sections.push(format!("{hdr}\n{}", ml.join("\n")));
             }
+            continue;
+        }
+        if hdr.starts_with("[THREADS ABERTAS") {
+            saw_threads_section = true;
+            let lines: Vec<String> = body
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let cur_hashes: Vec<String> = lines
+                .iter()
+                .map(|l| sha256_hex(&format!("thr:{l}")))
+                .collect();
+            let cur_set: HashSet<&str> = cur_hashes.iter().map(String::as_str).collect();
+            let prev_set: HashSet<&str> = prev_thread_hashes.iter().map(String::as_str).collect();
+            let removed_any = reused && prev_thread_hashes.iter().any(|h| !cur_set.contains(h.as_str()));
+            if !reused {
+                if !lines.is_empty() {
+                    out_sections.push(format!("{hdr}\n{}", lines.join("\n")));
+                }
+            } else if removed_any {
+                if lines.is_empty() {
+                    out_sections.push(
+                        "[THREADS ABERTAS — atualizadas]\nTodas as pendências anteriores foram resolvidas ou desmentidas.".to_owned(),
+                    );
+                } else {
+                    out_sections.push(format!(
+                        "[THREADS ABERTAS — lista atualizada; pendências anteriores ausentes foram resolvidas ou desmentidas]\n{}",
+                        lines.join("\n")
+                    ));
+                }
+            } else {
+                let added: Vec<String> = lines
+                    .iter()
+                    .zip(cur_hashes.iter())
+                    .filter(|(_, h)| !prev_set.contains(h.as_str()))
+                    .map(|(l, _)| l.clone())
+                    .collect();
+                if !added.is_empty() {
+                    out_sections.push(format!("{hdr}\n{}", added.join("\n")));
+                }
+            }
+            state.last_thread_hashes = cur_hashes;
             continue;
         }
         if let Some(tag) = line_section_tag(hdr) {
@@ -736,6 +854,12 @@ fn prepare_acp_prompt_and_state(
         } else {
             format!("{hdr}\n{body}")
         });
+    }
+    if reused && !saw_threads_section && !prev_thread_hashes.is_empty() {
+        out_sections.push(
+            "[THREADS ABERTAS — atualizadas]\nTodas as pendências anteriores foram resolvidas ou desmentidas.".to_owned(),
+        );
+        state.last_thread_hashes.clear();
     }
 
     let mut prompt_last = String::new();
@@ -3174,6 +3298,132 @@ Ei Arasy, lembra do cofre?\n\n\
         assert!(
             delta13.contains("Vou te chamar de Arasy a partir de hoje."),
             "Raw excerpt re-triggered >3 turns later must be re-delivered: {delta13}"
+        );
+    }
+
+    #[test]
+    fn acp_stable_memory_indices_prevent_chronological_collision() {
+        let sys = "Regras.\n\n[PERSONA DO USUÁRIO]\nO usuário interpreta Alex, controlado exclusivamente por ele.\n";
+        let turn1_user = "[CONTEXTO ATUAL DA HISTÓRIA — informação do narrador]\n\n\
+[CONHECIMENTO POR PERSONAGEM — sem metagaming]\n\
+Lia: sabe [M1]\n\
+Alex: sabe [M1]\n\n\
+[MEMÓRIAS RELEVANTES]\n\
+[M1] (EVENT, T4) Lia: A janela do segundo andar foi quebrada.\n\
+[FIM DO CONTEXTO]\n\n\
+Vamos checar lá em cima.";
+        let p1 = extract_turn_parts(&[
+            json!({"role": "system", "content": sys}),
+            json!({"role": "user", "content": turn1_user}),
+        ]);
+        let (seed, s1) = prepare_acp_prompt_and_state(&p1, None, Some("send"));
+        assert!(seed.contains("[M1] (EVENT, T4)"), "{seed}");
+        assert!(seed.contains("Lia: sabe [M1]"), "{seed}");
+
+        let saved = PersistedSession {
+            session_id: "sess-chrono".into(),
+            system_hash: p1.system_hash.clone(),
+            last_assistant_hashes: vec![sha256_hex("Lia: Vamos.")],
+            model: Some("gemini-helium".into()),
+            thought_level: Some("low".into()),
+            updated_at: 1,
+            context_state: s1,
+        };
+
+        // Turn 2: an older memory (T2) is retrieved and sorted chronologically BEFORE T4,
+        // so context.rs labels T2 as [M1] and T4 as [M2]. ACP must assign a fresh [M2] to T2
+        // instead of colliding with Turn 1's [M1] (T4), and scope closed-world to new [Mi] only.
+        let turn2_user = "[CONTEXTO ATUAL DA HISTÓRIA — informação do narrador]\n\n\
+[CONHECIMENTO POR PERSONAGEM — sem metagaming]\n\
+Lia: sabe [M1], [M2]\n\
+Alex: sabe [M1], [M2]\n\n\
+[MEMÓRIAS RELEVANTES]\n\
+[M1] (EVENT, T2) Alex: Alex chegou de trem na estação.\n\
+[M2] (EVENT, T4) Lia: A janela do segundo andar foi quebrada.\n\
+[FIM DO CONTEXTO]\n\n\
+E sobre a estação?";
+        let p2 = extract_turn_parts(&[
+            json!({"role": "system", "content": sys}),
+            json!({"role": "user", "content": "Vamos checar lá em cima."}),
+            json!({"role": "assistant", "content": "Lia: Vamos."}),
+            json!({"role": "user", "content": turn2_user}),
+        ]);
+        let (delta2, _) = prepare_acp_prompt_and_state(&p2, Some(&saved), Some("send"));
+        assert!(
+            delta2.contains("[M2] (EVENT, T2) Alex: Alex chegou de trem na estação."),
+            "Newly surfaced older memory must get stable [M2] without reusing [M1]: {delta2}"
+        );
+        assert!(
+            !delta2.contains("[M1]"),
+            "Already-active [M1] (T4) must not be collided with or re-sent: {delta2}"
+        );
+        assert!(
+            delta2.contains("Lia: sabe [M2]")
+                && delta2.contains("somente para os [Mi] novos abaixo"),
+            "Incremental knowledge must remap to [M2] and scope closed-world to newly delivered items: {delta2}"
+        );
+    }
+
+    #[test]
+    fn acp_resolved_threads_notify_persistent_session() {
+        let sys = "Regras.\n\n[PERSONA DO USUÁRIO]\nO usuário interpreta Alex, controlado exclusivamente por ele.\n";
+        let turn1_user = "[CONTEXTO ATUAL DA HISTÓRIA — informação do narrador]\n\n\
+[THREADS ABERTAS]\n\
+O mercenário atirador ainda está no prédio principal.\n\
+Encontro marcado com Tatiana às 20h.\n\
+[FIM DO CONTEXTO]\n\n\
+Vamos conversar.";
+        let p1 = extract_turn_parts(&[
+            json!({"role": "system", "content": sys}),
+            json!({"role": "user", "content": turn1_user}),
+        ]);
+        let (_, s1) = prepare_acp_prompt_and_state(&p1, None, Some("send"));
+        let saved1 = PersistedSession {
+            session_id: "sess-thr".into(),
+            system_hash: p1.system_hash.clone(),
+            last_assistant_hashes: vec![sha256_hex("Lia: Certo.")],
+            model: Some("gemini-helium".into()),
+            thought_level: Some("low".into()),
+            updated_at: 1,
+            context_state: s1,
+        };
+
+        // Turn 2: debunked sniper thread was resolved -> only the 20h meeting remains.
+        let turn2_user = "[CONTEXTO ATUAL DA HISTÓRIA — informação do narrador]\n\n\
+[THREADS ABERTAS]\n\
+Encontro marcado com Tatiana às 20h.\n\
+[FIM DO CONTEXTO]\n\n\
+Pronto, resolvido.";
+        let p2 = extract_turn_parts(&[
+            json!({"role": "system", "content": sys}),
+            json!({"role": "user", "content": "Vamos conversar."}),
+            json!({"role": "assistant", "content": "Lia: Certo."}),
+            json!({"role": "user", "content": turn2_user}),
+        ]);
+        let (delta2, s2) = prepare_acp_prompt_and_state(&p2, Some(&saved1), Some("send"));
+        assert!(
+            delta2.contains("lista atualizada; pendências anteriores ausentes foram resolvidas ou desmentidas")
+                && delta2.contains("Encontro marcado com Tatiana às 20h.")
+                && !delta2.contains("mercenário atirador"),
+            "ACP must explicitly supersede resolved threads instead of leaving them stale in session memory: {delta2}"
+        );
+
+        // Turn 3: all threads resolved -> section omitted by context.rs -> ACP emits closure notice.
+        let p3 = extract_turn_parts(&[
+            json!({"role": "system", "content": sys}),
+            json!({"role": "user", "content": "Pronto, resolvido."}),
+            json!({"role": "assistant", "content": "Lia: Ótimo."}),
+            json!({"role": "user", "content": "Vamos jantar."}),
+        ]);
+        let saved2 = PersistedSession {
+            last_assistant_hashes: vec![sha256_hex("Lia: Ótimo.")],
+            context_state: s2,
+            ..saved1
+        };
+        let (delta3, _) = prepare_acp_prompt_and_state(&p3, Some(&saved2), Some("send"));
+        assert!(
+            delta3.contains("Todas as pendências anteriores foram resolvidas ou desmentidas."),
+            "Clearing all open threads must notify persistent ACP session: {delta3}"
         );
     }
 

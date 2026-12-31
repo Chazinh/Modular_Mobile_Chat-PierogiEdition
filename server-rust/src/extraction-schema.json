@@ -93,18 +93,19 @@
     },
     "facts": {
       "type": "array",
+      "maxItems": 6,
       "items": {
         "type": "object",
         "properties": {
           "kind": {
             "type": "string",
             "enum": [
-              "CHARACTER_FACT",
-              "USER_FACT",
-              "RELATIONSHIP",
               "EVENT",
               "SECRET",
               "PROMISE",
+              "RELATIONSHIP",
+              "CHARACTER_FACT",
+              "USER_FACT",
               "PREFERENCE",
               "WORLD_FACT",
               "OBJECT",
@@ -130,8 +131,8 @@
           "visibility": {
             "type": "string",
             "enum": [
-              "public",
-              "private"
+              "private",
+              "public"
             ]
           },
           "replaces": {
@@ -278,12 +279,14 @@
     },
     "open_threads": {
       "type": "array",
+      "maxItems": 3,
       "items": {
         "type": "string"
       }
     },
     "resolved_threads": {
       "type": "array",
+      "maxItems": 6,
       "items": {
         "type": "string"
       }

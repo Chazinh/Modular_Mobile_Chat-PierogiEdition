@@ -628,11 +628,11 @@ impl Runner {
                 _ => 450,
             }
         } else if level == 0 {
-            4000
+            6000
         } else if level == 1 {
-            2800
+            3400
         } else {
-            1800
+            2000
         };
         for (_, _, text) in rules::chunks(&full, chunk_size, 100) {
             let retrieval = if level == 0 && !backend.compact() {
@@ -743,17 +743,28 @@ impl Runner {
                 let kind = f["kind"].as_str().unwrap_or("EVENT");
 
                 let mut deterministic_witnesses = HashSet::new();
+                let mut explicit_unaware = HashSet::new();
 
-                // 1. Explicit knowledge attribution with valid witnessed state
+                // 1. Explicit knowledge attribution with valid witnessed state (and track explicit unaware)
                 if let Some(knows) = f["knowledge"].as_array() {
                     for k in knows {
                         let who = s(k, "who");
                         let state = k["state"].as_str().unwrap_or("knows");
                         let via = k["via"].as_str().unwrap_or("witnessed");
-                        if state != "unaware" && via == "witnessed" && !who.is_empty() {
-                            let w_key = rules::key(&who);
-                            if present.iter().any(|p| rules::key(p.as_str().unwrap_or_default()) == w_key) {
-                                deterministic_witnesses.insert(who);
+                        if who.is_empty() {
+                            continue;
+                        }
+                        let w_key = rules::key(&who);
+                        if state == "unaware" {
+                            explicit_unaware.insert(w_key);
+                            continue;
+                        }
+                        if via == "witnessed" {
+                            if let Some(matched) = present.iter().filter_map(Value::as_str).find(|p| {
+                                let pk = rules::key(p);
+                                pk == w_key || pk.split_whitespace().next() == Some(w_key.as_str())
+                            }) {
+                                deterministic_witnesses.insert(matched.to_string());
                             }
                         }
                     }
@@ -763,25 +774,40 @@ impl Runner {
                 for p_val in &present {
                     let p_name = p_val.as_str().unwrap_or_default();
                     let p_key = rules::key(p_name);
-                    if p_key.is_empty() {
+                    if p_key.is_empty() || explicit_unaware.contains(&p_key) {
                         continue;
                     }
-                    let in_subject = !subject.is_empty() && rules::key(&subject).contains(&p_key);
-                    let in_content = !content.is_empty() && rules::key(&content).contains(&p_key);
-                    let is_speaker = !speaker.is_empty() && rules::key(speaker) == p_key;
+                    let first = p_key.split_whitespace().next().unwrap_or_default();
+                    let subj_k = rules::key(&subject);
+                    let cont_k = rules::key(&content);
+                    let spk_k = rules::key(speaker);
+                    let in_subject = !subj_k.is_empty()
+                        && (subj_k.contains(&p_key) || (first.len() >= 3 && subj_k.contains(first)));
+                    let in_content = !cont_k.is_empty()
+                        && (cont_k.contains(&p_key) || (first.len() >= 3 && cont_k.contains(first)));
+                    let is_speaker = !spk_k.is_empty() && (spk_k == p_key || spk_k == first);
 
                     if in_subject || in_content || is_speaker {
                         deterministic_witnesses.insert(p_name.to_string());
                     }
                 }
 
-                // 3. For public, non-secret events without specific individual participants,
-                // present characters witness the public scene event.
-                // Private/secret events are NEVER defaulted to all present!
-                if deterministic_witnesses.is_empty() && visibility != "private" && kind != "SECRET" {
+                // 3. For non-SECRET scene events/dialogues, ALL physically present characters
+                // in the scene (not explicitly marked unaware) witnessed/heard what occurred in
+                // that room, while absent characters remain strictly excluded (anti-metagaming).
+                // SECRET facts stay strictly restricted to explicit witnesses/participants.
+                if kind != "SECRET" {
+                    let _ = visibility;
                     for p_val in &present {
                         if let Some(p_name) = p_val.as_str() {
-                            deterministic_witnesses.insert(p_name.to_string());
+                            let p_key = rules::key(p_name);
+                            let first = p_key.split_whitespace().next().unwrap_or_default();
+                            if !p_key.is_empty()
+                                && !explicit_unaware.contains(&p_key)
+                                && !explicit_unaware.contains(first)
+                            {
+                                deterministic_witnesses.insert(p_name.to_string());
+                            }
                         }
                     }
                 }
@@ -1275,7 +1301,7 @@ fn compact_excerpt(text: &str, limit: usize) -> String {
 }
 fn compact_extraction_prompt(persona: &str) -> String {
     format!(
-        "Extraia memória narrativa em português do fragmento integral. Responda somente JSON conforme o schema, com todos os campos obrigatórios e listas vazias quando ausentes. No máximo 5 fatos essenciais. Em cast, inclua SOMENTE personagens NOVOS introduzidos neste turno ou já existentes em ELENCO apenas quando ganharem novo apelido/codinome/título (envie description=\"\" nesse caso); NUNCA altere papel, gênero ou parentesco já definidos em ELENCO. Preserve literalmente apelidos, codinomes e títulos dados a personagens (registrando quem deu, significado/contexto em facts e o apelido em cast.aliases). Não invente acontecimentos, relações ou conhecimento; vocativos afetivos (\"meu filho\", \"irmão\", \"tia\") não criam parentesco real. A persona {persona} é controlada pelo usuário. Em relationships, forneça objetos com a, b e description para vínculos estabelecidos/alterados sem contradizer parentescos existentes. Em open_threads/resolved_threads, liste pendências narrativas curtas. Preserve autor original de citações/imitações: attribution.quote deve ser trecho exato e originalSpeaker/sourceId devem corresponder à proveniência fornecida; comentários fora das aspas são separados. Resuma apenas fatos ocorridos; cenas, personagens, segredos, relações e pendências devem ser suportados pelo texto. Não exponha segredos a quem não sabe."
+        "Extraia memória narrativa em português do fragmento integral. Responda somente JSON conforme o schema, com todos os campos obrigatórios e listas vazias quando ausentes. No máximo 5 fatos essenciais (use o kind real como EVENT/SECRET/PROMISE/RELATIONSHIP, não rotule tudo como CHARACTER_FACT; use visibility=\"private\" para fatos locais da cena). ACONTECEU vs. APENAS DITO: separe estritamente o que aconteceu fisicamente na cena de hipóteses, condicionais (\"poderia ter...\", \"se...\"), blefes, mentiras ou opiniões apenas ditas em fala — nunca grave fala condicional/blefe como fato físico consumado, não inverta números/negações/destinatários, e quando um blefe anterior for desmentido preencha replaces e liste as pendências desmentidas em resolved_threads (nunca copie threads antigas para open_threads). Em cast, inclua SOMENTE personagens NOVOS introduzidos neste turno ou já existentes em ELENCO apenas quando ganharem novo apelido/codinome/título (envie description=\"\" nesse caso); NUNCA altere papel, gênero ou parentesco já definidos em ELENCO. Preserve literalmente apelidos, codinomes e títulos dados a personagens (registrando quem deu, significado/contexto em facts e o apelido em cast.aliases). Não invente acontecimentos, relações ou conhecimento; vocativos afetivos (\"meu filho\", \"irmão\", \"tia\") não criam parentesco real. A persona {persona} é controlada pelo usuário. Em relationships, forneça objetos com a, b e description para vínculos estabelecidos/alterados sem contradizer parentescos existentes. Em open_threads/resolved_threads, liste pendências narrativas curtas. Preserve autor original de citações/imitações: attribution.quote deve ser trecho exato e originalSpeaker/sourceId devem corresponder à proveniência fornecida; comentários fora das aspas são separados. Resuma apenas fatos ocorridos; cenas, personagens, segredos, relações e pendências devem ser suportados pelo texto. Não exponha segredos a quem não sabe."
     )
 }
 
@@ -1287,7 +1313,7 @@ pub fn episode_prompt(persona: &str, compact: bool) -> String {
              1. Ponto de vista: use 3ª pessoa nominativa para todos os personagens. A persona {persona} é o usuário; use o nome dela, nunca 'usuário', 'você', 'eu' ou 'narrador'.\n\
              2. Atmosfera emocional: preserve o clima (tensão, ternura, desconfiança, cumplicidade, medo) e o tom literário da cena, evitando relatórios clínicos ou listas secas.\n\
              3. Dinâmica interpessoal: registre como a relação e a postura psicológica dos personagens mudaram (quem confrontou, cedeu, se aproximou ou desconfiou).\n\
-             4. Fatos e revelações: destaque decisões cruciais, segredos descobertos e fatos determinantes com nomes explícitos.\n\
+             4. Fatos e revelações: destaque decisões cruciais, segredos descobertos e fatos determinantes com nomes explícitos, separando rigorosamente o que aconteceu fisicamente do que foi apenas dito, blefado ou hipotetizado em fala.\n\
              5. Compromissos e âncoras: explicite promessas feitas, pendências não resolvidas e a postura com que os personagens terminaram a cena, servindo de elo para a próxima.\n\
              6. Ordem cronológica estrita: narre os acontecimentos na sequência exata em que ocorreram do início ao fim do trecho, sem inverter causa e efeito nem misturar momentos.\n\
              Responda SOMENTE em JSON no formato: {{\"summary\": \"...\"}}"
@@ -1306,8 +1332,9 @@ pub fn episode_prompt(persona: &str, compact: bool) -> String {
              3. Dinâmica Interpessoal e Postura Psicológica:\n\
                 - Explicite a evolução relacional: quem ganhou influência, quem se abriu, quem recuou, atritos velados ou vínculos consolidados.\n\
                 - Descreva a postura psicológica dos participantes (ex.: defensivo, provocador, relutante, afetuoso).\n\
-             4. Revelações, Segredos e Decisões Críticas:\n\
+             4. Revelações, Segredos e Fatos Ocorridos vs. Apenas Ditos:\n\
                 - Registre decisões determinantes, segredos compartilhados ou revelados e reviravoltas que alteram os rumos da história.\n\
+                - Distinga estritamente acontecimentos físicos ocorridos na cena de hipóteses, condicionais, blefes ou opiniões apenas ditas em diálogo; nunca resuma uma mentira ou suposição falada como se fosse fato real.\n\
              5. Compromissos em Aberto e Âncora de Transição (Fronteira Narrativa):\n\
                 - Explicite promessas firmadas, dívidas morais, planos combinados e questões que ficaram pendentes para o futuro.\n\
                 - A última frase DEVE ancorar o estado psicológico e situacional exato em que os personagens terminaram o episódio, fornecendo uma transição fluida para o diálogo que se segue.\n\
@@ -1325,7 +1352,7 @@ pub fn episode_reduce_prompt(persona: &str, compact: bool) -> String {
          Consolide TODAS as partes em UM único parágrafo coeso e denso em português ({sentence_range} frases, até 900 caracteres), sem repetir informações nem perder o miolo do episódio.\n\
          Regras obrigatórias:\n\
          1. Use 3ª pessoa nominativa para todos os personagens (use '{persona}', nunca 'usuário', 'você', 'eu' ou 'narrador').\n\
-         2. Preserve mudanças permanentes de estado, decisões irreversíveis, segredos revelados, apelidos/nomes novos e viradas relacionais.\n\
+         2. Preserve mudanças permanentes de estado, decisões irreversíveis, segredos revelados, apelidos/nomes novos e viradas relacionais, sem transformar hipóteses, blefes ou falas condicionais em fatos físicos ocorridos.\n\
          3. Preserve promessas, conflitos em aberto e o estado emocional/situacional exato ao FIM do episódio.\n\
          4. Ordem cronológica estrita: mantenha rigorosamente a sequência temporal da Parte 1 até a última parte, sem inverter a ordem dos acontecimentos, descobertas ou causa e efeito.\n\
          Responda SOMENTE em JSON no formato: {{\"summary\": \"...\"}}"
@@ -1573,7 +1600,7 @@ pub fn sanitize_extraction(raw: &Value) -> Result<Value> {
         .and_then(Value::as_str)
         .unwrap_or_default();
 
-    for f in facts_arr.into_iter().flatten().take(14) {
+    for f in facts_arr.into_iter().flatten().take(8) {
         let content_val = if !f["content"].is_null() {
             &f["content"]
         } else if !f["fato"].is_null() {
@@ -1722,15 +1749,15 @@ pub fn sanitize_extraction(raw: &Value) -> Result<Value> {
             out["relationships"].as_array_mut().unwrap().push(rel);
         }
     }
-    for (k, source, alt) in [
-        ("openThreads", "open_threads", "pendencias"),
-        ("resolvedThreads", "resolved_threads", "resolvidas"),
+    for (k, source, alt, cap) in [
+        ("openThreads", "open_threads", "pendencias", 3usize),
+        ("resolvedThreads", "resolved_threads", "resolvidas", 6usize),
     ] {
         let list = raw[source]
             .as_array()
             .or_else(|| raw[k].as_array())
             .or_else(|| raw[alt].as_array());
-        for t in list.into_iter().flatten().take(5) {
+        for t in list.into_iter().flatten().take(cap) {
             out[k].as_array_mut().unwrap().push(clean(t, 220));
         }
     }

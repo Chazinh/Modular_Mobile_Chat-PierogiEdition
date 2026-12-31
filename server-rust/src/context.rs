@@ -642,7 +642,7 @@ pub fn assemble(
         "ESTILO E LIMITES OBRIGATÓRIOS: {size_reminder}; {ratio_reminder}{monologue_reminder}{pacing_reminder}"
     );
     let tail = format!(
-        "[Lembrete: pt-BR; {format_short}; {style_reminder}; {where_to}; não escreva nada por {persona}{global_anchor}; sem metagaming: personagens ausentes nos turnos anteriores NÃO sabem e NUNCA agem sobre o que foi dito ou ocorrido fora de sua presença (só passam a saber se forem expressamente informados em cena); desambiguação de posse e parentesco: siga a matriz de POV — pertences e familiares pertencem estritamente ao respectivo dono; use 'sua/seu' apenas ao falar com o dono, 'meu/minha' para si mesmo e nomes explícitos entre terceiros e na narração; sem recapitular nem parafrasear o que acabou de acontecer: avance a cena.]"
+        "[Lembrete: pt-BR; {format_short}; {style_reminder}; {where_to}; distinga fato ocorrido na cena do que foi apenas dito/hipotetizado/blefado em fala; não escreva nada por {persona}{global_anchor}; sem metagaming: personagens ausentes nos turnos anteriores NÃO sabem e NUNCA agem sobre o que foi dito ou ocorrido fora de sua presença (só passam a saber se forem expressamente informados em cena); desambiguação de posse e parentesco: siga a matriz de POV — pertences e familiares pertencem estritamente ao respectivo dono; use 'sua/seu' apenas ao falar com o dono, 'meu/minha' para si mesmo e nomes explícitos entre terceiros e na narração; sem recapitular nem parafrasear o que acabou de acontecer: avance a cena.]"
     );
     let mut pinned_ids = HashSet::new();
     let pinned = array(&data["pinned"])
@@ -1193,10 +1193,12 @@ pub fn assemble(
             compression.push("linha do tempo reduzida".into());
             continue;
         }
-        if total > soft && level + 1 < ladder.len() && ladder[level + 1].min(available.len()) < take
+        if total > soft
+            && let Some(next_level) = ((level + 1)..ladder.len())
+                .find(|&idx| ladder[idx].min(available.len()) < take)
         {
-            level += 1;
-            let next_take = ladder[level];
+            level = next_level;
+            let next_take = ladder[level].min(available.len());
             if next_take < minimum {
                 compression.push(format!(
                     "histórico resumido por episódios verificados; {} pares recentes",

@@ -689,13 +689,26 @@ impl Database {
                     }
                 });
             let mut seen = HashSet::new();
-            let mut inserted_positive = 0usize;
             for k in &knows {
-                let name = s(k, "who");
-                let key = rules::key(&name);
-                if key.is_empty() || !seen.insert(key.clone()) {
+                let raw_name = s(k, "who");
+                let raw_key = rules::key(&raw_name);
+                if raw_key.is_empty() {
                     continue;
                 }
+                let key = resolve_present_key(&raw_key, &present);
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                let name = if key != raw_key {
+                    let row = self.resolve_cast(&c, &key)?;
+                    row["name"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or(raw_name)
+                } else {
+                    raw_name
+                };
                 let state = k["state"].as_str().unwrap_or("knows");
                 let via = k["via"].as_str().unwrap_or("witnessed");
                 let evidence = s(k, "evidence");
@@ -718,13 +731,12 @@ impl Database {
                             continue;
                         }
                     }
-                    inserted_positive += 1;
                 }
                 self.exec("INSERT INTO knowledge_events(id,conv_id,memory_id,entity_key,entity_name,state,via,belief,evidence,source_interaction_id,source_version_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",&[json!(id()),json!(c),json!(mid),json!(key),json!(name),json!(if ["knows","believes","unaware"].contains(&state){state}else{"knows"}),json!(effective_via),k["belief"].clone(),json!(evidence),json!(iid),p["versionId"].clone(),json!(now())])?;
             }
-            if kind != "SECRET" && inserted_positive == 0 {
+            if kind != "SECRET" {
                 for key in &witnesses {
-                    if !present.contains(key) {
+                    if !present.contains(key) || !seen.insert(key.clone()) {
                         continue;
                     }
                     let row = self.resolve_cast(&c, key)?;
@@ -871,6 +883,54 @@ impl Database {
             }
         }
         let (_, mut threads) = self.story_at(&c, &before)?;
+        // Resolve threads BEFORE inserting new open_threads so a small extractor echoing a
+        // resolved/debunked thread into `open_threads` in the same turn cannot reopen it.
+        let mut resolved_texts: Vec<String> = Vec::new();
+        let mut resolved_ids: HashSet<String> = HashSet::new();
+        for t in ext["resolvedThreads"]
+            .as_array()
+            .or(ext["resolved_threads"].as_array())
+            .into_iter()
+            .flatten()
+            .take(6)
+        {
+            let res_text = t.as_str().unwrap_or_default().trim();
+            if res_text.len() < 4 {
+                continue;
+            }
+            resolved_texts.push(res_text.to_owned());
+            let res_toks = rules::tokens(res_text);
+            let res_key = rules::fact_key(res_text);
+            let best_hit = threads
+                .iter()
+                .filter(|o| !resolved_ids.contains(&s(o, "id")))
+                .filter_map(|o| {
+                    let o_text = s(o, "text");
+                    let jac = rules::jaccard(&o_text, res_text);
+                    let ov = rules::overlap(&rules::tokens(&o_text), &res_toks);
+                    let o_key = rules::fact_key(&o_text);
+                    let sub = !res_key.is_empty()
+                        && !o_key.is_empty()
+                        && (o_key.contains(&res_key) || res_key.contains(&o_key));
+                    if jac >= 0.4 || (ov >= 0.65 && res_toks.len() >= 3) || sub {
+                        Some((jac.max(ov), o))
+                    } else {
+                        None
+                    }
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, o)| o.clone());
+            if let Some(hit) = best_hit {
+                let hid = s(&hit, "id");
+                resolved_ids.insert(hid.clone());
+                resolved_texts.push(s(&hit, "text"));
+                self.exec(
+                    "UPDATE threads SET resolved_interaction_id=?,status='resolved' WHERE id=?",
+                    &[json!(iid), json!(hid)],
+                )?;
+            }
+        }
+        threads.retain(|o| !resolved_ids.contains(&s(o, "id")));
         for t in ext["openThreads"]
             .as_array()
             .or(ext["open_threads"].as_array())
@@ -878,34 +938,24 @@ impl Database {
             .flatten()
             .take(5)
         {
-            let text = t.as_str().unwrap_or_default();
-            if text.len() < 6
-                || threads
-                    .iter()
-                    .any(|o| rules::jaccard(&s(o, "text"), text) >= 0.6)
-            {
+            let text = t.as_str().unwrap_or_default().trim();
+            if text.len() < 6 {
+                continue;
+            }
+            let text_toks = rules::tokens(text);
+            let already_open = threads
+                .iter()
+                .any(|o| rules::jaccard(&s(o, "text"), text) >= 0.6);
+            let just_resolved = resolved_texts.iter().any(|r| {
+                rules::jaccard(r, text) >= 0.4
+                    || (text_toks.len() >= 3 && rules::overlap(&rules::tokens(r), &text_toks) >= 0.65)
+            });
+            if already_open || just_resolved {
                 continue;
             }
             let tid = id();
             self.exec("INSERT INTO threads(id,conv_id,text,opened_interaction_id,created_at) VALUES(?,?,?,?,?)",&[json!(tid),json!(c),json!(rules::clip(text,240)),json!(iid),json!(now())])?;
             threads.push(json!({"id":tid,"text":text}));
-        }
-        for t in ext["resolvedThreads"]
-            .as_array()
-            .or(ext["resolved_threads"].as_array())
-            .into_iter()
-            .flatten()
-            .take(5)
-        {
-            if let Some(hit) = threads
-                .iter()
-                .find(|o| rules::jaccard(&s(o, "text"), t.as_str().unwrap_or_default()) >= 0.4)
-            {
-                self.exec(
-                    "UPDATE threads SET resolved_interaction_id=?,status='resolved' WHERE id=?",
-                    &[json!(iid), hit["id"].clone()],
-                )?;
-            }
         }
         if let Some(summary) = ext["summary"].as_str().filter(|s| !s.trim().is_empty()) {
             self.exec("INSERT OR REPLACE INTO interaction_notes(interaction_id,conv_id,seq,summary,version_ids_json,created_at) VALUES(?,?,?,?,?,?)",&[json!(iid),json!(c),json!(seq),json!(summary),json!(json!(selected).to_string()),json!(now())])?;
@@ -1212,6 +1262,24 @@ fn find_superseded_memory(
         }
     }
     best.map(|(_, id)| id)
+}
+
+/// Maps a short first-name key (e.g. "anna" or "victor") to the unique canonical full-name
+/// key present in `present` (e.g. "anna nowak" or "victor guilherme") to avoid split keys.
+fn resolve_present_key(key: &str, present: &HashSet<String>) -> String {
+    if present.contains(key) || key.len() < 2 {
+        return key.to_owned();
+    }
+    let mut matched: Option<&String> = None;
+    for p in present {
+        if p.split_whitespace().next() == Some(key) {
+            if matched.is_some() {
+                return key.to_owned();
+            }
+            matched = Some(p);
+        }
+    }
+    matched.cloned().unwrap_or_else(|| key.to_owned())
 }
 
 /// Field omitted by the model: null or empty text.

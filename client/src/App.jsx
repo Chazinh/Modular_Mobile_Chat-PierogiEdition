@@ -653,7 +653,7 @@ export default function App() {
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-                <img src="/icons/pierogi-dark-tile-192.png?v=5.0.6" alt="" className="mb-4 h-16 w-16 rounded-2xl opacity-90 shadow-xl" />
+                <img src="/icons/pierogi-dark-tile-192.png?v=5.0.7" alt="" className="mb-4 h-16 w-16 rounded-2xl opacity-90 shadow-xl" />
                 <h2 className="text-lg font-semibold text-white">{tr("ModularChat")}</h2>
                 <p className="mt-1 max-w-xs text-sm text-textMuted">
                   {tr("Selecione uma conversa na barra lateral ou inicie um novo chat.")}

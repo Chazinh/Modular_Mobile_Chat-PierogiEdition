@@ -1,4 +1,4 @@
-//! Safe installation engine for ModularChat 5.0.6:
+//! Safe installation engine for ModularChat 5.0.7:
 //! - Extracts embedded compressed `.tar.gz` payload strictly into `%TEMP%\ModularChat-Setup-<pid>-<rand>\`.
 //! - RAII `TempStagingGuard` ALWAYS cleans up that temp staging directory on exit/error.
 //! - Preserves 100% of existing personal data files (vault, keys, providers.json, remote-llm.json, .env, backups).
@@ -271,7 +271,7 @@ pub fn run_install(
 
 fn write_install_manifest(options: &InstallOptions) -> Result<(), String> {
     let manifest = json!({
-        "version": "5.0.6",
+        "version": "5.0.7",
         "installDir": options.install_dir.to_string_lossy(),
         "dataDir": options.data_dir.to_string_lossy(),
         "language": options.language.code(),
@@ -284,7 +284,7 @@ fn write_install_manifest(options: &InstallOptions) -> Result<(), String> {
 
 fn write_uninstall_script(options: &InstallOptions) -> Result<(), String> {
     let script = format!(
-        r#"# ModularChat 5.0.6 Safe Uninstaller
+        r#"# ModularChat 5.0.7 Safe Uninstaller
 # Removes application binaries & shortcuts while PRESERVING your personal Data Directory by default.
 $ErrorActionPreference = 'SilentlyContinue'
 $InstallDir = '{}'
@@ -303,12 +303,12 @@ foreach ($rel in @('ModularChat.exe','modularchat-server.exe','client-dist','ass
 
 $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\ModularChat'
 if (Test-Path -LiteralPath $startMenuDir) {{ Remove-Item -LiteralPath $startMenuDir -Recurse -Force -ErrorAction SilentlyContinue }}
-$desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'ModularChat 5.0.6.lnk'
+$desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'ModularChat 5.0.7.lnk'
 if (Test-Path -LiteralPath $desktopLnk) {{ Remove-Item -LiteralPath $desktopLnk -Force -ErrorAction SilentlyContinue }}
 
 Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ModularChat' -Force -ErrorAction SilentlyContinue
 
-Write-Host 'ModularChat 5.0.6 application files removed.'
+Write-Host 'ModularChat 5.0.7 application files removed.'
 Write-Host "Your personal data directory was PRESERVED untouched at: $DataDir"
 "#,
         options.install_dir.to_string_lossy().replace('\'', "''"),
@@ -374,7 +374,7 @@ fn ps_escape(s: &str) -> String {
 
 fn create_shortcut(lnk_path: &Path, target_exe: &Path, working_dir: &Path, icon_path: &Path) {
     let script = format!(
-        "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{}'); $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.IconLocation = '{}'; $s.Description = 'ModularChat 5.0.6 Server Manager'; $s.Save()",
+        "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{}'); $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.IconLocation = '{}'; $s.Description = 'ModularChat 5.0.7 Server Manager'; $s.Save()",
         ps_escape(&lnk_path.to_string_lossy()),
         ps_escape(&target_exe.to_string_lossy()),
         ps_escape(&working_dir.to_string_lossy()),
@@ -396,7 +396,7 @@ fn create_start_menu_shortcut(options: &InstallOptions) {
         .join("Start Menu")
         .join("Programs")
         .join("ModularChat")
-        .join("ModularChat 5.0.6.lnk");
+        .join("ModularChat 5.0.7.lnk");
     let exe = options.install_dir.join("ModularChat.exe");
     let ico = options.install_dir.join("assets").join("pierogi.ico");
     create_shortcut(&lnk, &exe, &options.install_dir, &ico);
@@ -408,7 +408,7 @@ fn create_desktop_shortcut(options: &InstallOptions) {
     };
     let lnk = PathBuf::from(profile)
         .join("Desktop")
-        .join("ModularChat 5.0.6.lnk");
+        .join("ModularChat 5.0.7.lnk");
     let exe = options.install_dir.join("ModularChat.exe");
     let ico = options.install_dir.join("assets").join("pierogi.ico");
     create_shortcut(&lnk, &exe, &options.install_dir, &ico);
@@ -421,8 +421,8 @@ fn register_hkcu_uninstaller(options: &InstallOptions) {
     let script = format!(
         "$k = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ModularChat'; \
          New-Item -Path $k -Force | Out-Null; \
-         Set-ItemProperty -Path $k -Name 'DisplayName' -Value 'ModularChat 5.0.6'; \
-         Set-ItemProperty -Path $k -Name 'DisplayVersion' -Value '5.0.6'; \
+         Set-ItemProperty -Path $k -Name 'DisplayName' -Value 'ModularChat 5.0.7'; \
+         Set-ItemProperty -Path $k -Name 'DisplayVersion' -Value '5.0.7'; \
          Set-ItemProperty -Path $k -Name 'Publisher' -Value 'ModularChat (Pierogi Edition)'; \
          Set-ItemProperty -Path $k -Name 'InstallLocation' -Value '{install_dir}'; \
          Set-ItemProperty -Path $k -Name 'DisplayIcon' -Value '{icon}'; \
@@ -487,9 +487,9 @@ mod tests {
         assert!(install_dir.join("install-manifest.json").is_file());
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(install_dir.join("install-manifest.json")).unwrap()).unwrap();
-        assert_eq!(manifest["version"].as_str(), Some("5.0.6"));
+        assert_eq!(manifest["version"].as_str(), Some("5.0.7"));
         let uninstall_text = std::fs::read_to_string(install_dir.join("uninstall.ps1")).unwrap();
-        assert!(uninstall_text.contains("ModularChat 5.0.6.lnk"));
+        assert!(uninstall_text.contains("ModularChat 5.0.7.lnk"));
         assert!(summary.installed_files >= 5);
         assert_eq!(progress_steps.last().map(|p| p.0), Some(100));
 
