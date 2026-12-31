@@ -6,6 +6,7 @@ import BrainIcon from './BrainIcon.jsx';
 import { api, config } from '../api.js';
 import { Avatar, timeAgo, useLongPress } from '../ui.jsx';
 import { plainText } from '../format.js';
+import { isPcConnectedKind } from '../ui-helpers.js';
 import { Sheet, SheetButton } from './Sheet.jsx';
 import AvatarViewerModal from './AvatarViewerModal.jsx';
 import RenameModal from './RenameModal.jsx';
@@ -98,7 +99,7 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
       el.removeEventListener('touchcancel', cancel);
     };
   }, []);
-  const isPc = config.kind === 'pc';
+  const isPc = isPcConnectedKind(config.kind);
   const statusLabel = status === 'online'
     ? (isPc ? tr('Conectado ao PC') : tr('Host local (AutoHost)'))
     : status === 'offline'

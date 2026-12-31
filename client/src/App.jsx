@@ -19,6 +19,15 @@ import ConnectionLossModal from './components/ConnectionLossModal.jsx';
 import QrPairingConfirmModal from './components/QrPairingConfirmModal.jsx';
 import { shouldShowServerSetup } from './mobile-settings.js';
 import { extractPairingFromLocation, stripPairingParamsFromUrl } from './hosting-pairing.js';
+import {
+  DESKTOP_SIDEBAR_DEFAULT,
+  DESKTOP_SIDEBAR_MAX,
+  DESKTOP_SIDEBAR_MIN,
+  chatZoomKeyAction,
+  clampChatZoom,
+  clampSidebarWidth,
+  stepChatZoom,
+} from './ui-helpers.js';
 
 // Keeps the reference of items that did not change between two lists from the server (rows are memoized).
 function shareItems(prev, next) {
@@ -80,6 +89,26 @@ export default function App() {
   const wasOnPcRef = useRef(config.kind === 'pc');
   const [fontSize, setFontSize] = useFontSize();
   const isDesktop = useIsDesktop(960);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    try {
+      return clampSidebarWidth(localStorage.getItem('mc.desktopSidebarWidth'), typeof window !== 'undefined' ? window.innerWidth : 1280);
+    } catch {
+      return DESKTOP_SIDEBAR_DEFAULT;
+    }
+  });
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [chatZoom, setChatZoom] = useState(() => {
+    try {
+      return clampChatZoom(localStorage.getItem('mc.desktopChatZoom'));
+    } catch {
+      return 1;
+    }
+  });
+  const desktopShellRef = useRef(null);
+  const desktopMainRef = useRef(null);
+  const activeDesktopPaneRef = useRef(null); // 'sidebar' | 'chat' | null
+  const sidebarWidthRef = useRef(sidebarWidth);
+  sidebarWidthRef.current = sidebarWidth;
   const refreshTimer = useRef(null);
   const softRetriedRef = useRef(false);
   const listViewRef = useRef(null);
@@ -92,6 +121,84 @@ export default function App() {
   useEffect(() => {
     if (config.kind === 'pc') wasOnPcRef.current = true;
   }, [kind]);
+
+  useEffect(() => {
+    if (!isDesktop) return undefined;
+    const onResize = () => {
+      setSidebarWidth((prev) => clampSidebarWidth(prev, window.innerWidth));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [isDesktop]);
+
+  useEffect(() => {
+    try { localStorage.setItem('mc.desktopSidebarWidth', String(sidebarWidth)); } catch { /* no storage */ }
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    try { localStorage.setItem('mc.desktopChatZoom', String(chatZoom)); } catch { /* no storage */ }
+  }, [chatZoom]);
+
+  const startSidebarResize = useCallback((e) => {
+    if (!isDesktop || e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidthRef.current;
+    let latest = startWidth;
+    setResizingSidebar(true);
+    const prevCursor = document.body.style.cursor;
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    const onMove = (ev) => {
+      latest = clampSidebarWidth(startWidth + (ev.clientX - startX), window.innerWidth);
+      if (desktopShellRef.current) {
+        desktopShellRef.current.style.setProperty('--mc-sidebar-w', `${latest}px`);
+      }
+    };
+    const finish = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevSelect;
+      setResizingSidebar(false);
+      setSidebarWidth(latest);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  }, [isDesktop]);
+
+  // Desktop-only chat-area zoom (Ctrl/Cmd + / - / 0 and Ctrl/Cmd + wheel when chat pane is selected).
+  useEffect(() => {
+    if (!isDesktop || !openId) return undefined;
+    const isChatPaneActive = () => {
+      if (activeDesktopPaneRef.current === 'chat') return true;
+      const main = desktopMainRef.current;
+      return !!(main && document.activeElement && main.contains(document.activeElement));
+    };
+    const onKeyDown = (e) => {
+      const action = chatZoomKeyAction(e);
+      if (action === null || !isChatPaneActive()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setChatZoom((z) => stepChatZoom(z, action));
+    };
+    const main = desktopMainRef.current;
+    const onWheel = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      activeDesktopPaneRef.current = 'chat';
+      e.preventDefault();
+      setChatZoom((z) => stepChatZoom(z, e.deltaY < 0 ? 1 : -1));
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    main?.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      main?.removeEventListener('wheel', onWheel);
+    };
+  }, [isDesktop, openId]);
 
   useLayer(!!openId, () => setOpenId(null));
   useLayer(globalOpen, () => setGlobalOpen(false));
@@ -481,14 +588,54 @@ export default function App() {
   return (
     <>
       {isDesktop ? (
-        <div className="mc-desktop-shell">
-          <aside className="mc-desktop-sidebar flex flex-col">
+        <div
+          ref={desktopShellRef}
+          className={`mc-desktop-shell ${resizingSidebar ? 'mc-desktop-resizing' : ''}`}
+          style={{ '--mc-sidebar-w': `${sidebarWidth}px` }}
+        >
+          <aside
+            className="mc-desktop-sidebar flex flex-col"
+            onPointerDownCapture={() => { activeDesktopPaneRef.current = 'sidebar'; }}
+            onFocusCapture={() => { activeDesktopPaneRef.current = 'sidebar'; }}
+          >
             <ChatList {...listProps} hostStatus={!openId && !globalOpen ? hostStatus : null} desktopSidebar activeChatId={openId} />
           </aside>
-          <main className="mc-desktop-main">
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label={tr("Redimensionar barra lateral")}
+            aria-valuemin={DESKTOP_SIDEBAR_MIN}
+            aria-valuemax={DESKTOP_SIDEBAR_MAX}
+            aria-valuenow={sidebarWidth}
+            title={tr("Arraste para redimensionar · clique duplo para restaurar")}
+            onPointerDown={startSidebarResize}
+            onDoubleClick={() => setSidebarWidth(DESKTOP_SIDEBAR_DEFAULT)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                setSidebarWidth((w) => clampSidebarWidth(w - 16, window.innerWidth));
+              } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                setSidebarWidth((w) => clampSidebarWidth(w + 16, window.innerWidth));
+              } else if (e.key === 'Home') {
+                e.preventDefault();
+                setSidebarWidth(DESKTOP_SIDEBAR_DEFAULT);
+              }
+            }}
+            className="mc-desktop-resizer"
+          />
+          <main
+            ref={desktopMainRef}
+            className="mc-desktop-main"
+            onPointerDownCapture={() => { activeDesktopPaneRef.current = 'chat'; }}
+            onFocusCapture={() => { activeDesktopPaneRef.current = 'chat'; }}
+          >
             {openId ? (
               <ChatView
                 desktopMode
+                chatZoom={chatZoom}
+                onResetChatZoom={() => setChatZoom(1)}
                 hostStatus={!globalOpen ? hostStatus : null}
                 key={openId}
                 chatId={openId}

@@ -278,12 +278,34 @@ textarea::placeholder,
   overflow: hidden;
 }
 .mc-desktop-sidebar {
-  width: 316px;
+  width: var(--mc-sidebar-w, 316px);
   flex-shrink: 0;
   position: relative;
   height: 100%;
-  border-right: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .09);
   background: rgb(calc(22 * var(--mc-tr, 1)) calc(13 * var(--mc-tg, 1)) calc(20 * var(--mc-tb, 1)) / .52);
+}
+.mc-desktop-resizer {
+  position: relative;
+  flex-shrink: 0;
+  width: 1px;
+  height: 100%;
+  z-index: 25;
+  cursor: col-resize;
+  touch-action: none;
+  background: rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .09);
+  transition: background-color .14s ease, box-shadow .14s ease;
+}
+.mc-desktop-resizer::before {
+  content: '';
+  position: absolute;
+  inset: 0 -5px;
+}
+.mc-desktop-resizer:hover,
+.mc-desktop-resizer:focus-visible,
+.mc-desktop-shell.mc-desktop-resizing .mc-desktop-resizer {
+  outline: none;
+  background: rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .55);
+  box-shadow: 0 0 10px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .35);
 }
 .mc-desktop-main {
   flex: 1;

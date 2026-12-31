@@ -123,9 +123,12 @@ backup/
 *~
 #*#
 
-# Exceptions for test suites and templates
-!tests/app-character-trash-backup.test.js
+# Exceptions for templates
 !*.template
+
+# Local-only test suites (kept on disk for local verification, excluded from Git)
+/tests/
+/server-rust/tests/
 
 # Temporary files & directories
 .task-temp/

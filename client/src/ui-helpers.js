@@ -69,6 +69,51 @@ export const canOpenMessageMenu = (msg, busy) => !busy || msg?.role === 'user';
 
 export const clampPreferredPairs = (value) => Math.min(50, Math.max(8, Math.round(Number(value) || 15)));
 
+// Desktop browser same-origin ('browser') and Android paired to PC ('pc') both talk directly to the PC server.
+export const isPcConnectedKind = (kind) => kind === 'pc' || kind === 'browser';
+
+export const DESKTOP_SIDEBAR_MIN = 220;
+export const DESKTOP_SIDEBAR_MAX = 560;
+export const DESKTOP_SIDEBAR_DEFAULT = 316;
+
+export function clampSidebarWidth(value, viewportWidth = 1280) {
+  const num = Number(value);
+  const base = Number.isFinite(num) && num > 0 ? Math.round(num) : DESKTOP_SIDEBAR_DEFAULT;
+  const vp = Number(viewportWidth);
+  const dynamicMax = Number.isFinite(vp) && vp > 0
+    ? Math.min(DESKTOP_SIDEBAR_MAX, Math.max(DESKTOP_SIDEBAR_MIN, Math.floor(vp * 0.52)))
+    : DESKTOP_SIDEBAR_MAX;
+  return Math.min(dynamicMax, Math.max(DESKTOP_SIDEBAR_MIN, base));
+}
+
+export const CHAT_ZOOM_MIN = 0.7;
+export const CHAT_ZOOM_MAX = 2.0;
+export const CHAT_ZOOM_STEP = 0.1;
+
+export function clampChatZoom(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 1;
+  const clamped = Math.min(CHAT_ZOOM_MAX, Math.max(CHAT_ZOOM_MIN, num));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function stepChatZoom(current, action) {
+  if (action === 0) return 1;
+  const base = clampChatZoom(current);
+  return clampChatZoom(base + (action > 0 ? CHAT_ZOOM_STEP : -CHAT_ZOOM_STEP));
+}
+
+// Recognizes Ctrl/Cmd + / - / 0 keyboard shortcuts; returns 1 (in), -1 (out), 0 (reset), or null.
+export function chatZoomKeyAction(e) {
+  if (!e || !(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  const key = String(e.key || '');
+  const code = String(e.code || '');
+  if (key === '+' || key === '=' || code === 'Equal' || code === 'NumpadAdd') return 1;
+  if (key === '-' || key === '_' || code === 'Minus' || code === 'NumpadSubtract') return -1;
+  if (key === '0' || code === 'Digit0' || code === 'Numpad0') return 0;
+  return null;
+}
+
 // Picks the previous/next finished version of an assistant message, wrapping around cleanly.
 export function pickAdjacentVersion(versions, currentVersionId, delta) {
   const ready = (Array.isArray(versions) ? versions : []).filter((v) => v && v.status !== 'generating');

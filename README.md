@@ -265,7 +265,6 @@ launcher-rust/     Native Rust PC Server Manager (`ModularChat.exe`, `tao` + `wr
 installer-rust/    Native Rust Windows Installer (`ModularChat-5.0.6-Setup.exe`, RAII `%TEMP%` staging)
 docs/assets/       v5.0 icons, showcase banner, mobile/desktop screenshots, PC Manager screenshots & animations GIF
 scripts/           Windows/Android release builders, route validator, model downloader, Caddy/DuckDNS helpers, UI checks
-tests/             Node.js integration & regression test suite (fictional data only)
 ```
 
 ---

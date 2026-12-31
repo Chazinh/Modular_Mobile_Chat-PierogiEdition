@@ -12,7 +12,7 @@ import { watchProviderCatalog } from '../provider-catalog.js';
 import { useLayer } from '../nav.js';
 import { Avatar, SceneText, UserText, useLongPress, copyText, useEvent } from '../ui.jsx';
 import { plainText } from '../format.js';
-import { canOpenMessageMenu, composerHoldsSent, keepsKeyboard, pickAdjacentVersion } from '../ui-helpers.js';
+import { canOpenMessageMenu, composerHoldsSent, isPcConnectedKind, keepsKeyboard, pickAdjacentVersion } from '../ui-helpers.js';
 import { Sheet, SheetButton } from './Sheet.jsx';
 import SettingsDrawer from './SettingsDrawer.jsx';
 import CastScreen from './CastScreen.jsx';
@@ -67,7 +67,7 @@ function mergeChat(prev, next) {
   return { chat: { ...next, history: same ? prev.history : history }, historyChanged: !same };
 }
 
-export default function ChatView({ hostStatus, chatId, initialChat = null, openSettingsInitially, status, onBack, onChanged, onCreate, onOpenChat, onDeleted, desktopMode = false }) {
+export default function ChatView({ hostStatus, chatId, initialChat = null, openSettingsInitially, status, onBack, onChanged, onCreate, onOpenChat, onDeleted, desktopMode = false, chatZoom = 1, onResetChatZoom = null }) {
   const confirm = useConfirm();
   useLanguage();
   const [chat, setChat] = useState(() => initialChat || null);
@@ -315,7 +315,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   });
   useLayoutEffect(() => {
     restoreReading();
-  }, [chat, stream, error, offline, renderedCount, restoreReading]);
+  }, [chat, stream, error, offline, renderedCount, chatZoom, restoreReading]);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(scheduleReading);
     if (scrollRef.current) observer.observe(scrollRef.current);
@@ -792,7 +792,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
     && (!recentReply.model || recentReply.model === chat?.routeId)
     && (recentReply.effort == null || recentReply.effort === chat?.effort);
   const connected = !offline && (modelOnline ?? recoveredOnline);
-  const isPc = config.kind === 'pc';
+  const isPc = isPcConnectedKind(config.kind);
   const serverOnline = !offline && (status ? status === 'online' : true);
   const isChecking = status === 'checking';
   const handleTitle = serverOnline
@@ -839,6 +839,17 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {chatZoom !== 1 && (
+                <button
+                  type="button"
+                  onClick={() => onResetChatZoom?.()}
+                  className="mc-glass-pill flex h-8 items-center justify-center rounded-full px-2.5 text-[11px] font-semibold tabular-nums text-accentPurpleLight shadow-lg active:scale-95"
+                  aria-label={tr("Redefinir zoom do chat (Ctrl+0)")}
+                  title={tr("Redefinir zoom do chat (Ctrl+0)")}
+                >
+                  {Math.round(chatZoom * 100)}%
+                </button>
+              )}
               <button
                 onClick={() => setMemoryOpen(true)}
                 className="mc-glass-pill relative flex h-10 w-10 items-center justify-center rounded-full shadow-lg active:scale-90 transition-transform"
@@ -974,7 +985,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
           paddingBottom: 'calc(var(--sab) + 72px)',
         }}
       >
-        <div ref={listRef} className="mc-col space-y-3 mc-read">
+        <div ref={listRef} className="mc-col space-y-3 mc-read" style={desktopMode && chatZoom !== 1 ? { zoom: chatZoom } : undefined}>
           {showHostStatus && <div className="mb-2">{showHostStatus}</div>}
           {offline && (
             <div className="flex items-center gap-2 rounded-xl bg-yellow-500/10 px-3 py-2 text-xs text-yellow-300 mb-2">
