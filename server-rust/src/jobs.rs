@@ -835,13 +835,22 @@ impl Runner {
             if source["deleted"] == true {
                 return Ok("skipped".into());
             }
+            let turn_seq = crate::n(&source, "seq");
+            let mut turn_entries = Vec::new();
             for entry in source["sources"].as_array().into_iter().flatten() {
-                sources.push(crate::provenance::source(
+                turn_entries.push(crate::provenance::source(
                     &s(entry, "id"),
                     &s(entry, "role"),
                     &s(entry, "text"),
                     None,
                 ));
+            }
+            if !turn_entries.is_empty() {
+                if turn_seq > 0 {
+                    sources.push(format!("[Turno {turn_seq}]\n{}", turn_entries.join("\n\n")));
+                } else {
+                    sources.push(turn_entries.join("\n\n"));
+                }
             }
         }
         // Notes determine coverage/version eligibility; the source text, including
@@ -1280,6 +1289,7 @@ pub fn episode_prompt(persona: &str, compact: bool) -> String {
              3. Dinâmica interpessoal: registre como a relação e a postura psicológica dos personagens mudaram (quem confrontou, cedeu, se aproximou ou desconfiou).\n\
              4. Fatos e revelações: destaque decisões cruciais, segredos descobertos e fatos determinantes com nomes explícitos.\n\
              5. Compromissos e âncoras: explicite promessas feitas, pendências não resolvidas e a postura com que os personagens terminaram a cena, servindo de elo para a próxima.\n\
+             6. Ordem cronológica estrita: narre os acontecimentos na sequência exata em que ocorreram do início ao fim do trecho, sem inverter causa e efeito nem misturar momentos.\n\
              Responda SOMENTE em JSON no formato: {{\"summary\": \"...\"}}"
         )
     } else {
@@ -1300,7 +1310,9 @@ pub fn episode_prompt(persona: &str, compact: bool) -> String {
                 - Registre decisões determinantes, segredos compartilhados ou revelados e reviravoltas que alteram os rumos da história.\n\
              5. Compromissos em Aberto e Âncora de Transição (Fronteira Narrativa):\n\
                 - Explicite promessas firmadas, dívidas morais, planos combinados e questões que ficaram pendentes para o futuro.\n\
-                - A última frase DEVE ancorar o estado psicológico e situacional exato em que os personagens terminaram o episódio, fornecendo uma transição fluida para o diálogo que se segue.\n\n\
+                - A última frase DEVE ancorar o estado psicológico e situacional exato em que os personagens terminaram o episódio, fornecendo uma transição fluida para o diálogo que se segue.\n\
+             6. Ordem Cronológica Estrita:\n\
+                - Relate os acontecimentos estritamente na sequência em que ocorreram do começo ao fim do episódio, nunca invertendo a ordem entre eventos, descobertas ou reações.\n\n\
              Responda SOMENTE em JSON no formato: {{\"summary\": \"...\"}}"
         )
     }
@@ -1315,6 +1327,7 @@ pub fn episode_reduce_prompt(persona: &str, compact: bool) -> String {
          1. Use 3ª pessoa nominativa para todos os personagens (use '{persona}', nunca 'usuário', 'você', 'eu' ou 'narrador').\n\
          2. Preserve mudanças permanentes de estado, decisões irreversíveis, segredos revelados, apelidos/nomes novos e viradas relacionais.\n\
          3. Preserve promessas, conflitos em aberto e o estado emocional/situacional exato ao FIM do episódio.\n\
+         4. Ordem cronológica estrita: mantenha rigorosamente a sequência temporal da Parte 1 até a última parte, sem inverter a ordem dos acontecimentos, descobertas ou causa e efeito.\n\
          Responda SOMENTE em JSON no formato: {{\"summary\": \"...\"}}"
     )
 }
@@ -1929,12 +1942,23 @@ mod tests {
         assert!(p_desktop.contains("Atmosfera Emocional"));
         assert!(p_desktop.contains("Dinâmica Interpessoal"));
         assert!(p_desktop.contains("Compromissos em Aberto"));
+        assert!(p_desktop.contains("Ordem Cronológica Estrita"));
         assert!(p_desktop.contains("{\"summary\": \"...\"}"));
 
         let p_compact = episode_prompt("Mira", true);
         assert!(p_compact.contains("Mira"));
         assert!(p_compact.contains("Atmosfera emocional"));
         assert!(p_compact.contains("Compromissos e âncoras"));
+        assert!(p_compact.contains("Ordem cronológica estrita"));
+
+        let r_desktop = episode_reduce_prompt("Kael", false);
+        assert!(r_desktop.contains("Kael"));
+        assert!(r_desktop.contains("Ordem cronológica estrita"));
+        assert!(r_desktop.contains("Parte 1 até a última parte"));
+
+        let r_compact = episode_reduce_prompt("Mira", true);
+        assert!(r_compact.contains("Mira"));
+        assert!(r_compact.contains("Ordem cronológica estrita"));
     }
 }
 

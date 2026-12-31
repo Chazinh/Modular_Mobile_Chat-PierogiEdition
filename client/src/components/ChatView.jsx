@@ -12,7 +12,7 @@ import { watchProviderCatalog } from '../provider-catalog.js';
 import { useLayer } from '../nav.js';
 import { Avatar, SceneText, UserText, useLongPress, copyText, useEvent } from '../ui.jsx';
 import { plainText } from '../format.js';
-import { canOpenMessageMenu, composerHoldsSent, keepsKeyboard } from '../ui-helpers.js';
+import { canOpenMessageMenu, composerHoldsSent, keepsKeyboard, pickAdjacentVersion } from '../ui-helpers.js';
 import { Sheet, SheetButton } from './Sheet.jsx';
 import SettingsDrawer from './SettingsDrawer.jsx';
 import CastScreen from './CastScreen.jsx';
@@ -109,6 +109,8 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   const transientRetryRef = useRef(false);
   const recoveringRef = useRef(false);
   const cacheSaveTimer = useRef(null);
+  const versionSwitchingRef = useRef(false);
+  const branchSwitchingRef = useRef(false);
   chatRef.current = chat;
   streamRef.current = stream;
   useEffect(() => setModelOnline(null), [chat?.routeId, chat?.effort]);
@@ -683,6 +685,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   const openMenu = useEvent((m) => { if (canOpenMessageMenu(m, busy)) setMenuMsg(m); });
   const onBranch = useEvent((m, d) => switchBranch(m, d));
   const onVersions = useEvent((m) => setVersionsFor(m));
+  const onVersionStep = useEvent((m, d) => switchVersion(m, d));
   const onContinue = useEvent(() => {
     run({ mode: 'continue' });
   });
@@ -736,7 +739,8 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
 
   async function switchBranch(m, delta) {
     const b = m.branch;
-    if (!b) return;
+    if (!b || busyRef.current || offline || branchSwitchingRef.current) return;
+    branchSwitchingRef.current = true;
     const target = b.ids[(b.index - 1 + delta + b.count) % b.count];
     try {
       const c = await api.activateBranch(chatId, target);
@@ -744,6 +748,29 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
       onChanged();
     } catch (e) {
       setError(e.message);
+    } finally {
+      branchSwitchingRef.current = false;
+    }
+  }
+
+  async function switchVersion(m, delta) {
+    if (!m || (m.versionCount || 0) < 2 || busyRef.current || offline || versionSwitchingRef.current) return;
+    versionSwitchingRef.current = true;
+    try {
+      const res = await api.versions(chatId, m.id);
+      const next = pickAdjacentVersion(res?.versions, m.versionId, delta);
+      if (!next || next.id === m.versionId) return;
+      const saved = await api.selectVersion(chatId, m.id, next.id);
+      updateChat((c) => ({
+        ...c,
+        revision: saved.revision ?? c.revision,
+        history: c.history.map((x) => (x.id === saved.id ? saved : x)),
+      }));
+      onChanged();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      versionSwitchingRef.current = false;
     }
   }
 
@@ -969,17 +996,19 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
             </div>
           )}
           {displayedHistory.map((m) => {
-            if (m.role === 'user') return <UserBubble key={m.id} m={m} onLongPress={openMenu} onBranch={onBranch} />;
+            if (m.role === 'user') return <UserBubble key={m.id} m={m} busy={!!m.branch && busy} offline={!!m.branch && offline} onLongPress={openMenu} onBranch={onBranch} />;
             const isLast = m.id === lastAsst?.id && history[history.length - 1]?.id === m.id;
+            const hasVersions = (m.versionCount || 0) > 1;
             return (
               <AssistantCard
                 key={m.id}
                 m={m}
                 isLast={isLast}
-                busy={isLast && busy}
-                offline={isLast && offline}
+                busy={(isLast || hasVersions) && busy}
+                offline={(isLast || hasVersions) && offline}
                 onLongPress={openMenu}
                 onVersions={onVersions}
+                onVersionStep={onVersionStep}
                 onContinue={onContinue}
                 onRegenerate={onRegenerate}
               />
@@ -1048,7 +1077,6 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
       <Composer ref={composerRef} desktopMode={desktopMode} chatId={chatId} busy={busy} offline={offline} onSend={send} onStorageError={setError} maxChars={chat?.presetId === 'muse-spark-13' ? 64000 : 6000} />
       {drawer && chat && (
         <SettingsDrawer
-          hostStatus={hostStatus}
           chat={chat}
           presets={presets}
           busy={busy}
@@ -1148,7 +1176,7 @@ export function VerdictDot({ verdict }) {
   return <span title={tr(label)} aria-label={tr(label)} className={`inline-block h-2 w-2 shrink-0 rounded-full ${cls}`} />;
 }
 
-const UserBubble = memo(function UserBubble({ m, onLongPress, onBranch }) {
+const UserBubble = memo(function UserBubble({ m, busy, offline, onLongPress, onBranch }) {
   useLanguage();
   const press = useLongPress(() => onLongPress(m));
   return (
@@ -1159,19 +1187,20 @@ const UserBubble = memo(function UserBubble({ m, onLongPress, onBranch }) {
       </div>
       {m.branch && (
         <div className="mt-1 flex items-center gap-1 text-xs text-textMuted">
-          <button onClick={() => onBranch(m, -1)} className="p-1" aria-label={tr("Ramo anterior")}><ChevronLeft size={14} /></button>{tr("\n          ramo ")}{m.branch.index}/{m.branch.count}
-          <button onClick={() => onBranch(m, 1)} className="p-1" aria-label={tr("Próximo ramo")}><ChevronRight size={14} /></button>
+          <button type="button" disabled={busy || offline} onClick={() => onBranch(m, -1)} className="p-1 disabled:opacity-35" aria-label={tr("Ramo anterior")}><ChevronLeft size={14} /></button>{tr("\n          ramo ")}{m.branch.index}/{m.branch.count}
+          <button type="button" disabled={busy || offline} onClick={() => onBranch(m, 1)} className="p-1 disabled:opacity-35" aria-label={tr("Próximo ramo")}><ChevronRight size={14} /></button>
         </div>
       )}
     </div>
   );
 });
 
-const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, onContinue, onRegenerate, onLongPress, onVersions }) {
+const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, onContinue, onRegenerate, onLongPress, onVersions, onVersionStep }) {
   useLanguage();
   const press = useLongPress(() => onLongPress(m));
   const note = m.status === 'length' ? null : STATUS_NOTE[m.status];
   const showFooter = (m.versionCount > 1) || (isLast && !busy);
+  const currentVersion = m.versionIndex || m.versionCount;
   return (
     <div data-message-id={m.id} className="mc-assistant">
       <div className={`mc-assistant-card ${showFooter ? 'mc-assistant-card-footer' : ''}`}>
@@ -1188,13 +1217,37 @@ const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, on
         {showFooter && (
           <div className="mc-assistant-footer">
             {m.versionCount > 1 ? (
-              <button
-                type="button"
-                onClick={() => onVersions(m)}
-                className="inline-flex items-center gap-1 rounded-full bg-white/[0.055] px-2 py-0.5 text-[10.5px] text-textMuted hover:bg-white/10 hover:text-white"
-              >
-                <Layers size={10} /> {m.versionCount}{tr(" versões")}
-              </button>
+              <div className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.055] px-1 py-0.5 text-[10.5px] text-textMuted">
+                <button
+                  type="button"
+                  disabled={busy || offline}
+                  onClick={() => onVersionStep(m, -1)}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-white/10 hover:text-white active:scale-90 disabled:opacity-35"
+                  aria-label={tr("Versão anterior")}
+                  title={tr("Versão anterior")}
+                >
+                  <ChevronLeft size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onVersions(m)}
+                  className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 hover:bg-white/10 hover:text-white"
+                  aria-label={tr("Alternativas ({0})", [m.versionCount])}
+                  title={tr("Alternativas desta resposta")}
+                >
+                  <Layers size={10} /> {currentVersion}/{m.versionCount}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || offline}
+                  onClick={() => onVersionStep(m, 1)}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-white/10 hover:text-white active:scale-90 disabled:opacity-35"
+                  aria-label={tr("Próxima versão")}
+                  title={tr("Próxima versão")}
+                >
+                  <ChevronRight size={12} />
+                </button>
+              </div>
             ) : <span />}
             {isLast && !busy && <ChatActions offline={offline} onContinue={onContinue} onRegenerate={onRegenerate} />}
           </div>
@@ -1523,12 +1576,15 @@ function VersionsSheet({ chatId, msg, onClose, onSelected }) {
     }
   }
   const origin = { generate: 'Original', regenerate: 'Refeita', continue: 'Continuação', edit: 'Editada', legacy: 'Importada' };
+  const title = list
+    ? tr("Alternativas desta resposta ({0})", [list.length])
+    : tr("Alternativas desta resposta");
   return (
-    <Sheet onClose={onClose} title={tr("Alternativas desta resposta")} full>
+    <Sheet onClose={onClose} title={title} full>
       {err && <p className="px-3 text-sm text-red-300">{tr(err)}</p>}
       {!list && !err && <p className="px-3 text-sm text-textMuted">{tr("Carregando…")}</p>}
       {list?.map((v, i) => (
-        <button key={v.id} onClick={() => pick(v)} className="mb-2 block w-full rounded-2xl bg-cardDark px-4 py-3 text-left active:bg-cardDarkHover">
+        <button key={v.id} onClick={() => pick(v)} className={`mb-2 block w-full rounded-2xl bg-cardDark px-4 py-3 text-left active:bg-cardDarkHover ${v.selected ? 'ring-1 ring-accentPurpleLight/40' : ''}`}>
           <div className="mb-1 flex items-center gap-2 text-xs text-textMuted">
             <span>#{i + 1} · {tr(origin[v.origin] || v.origin)}{v.status !== 'complete' ? ` · ${v.status}` : ''}</span>
             {v.selected && <span className="flex items-center gap-1 text-emerald-300"><Check size={12} />{tr(" em uso")}</span>}

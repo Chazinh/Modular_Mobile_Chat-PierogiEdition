@@ -34,6 +34,11 @@ input {
   -webkit-user-select: text;
   user-select: text;
 }
+/* Never render Chromium/Android WebView's default gray play-button overlay on camera <video> feeds */
+video::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  -webkit-appearance: none;
+}
 
 /* Reading text: adjustable size (14–22 px) and a comfortable maximum width on desktop */
 .mc-read {

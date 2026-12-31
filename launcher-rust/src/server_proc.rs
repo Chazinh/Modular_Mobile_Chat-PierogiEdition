@@ -998,7 +998,7 @@ pub fn copy_build_outputs(
         }
     }
     let dist_windows = repo_root.join("dist-windows");
-    for exe_name in ["ModularChat.exe", "ModularChat-5.0.5-Setup.exe"] {
+    for exe_name in ["ModularChat.exe", "ModularChat-5.0.6-Setup.exe"] {
         let src = dist_windows.join(exe_name);
         if src.is_file() {
             let target = output_dir.join(exe_name);
@@ -1101,7 +1101,7 @@ mod tests {
         std::fs::write(dist.join("assets").join("app.js"), b"console.log(1)").unwrap();
         std::fs::write(dist.join(".env"), b"SHOULD_NOT_COPY").unwrap();
         std::fs::write(dist_win.join("ModularChat.exe"), b"LAUNCHER_BIN").unwrap();
-        std::fs::write(dist_win.join("ModularChat-5.0.5-Setup.exe"), b"SETUP_BIN").unwrap();
+        std::fs::write(dist_win.join("ModularChat-5.0.6-Setup.exe"), b"SETUP_BIN").unwrap();
 
         // Pre-seed a personal file inside the chosen output folder.
         let personal = out.join("modularchat.db.vault");
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!(std::fs::read(out.join("modularchat-server.exe")).unwrap(), b"SERVER_BIN");
         assert_eq!(std::fs::read(out.join("client-dist").join("index.html")).unwrap(), b"<html>ok</html>");
         assert_eq!(std::fs::read(out.join("ModularChat.exe")).unwrap(), b"LAUNCHER_BIN");
-        assert_eq!(std::fs::read(out.join("ModularChat-5.0.5-Setup.exe")).unwrap(), b"SETUP_BIN");
+        assert_eq!(std::fs::read(out.join("ModularChat-5.0.6-Setup.exe")).unwrap(), b"SETUP_BIN");
         assert!(!out.join("client-dist").join(".env").exists());
         assert_eq!(std::fs::read(&personal).unwrap(), b"PERSONAL_VAULT_KEEP");
     }

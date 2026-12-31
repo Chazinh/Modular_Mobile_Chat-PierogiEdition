@@ -54,7 +54,7 @@ export function showEffortSelector(preset) {
 }
 
 // Side drawer with the conversation settings.
-export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClose, onSaved, onHistoryCleared, onOpenCast, onCreate, onOpenChat, onDeleted }) {
+export default function SettingsDrawer({ chat, presets, busy, onClose, onSaved, onHistoryCleared, onOpenCast, onCreate, onOpenChat, onDeleted }) {
   const confirm = useConfirm();
   useLanguage();
   const [page, setPage] = useState(null); // null | model | name | persona | prompt | history | context | style
@@ -288,7 +288,6 @@ export default function SettingsDrawer({ hostStatus, chat, presets, busy, onClos
                 {/* Bloco 5: CTA principal */}
                 <button onClick={handleCreate} className="mc-new-chat-button mc-bubble mc-glass-accent flex h-[46px] items-center justify-center gap-2 overflow-hidden rounded-full text-[14.5px] font-semibold">
                   <MessageSquarePlus size={18} />{tr(" Novo Chat")}</button>
-                {hostStatus && <div className="my-2">{hostStatus}</div>}
               </StairList>
             </div>
           </>

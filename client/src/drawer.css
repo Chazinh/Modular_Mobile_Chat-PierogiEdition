@@ -164,7 +164,7 @@
 }
 .mc-sheet.mc-persona-sheet {
   height: auto;
-  max-height: min(88dvh, 88%);
+  max-height: min(92dvh, 92%);
 }
 .mc-choice-listbox {
   position: fixed;

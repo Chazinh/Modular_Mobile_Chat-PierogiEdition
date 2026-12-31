@@ -24,7 +24,7 @@
 
 > Your **PC runs the server** and keeps every conversation and memory encrypted at rest; your **Android app or desktop browser** connects over LAN (or private HTTPS) to read, write, branch, and curate stories. Long-term memory runs **locally** through GGUF models (or an optional API), while replies work with **any model exposed via OpenAI-compatible APIs, proxies, or routers** (e.g., 9Router, OpenRouter, Ollama, LM Studio, vLLM), **CLI-backed providers** (such as Antigravity CLI), or **local / remote GPU endpoints** (including `llama.cpp` and Google Colab gateways).
 
-Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.0.5 release notes live in [RELEASENOTES.md](RELEASENOTES.md).
+Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.0.6 release notes live in [RELEASENOTES.md](RELEASENOTES.md).
 
 ---
 
@@ -33,10 +33,10 @@ Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.0.5 releas
 - **Sync 5.0 Stability & Auth Cache**: Active PC writes reuse the validated session without stalling behind health probes or full-vault syncs (`3500 ms` active timeout, 3-miss hysteresis, `25 s` heartbeat). Idle PC links skip 60 s full syncs via `syncDirty` tracking (5-minute safety ceiling). A 300 s in-memory auth cache eliminates SQLite contention while staying immediately revocable via a monotonic `revocation_epoch`, and read-only `SyncStatus` polls no longer trigger full-vault fsyncs.
 - **Plum Wine Smoked Acrylic Redesign**: Unified plum-obsidian gradient across every screen, smoked-plum acrylic cards and floating islands with subtle plum-pearl iridescent rims, balanced editorial assistant cards with version footer dividers, Plum Wine user bubbles, a compact composer, and a 5-group staircase side drawer that suspends blur while sliding for 90/120 Hz smoothness.
 - **Responsive Desktop 2-Column Workspace**: Browser viewports `>= 960 px` automatically switch to a persistent `316 px` sidebar chat list, docked acrylic header, empty-state hero, and Enter-to-send / Shift+Enter newline composer.
-- **Native Rust PC Server Manager & Windows `.exe` Installer**: Lightweight standalone `ModularChat.exe` and `ModularChat-5.0.5-Setup.exe` built with `tao` + `wry` Edge WebView2 (`windows_subsystem = "windows"`, **no Electron**, no stray console windows). Supports **English, Brazilian Portuguese, and Traditional Chinese** with Windows locale auto-detection, a collapsible **top-left Terminal (`>_`) console drawer**, and strict personal-data preservation.
+- **Native Rust PC Server Manager & Windows `.exe` Installer**: Lightweight standalone `ModularChat.exe` and `ModularChat-5.0.6-Setup.exe` built with `tao` + `wry` Edge WebView2 (`windows_subsystem = "windows"`, **no Electron**, no stray console windows). Supports **English, Brazilian Portuguese, and Traditional Chinese** with Windows locale auto-detection, **Light & Dark themes** (with matching Windows titlebar), a **Dark / Light Pierogi icon switcher**, an auto-opening **live Terminal (`>_`) console drawer**, and strict personal-data preservation.
 - **One-Tap QR Code Wi-Fi Pairing & Protected Local Host**: The PC Server Manager selects your **single primary active LAN IPv4** (filtering out virtual adapters such as WSL, Hyper-V, VirtualBox, VMware, Docker, and Tailscale) and renders a scannable SVG QR code containing the URL, PC hostname, MAC address, and 6-digit pairing code. The built-in `"Android local"` fallback host is hidden from removable lists and protected against deletion on both client and server (`403 PROTECTED_LOCAL_HOST`).
 - **Fast, Reliable Trash**: Set-based bulk `DELETE`s with batched FTS5 sweeps replace slow per-message loops while preserving sync tombstones. The new shared `TrashPanel` features clear **Restore** and **Delete permanently** buttons, spinners, busy locks, visible error/status banners, and instant main-list refresh.
-- **32k Long-Conversation Memory & Editorial Repair**: Stratified timeline selection keeps early anchors, recalled middle episodes, and recent turns coherent across 150–200+ turn chats, with Map-Reduce episode consolidation (`>= 8` turns), fuzzy superseding preserving kinship/pinned facts, expanded retrieval quota (`8 -> 14`, +6 private), a `32,000`-token default sweet spot (`soft = 27,200`, `target = 23,664`), and focused ceiling-hit editorial repair.
+- **32k Long-Conversation Memory, Chronological Ordering & Multi-Version Switcher**: Turn-indexed (`[T#]`) stratified timeline selection keeps early anchors, recalled middle episodes, and recent turns in strict chronological order across 150–200+ turn chats, with Map-Reduce episode consolidation (`>= 8` turns), fuzzy superseding preserving kinship/pinned facts, expanded retrieval quota (`8 -> 14`, +6 private), a `32,000`-token default sweet spot (`soft = 27,200`, `target = 23,664`), focused ceiling-hit editorial repair, and an inline `< X/Y >` switcher over unbounded regenerated response versions.
 - **Android 16 Live Updates & Bounded Keep-Alive**: Supports Android 16 promoted ongoing notifications (`POST_PROMOTED_NOTIFICATIONS`), a silent `FOREGROUND_SERVICE_IMMEDIATE` channel, bounded `WifiLock` (2 min idle / 30 min generating), adaptive `/api/health` heartbeat (10 min idle cap, zero credentials sent to the service), warm resume without blocking full sync, persistent background SSE, cached Android Keystore keys, and zero-wakeup standby separation while connected to the PC.
 - **Updated Plum Pierogi Icons**: New dark and light frosted-acrylic Pierogi icons across Web/PWA, Android adaptive icons (all 5 densities), documentation previews, and multi-resolution Windows ICO (`16–256 px`).
 
@@ -98,13 +98,13 @@ Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.0.5 releas
 
 ### 1. Windows PC (Recommended — Installer `.exe`)
 
-1. Download **`ModularChat-5.0.5-Setup.exe`** from the GitHub Release page (or grab standalone **`ModularChat.exe`** if you manage binaries manually).
-2. Run **`ModularChat-5.0.5-Setup.exe`**:
+1. Download **`ModularChat-5.0.6-Setup.exe`** from the GitHub Release page (or grab standalone **`ModularChat.exe`** if you manage binaries manually).
+2. Run **`ModularChat-5.0.6-Setup.exe`**:
    - The installer auto-detects your Windows language (**English**, **Português (Brasil)**, or **繁體中文**).
    - Choose your **Installation Directory** (default: `%LOCALAPPDATA%\ModularChat`) and your **Data Directory** (default: `%LOCALAPPDATA%\ModularChat\data` or `$env:MODULARCHAT_DATA`).
    - Temporary payload extraction happens strictly inside `%TEMP%\ModularChat-Setup-<pid>-<rand>\` and is automatically deleted on exit or error.
    - **Personal data safety**: Existing encrypted vaults (`*.vault`), key files (`*.key`), `providers.json`, `remote-llm.json`, `.env`, `core-prompt.txt`, and `backups/` are **never overwritten or deleted** during install, upgrade, or uninstall.
-3. Launch **ModularChat 5.0.5** from the Start Menu or Desktop shortcut.
+3. Launch **ModularChat 5.0.6** from the Start Menu or Desktop shortcut.
 4. Click **Start Server** in the PC Server Manager:
    - Your **PC URL** (`http://127.0.0.1:3000`), single primary **Mobile LAN URL**, **PC Name**, **MAC Address**, **6-digit pairing code**, and scannable **QR code** appear immediately.
    - Secondary/virtual network adapters stay tucked under **Secondary adapters** so there is zero guesswork when connecting your phone.
@@ -140,8 +140,8 @@ Open the **Models &amp; Providers** tab inside `ModularChat.exe`:
 
 ### 3. Android App &amp; One-Tap Wi-Fi QR Pairing
 
-1. Install the signed **`ModularChat-5.0.5-android.apk`** on your Android phone (upgrading over an older build? Use `adb install -r ModularChat-5.0.5-android.apk` — **never uninstall** if you want to keep existing encrypted local data).
-2. On the PC, start the server in **ModularChat 5.0.5 Server Manager** so the **QR Code** is visible.
+1. Install the signed **`ModularChat-5.0.6-android.apk`** on your Android phone (upgrading over an older build? Use `adb install -r ModularChat-5.0.6-android.apk` — **never uninstall** if you want to keep existing encrypted local data).
+2. On the PC, start the server in **ModularChat 5.0.6 Server Manager** so the **QR Code** is visible.
 3. On Android, open **ModularChat** and tap **Scan QR Code** (on the setup screen or under **Settings → Hosting &amp; Pairing**):
    - Point your rear camera at the QR code (you can also scan a saved screenshot or paste the URL/JSON payload).
    - The QR payload encodes:
@@ -173,13 +173,13 @@ Open the **Models &amp; Providers** tab inside `ModularChat.exe`:
 git clone https://github.com/Chazinh/Modular_Mobile_Chat-PierogiEdition.git
 cd Modular_Mobile_Chat-PierogiEdition
 
-# Build web client (client/dist), server-rust, ModularChat.exe, and ModularChat-5.0.5-Setup.exe
+# Build web client (client/dist), server-rust, ModularChat.exe, and ModularChat-5.0.6-Setup.exe
 powershell -ExecutionPolicy Bypass -File scripts/build-windows-release.ps1
 ```
 
 Outputs land in `dist-windows/`:
 - `dist-windows/ModularChat.exe` — Native Rust PC Server Manager
-- `dist-windows/ModularChat-5.0.5-Setup.exe` — Self-contained Windows installer bundling the PC Manager, Rust server, and web UI
+- `dist-windows/ModularChat-5.0.6-Setup.exe` — Self-contained Windows installer bundling the PC Manager, Rust server, and web UI
 
 For headless / script startup (with encrypted pre-start snapshot backup and automatic MSVC toolset fallback):
 
@@ -262,7 +262,7 @@ client/            React 19 + Vite + Tailwind web app, packaged for Android via 
 server-rust/       Axum + SQLite backend: HTTP/SSE, presets, providers, 32k context engine, memory jobs, AES-256-GCM vault
   src/store/       Single-owner SQLite thread, schema, migrations, bulk trash, sync tombstones, export
 launcher-rust/     Native Rust PC Server Manager (`ModularChat.exe`, `tao` + `wry` WebView2, EN / PT-BR / ZH-TW)
-installer-rust/    Native Rust Windows Installer (`ModularChat-5.0.5-Setup.exe`, RAII `%TEMP%` staging)
+installer-rust/    Native Rust Windows Installer (`ModularChat-5.0.6-Setup.exe`, RAII `%TEMP%` staging)
 docs/assets/       v5.0 icons, showcase banner, mobile/desktop screenshots, PC Manager screenshots & animations GIF
 scripts/           Windows/Android release builders, route validator, model downloader, Caddy/DuckDNS helpers, UI checks
 tests/             Node.js integration & regression test suite (fictional data only)

@@ -106,13 +106,15 @@ impl Database {
     /// one row per part, no per-part queries. `usage_json` only when `full`.
     fn part_sql(full: bool, from: &str) -> String {
         format!(
-            "SELECT pt.id pid,pt.idx pidx,pt.interaction_id iid,v.id vid,v.content,v.finished_at,v.created_at vcreated,v.status,v.origin,v.route_id,v.preset_id,v.effort,{} (SELECT count(*) FROM versions c WHERE c.part_id=pt.id) vcount {from}",
+            "SELECT pt.id pid,pt.idx pidx,pt.interaction_id iid,v.id vid,v.content,v.finished_at,v.created_at vcreated,v.status,v.origin,v.route_id,v.preset_id,v.effort,{} (SELECT count(*) FROM versions c WHERE c.part_id=pt.id AND c.status!='generating') vcount, (SELECT count(*) FROM versions c WHERE c.part_id=pt.id AND c.status!='generating' AND (c.created_at < v.created_at OR (c.created_at = v.created_at AND c.rowid <= v.rowid))) vindex {from}",
             if full { "v.usage_json," } else { "" }
         )
     }
     const PART_JOIN: &'static str = "JOIN versions v ON v.id=COALESCE((SELECT id FROM versions WHERE id=pt.selected_version_id),(SELECT id FROM versions WHERE part_id=pt.id ORDER BY created_at DESC,rowid DESC LIMIT 1))";
     fn part_message(r: &Value, flags: Vec<Value>, full: bool) -> Value {
-        json!({"id":r["pid"],"role":"assistant","content":r["content"],"ts":r["finished_at"].as_str().unwrap_or(r["vcreated"].as_str().unwrap_or_default()),"interactionId":r["iid"],"partIndex":r["pidx"],"versionId":r["vid"],"versionCount":r["vcount"],"status":r["status"],"origin":r["origin"],"edited":r["origin"]=="edit","model":r["route_id"],"presetId":r["preset_id"],"effort":r["effort"],"usage":if full{parsed(r,"usage_json",Value::Null)}else{Value::Null},"flags":flags})
+        let vcount = n(r, "vcount").max(1);
+        let vindex = n(r, "vindex").clamp(1, vcount);
+        json!({"id":r["pid"],"role":"assistant","content":r["content"],"ts":r["finished_at"].as_str().unwrap_or(r["vcreated"].as_str().unwrap_or_default()),"interactionId":r["iid"],"partIndex":r["pidx"],"versionId":r["vid"],"versionCount":vcount,"versionIndex":vindex,"status":r["status"],"origin":r["origin"],"edited":r["origin"]=="edit","model":r["route_id"],"presetId":r["preset_id"],"effort":r["effort"],"usage":if full{parsed(r,"usage_json",Value::Null)}else{Value::Null},"flags":flags})
     }
     /// Open review flags by version (the flag rows keep their `id,kind,detail,evidence,source` fields).
     fn open_flags(

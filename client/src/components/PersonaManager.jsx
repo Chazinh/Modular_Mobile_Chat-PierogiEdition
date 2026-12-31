@@ -138,10 +138,10 @@ function EditPersona({ p, onClose, onSaved, onError }) {
 
   return (
     <Sheet onClose={onClose} title={p.id ? tr("Editar perfil") : tr("Novo perfil")} className="mc-control-sheet mc-persona-sheet">
-      <div className="space-y-3 px-2 pb-2">
+      <div className="space-y-2.5 px-2 pb-2">
         <div className="flex items-center gap-3">
           <button onClick={() => fileRef.current?.click()} className="relative" aria-label={tr("Avatar")}>
-            <Avatar name={name || '?'} avatar={avatar} size={64} round />
+            <Avatar name={name || '?'} avatar={avatar} size={52} round />
             <span className="absolute -bottom-1 -right-1 rounded-full bg-accentPurple p-1"><Camera size={12} /></span>
           </button>
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={async (e) => e.target.files?.[0] && setAvatar(await fileToAvatar(e.target.files[0]))} />
@@ -149,7 +149,7 @@ function EditPersona({ p, onClose, onSaved, onError }) {
         </div>
         <label className="block text-sm">
           <span className="text-textMuted">{tr("Descrição (idade, aparência, origem, jeito...) — vai para o modelo como sua ficha")}</span>
-          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} className="mt-1 max-h-[34dvh] min-h-[112px] w-full resize-none overflow-y-auto rounded-xl bg-composer px-4 py-3 text-[15px] leading-relaxed outline-none" />
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={10} className="mt-1.5 h-[44dvh] min-h-[220px] max-h-[56dvh] w-full resize-y overflow-y-auto rounded-xl bg-composer px-4 py-3 text-[15px] leading-relaxed outline-none" />
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />{tr(" Padrão para chats novos\n        ")}</label>

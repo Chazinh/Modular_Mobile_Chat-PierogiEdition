@@ -1,38 +1,42 @@
-# ModularChat 5.0.5 — Pierogi Edition
+# ModularChat 5.0.6 — Pierogi Edition
 
-ModularChat 5.0.5 (Pierogi Edition) dramatically lowers Android foreground and background battery consumption—targeting real-device telemetry bottlenecks across large-vault mirror sync, screen-off local-host CPU, 120 Hz WebView GPU compositing, and Wi-Fi radio wakeups—and refreshes the web client's browser favicon to the new Plum Pierogi icon.
+ModularChat 5.0.6 (Pierogi Edition) fixes chronological event ordering in long-conversation memory past 100+ turns, adds an inline multi-version switcher over unbounded regenerated responses, brings Light Mode, a Dark/Light Pierogi icon selector, and auto-opening live terminal logs to the Windows PC Server Manager, and polishes the mobile QR scanner, pairing modal, persona editor, and offline side drawer.
 
 #### Fixes & Improvements
 
-- **Large-Vault Mirror Sync Throttle & Screen-Off Local-Host Standby (`client/src/server-connection.js`, `client/android/.../LocalHostService.java`)**
-  - Stretched the active PC-to-phone mirror sync interval from `60 s` to `10 min` (`PC_SYNC_INTERVAL_MS = 600000`) and the idle cap from `5 min` to `30 min` (`PC_IDLE_SYNC_INTERVAL_MS = 1800000`), cutting repeated full-snapshot Wi-Fi transfers and ~400 MB encrypted vault re-writes on Android by 10× during active PC chats while keeping instant sync on host transitions.
-  - Added authenticated `requestLocalStandby()` (`POST http://127.0.0.1:3011/api/local/standby`) inside `LocalHostService` when the idle background keep-alive window expires (when not generating), stopping embedded `libllama_server.so` and parking background jobs so they cannot burn CPU while the screen is off.
+- **Long-Conversation Memory Chronological Ordering (`server-rust/src/{context.rs,jobs.rs}`, `server-rust/src/store/{context.rs,jobs.rs,memory.rs}`)**
+  - Stamped sequential turn markers (`[T#]` / `[T#–T#]`) onto consolidated episodes, recalled long-term facts, and recent conversation turns without injecting wall-clock timestamps (preventing anachronisms when characters discuss past events).
+  - Sorted recalled long-term facts by source turn (`sourceSeq`) inside the prompt, enforced chronological order during episode consolidation and stratified timeline selection, and reinforced turn-order instructions in extraction prompts to stop middle-of-conversation event swapping.
 
-- **120 Hz Mobile GPU & WebView Efficiency (`client/src/glass.css`, `client/src/drawer.css`, `client/src/index.css`, `client/index.html`)**
-  - Eliminated 3× stacked full-screen gradient overdraw by painting a solid base on `html` and `<body>` (removed `bg-bgDark` from `<body>`) and simplifying `--mc-bg-grad` from 4 layers to 3 while preserving the continuous plum ambient backdrop across every active screen.
-  - Switched `.mc-assistant-card` and `.mc-user-bubble` to opaque pre-composited smoked-plum colors matching their prior look so Chromium/Skia enables opaque occlusion culling while scrolling at 120 Hz.
-  - Reduced floating-island, sheet, and desktop-header `backdrop-filter` blur radius to `12px` (~64% fewer GPU blur samples than `20px`), removed redundant blur from the 5 stacked `.mc-drawer-group` cards over the dark drawer scrim, and disabled visibility, blur, and permanent `will-change` layers on inactive top-bar overlays at rest.
+- **Unbounded Multi-Version Regeneration & Inline Version Switcher (`server-rust/src/store/{repo.rs,turns.rs}`, `client/src/ui-helpers.js`, `client/src/components/ChatView.jsx`, `client/src/locales/en.json`)**
+  - Added 1-based chronological `versionIndex` alongside `versionCount` on assistant messages and filtered in-flight `generating` rows out of `vcount`/`vindex` and `GET /versions` so version counts stay exact during live regeneration (unbounded multi-version history — 10, 12, 20+ alternatives preserved intact across HTTP and encrypted PC ↔ Mobile sync).
+  - Added a compact inline `< X/Y >` switcher right in the assistant card footer using `pickAdjacentVersion` (wrapping cleanly across all saved versions), with the center pill opening `VersionsSheet` titled with the exact version count and highlighting the active version, plus in-flight/offline disabled guards on version and branch controls.
 
-- **Wi-Fi Radio, Keepalive & Storage I/O Discipline (`client/src/hosting-pairing.js`, `client/src/App.jsx`, `client/src/server-connection.js`, `client/src/api.js`, `client/android/.../LocalHostService.java`, `server-rust/src/api.rs`)**
-  - Skipped redundant synchronous `localStorage.setItem` writes in `savePcHostMeta` / `mergePcHealthMeta` when PC host metadata has not changed across periodic health checks.
-  - Added a `90 s` background grace timer (`BG_SSE_GRACE_MS`) on Android so `/api/events` SSE stays warm for quick app switches and closes cleanly during longer background periods instead of keeping the Wi-Fi radio awake indefinitely.
-  - Skipped redundant foreground `25 s` `/api/health` polls when recent PC API traffic or SSE events already confirmed reachability via `confirmPcAlive()`.
-  - Tuned background `LocalHostService` intervals (`WIFI_LOCK_IDLE_GRACE_MS = 45 s`, `IDLE_KEEPALIVE_MAX_MS = 5 min`, `HEARTBEAT_HOT = 30 s`, `HEARTBEAT_WARM = 60 s`, `PC_ALIVE_FRESHNESS = 75 s`) and spaced Rust server idle keepalives (`TCP_KEEPALIVE_TIME = 45 s`, `TCP_KEEPALIVE_INTERVAL = 15 s`, `/api/events` SSE keepalive `45 s`).
+- **PC Server Manager Light Mode, Icon Switcher & Auto-Open Live Terminal (`launcher-rust/`)**
+  - Added a Light / Dark UI theme toggle (`[data-theme="light"]`) with synchronized Windows DWM titlebar styling (`DwmSetWindowAttribute`) and persisted preference in `launcher-config.json`.
+  - Added a Dark / Light Pierogi app icon selector updating both the live window/taskbar icon and header branding at runtime.
+  - Restored automatic opening of the bottom live Terminal (`>_`) console drawer whenever starting or restarting the server.
 
-- **Web Plum Pierogi Favicon & PWA Manifest (`client/public/favicon.ico`, `client/index.html`, `client/public/manifest.json`, `client/src/app-icon.js`, `client/src/App.jsx`)**
-  - Added the multi-resolution Plum Pierogi `favicon.ico` and cache-busted (`?v=5.0.5`) borderless `pierogi-dark-tile-192.png` icon links across `index.html`, `manifest.json`, `app-icon.js`, and the desktop workspace empty state, plus fixed UTF-8 text and `#100b10` theme colors in `manifest.json`.
+- **Mobile QR Scanner, Pairing Modal, Persona Editor & Side Drawer Polish (`client/src/components/{QrScannerModal,QrPairingConfirmModal,ServerSetup,PersonaManager,HomeDrawer,SettingsDrawer,ChatList,ChatView}.jsx`, `client/src/{index.css,drawer.css}`)**
+  - Suppressed Android WebView's stretched gray play-button placeholder before camera frames arrive in `QrScannerModal` (transparent 1×1 poster, `controls={false}`, `disablePictureInPicture`, fade-in on `onLoadedData`/`onPlaying`, and WebKit media-controls CSS suppression).
+  - Portaled `QrPairingConfirmModal` to `document.body` (`z-[95]`) so opening pairing confirmation from the side drawer never leaves a black backdrop behind the drawer.
+  - Enlarged the persona description editor (`rows={10}`, `h-[44dvh] min-h-[220px] max-h-[56dvh]`) while keeping auto sheet height and Android keyboard anti-flicker protection.
+  - Removed the duplicate offline AutoHost / "Connect to PC" status card from the bottom of the mobile side drawers (`HomeDrawer.jsx`, `SettingsDrawer.jsx`) so it appears only on the main screens.
+
+- **Fresh ARM64 AutoHost Runtime (`client/android/app/src/main/jniLibs/arm64-v8a/libmodularchat_server.so`)**
+  - Recompiled embedded ARM64 `libmodularchat_server.so` with NDK `28.2.13676358` (ABI v1 exports and ELF LOAD alignment `>= 16 KiB` verified) so Android AutoHost includes the chronological memory and `versionIndex` backend updates.
 
 #### Verification Summary
 
-- Node.js regression & unit suites (`tests/regression-v505-battery-and-web-favicon.test.js`, `tests/app-icon.test.js`, `tests/regression-background-keepalive.test.js`, `tests/regression-v5-*.test.js`, `tests/server-connection.test.js`, `tests/connection-api.test.js`, etc.): **97/97 passed**.
-- Android JVM unit tests (`LocalHostServiceTest`, `:app:testReleaseUnitTest`): **100% passed**.
-- Rust tests: `server-rust` `api::tests` **10/10 passed**, `launcher-rust` **22/22 passed**, `installer-rust` **5/5 passed**.
-- Silent `%TEMP%` sandbox install: passed (`28` files, `0` personal files bundled, `0` temp leftovers, seeded vault intact byte-for-byte, `favicon.ico` and `index-Dnl33Y46.js` verified).
-- Android APK (`arm64-v8a`, `versionCode=128`, signed): installed in-place via `adb install -r` on `RXCY503028R` (`SM_A566E`), cold launch `489 ms`, `0` crashes in `logcat`.
-- Local PC upgrade (`C:\Users\Administrator\AppData\Local\ModularChat`): `install-manifest.json` `"version": "5.0.5"`, `D:\ModularChat\data` verified untouched (`2589` files, `21177482606` bytes).
+- Node.js regression & unit suites (`tests/*.test.js` + `tests/regression-v506-ui-and-camera.test.js` + `tests/rust-privacy.mjs`): **448/448** unit/regression tests passed, **51/51** targeted client/UI tests re-verified after the drawer deduplication fix, and **2/2** Rust vault privacy integration tests passed.
+- Rust test suites: `server-rust` **235/235 passed** (`118` lib + `49` contracts + `18` legacy_ports + `5` chronological middle-memory + `4` 12-version regeneration/branch/sync + `3` trash + `38` sync_contracts), `launcher-rust` **23/23 passed**, `installer-rust` **5/5 passed** (**263/263 passed**, 0 failed).
+- Android JVM unit tests (`:app:testReleaseUnitTest`) & signing (`apksigner` v2): **100% passed**.
+- Silent `%TEMP%` sandbox install & `ModularChat.exe --smoke-test`: passed (`28` files including `index-DcyvpNK-.js` and `favicon.ico`, `0` personal files bundled, `0` temp leftovers, seeded vault intact byte-for-byte, `exit=0`).
+- Android APK (`arm64-v8a`, `versionCode=129`, signed): installed in-place via `adb install -r` on `RXCY503028R` (`SM_A566E`), cold launch `492 ms`, `0` crashes in `logcat`.
+- Local PC upgrade (`C:\Users\Administrator\AppData\Local\ModularChat`): `install-manifest.json` `"version": "5.0.6"`, `D:\ModularChat\data` verified untouched (`2690` files, `21628193764` bytes).
 
 #### Artifacts
 
-- Windows Installer: `ModularChat-5.0.5-Setup.exe` (`SHA256: 9D58EBE60ABEB8498C92DF3A65FCE2A8CFA5349178D1BCE88E99C7DFB3C6238E`, 11.44 MB, `11993088` bytes)
-- Windows Standalone PC Server Manager: `ModularChat.exe` (`SHA256: 2802C1778A02C7FC848496600BF5A3CA370B370496B3D4C0E47C27DFEF9756BA`, 4.94 MB, `5179904` bytes)
-- Android APK (`arm64-v8a`, `versionCode=128`, signed): `ModularChat-5.0.5-android.apk` (`SHA256: CFD7757FDD1E3196AEE5AEE8F1CA76B6E3B704B1BC434674AA69B041229DD48C`, 14.49 MB, `15196255` bytes)
+- Windows Installer: `ModularChat-5.0.6-Setup.exe` (`SHA256: 2410D904A910F568051071DE8E8AC5777705AF7877DF0C58B1A1DE08CDBA303E`, 11.47 MB, `12029952` bytes)
+- Windows Standalone PC Server Manager: `ModularChat.exe` (`SHA256: A6616E719110D203072CF6EE767566A807C203D7E661F9E24C0656940CE6EAFF`, 5.00 MB, `5239296` bytes)
+- Android APK (`arm64-v8a`, `versionCode=129`, signed): `ModularChat-5.0.6-android.apk` (`SHA256: 1AC9840896A15E67497072F914AC1A6E87015FEB8AD882CD1FEE668B30632EC7`, 14.50 MB, `15209319` bytes)

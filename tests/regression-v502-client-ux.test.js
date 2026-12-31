@@ -224,8 +224,8 @@ test('v5.0.2 Fix 4 (Persona menu): sem espaço vazio gigante (sem full) e sem ba
   ]);
   assert.doesNotMatch(personaSrc, /<Sheet[^>]*\bfull\b/, 'EditPersona não pode forçar height: 92% deixando espaço vazio gigante');
   assert.match(personaSrc, /mc-control-sheet mc-persona-sheet/);
-  assert.match(personaSrc, /rows=\{5\}/);
-  assert.match(personaSrc, /max-h-\[34dvh\]/);
+  assert.match(personaSrc, /rows=\{10\}/);
+  assert.match(personaSrc, /min-h-\[220px\]/);
   assert.match(drawerCss, /\.mc-sheet\.mc-persona-sheet[\s\S]*backdrop-filter:\s*none/);
   assert.match(drawerCss, /\.mc-sheet:focus-within[\s\S]*backdrop-filter:\s*none/);
 });

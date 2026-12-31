@@ -103,11 +103,14 @@ pub fn all_dictionaries() -> BTreeMap<&'static str, BTreeMap<&'static str, &'sta
 
 fn dict_en() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("app.title", "ModularChat 5.0.5 — Server Manager"),
-        ("app.brand", "ModularChat 5.0.5"),
+        ("app.title", "ModularChat 5.0.6 — Server Manager"),
+        ("app.brand", "ModularChat 5.0.6"),
         ("app.subtitle", "Native Rust Server Manager"),
         ("header.terminal", "Terminal"),
         ("header.terminalTooltip", "Toggle live backend, build, and server console"),
+        ("header.themeTooltip", "Switch between Dark and Light mode"),
+        ("header.themeDark", "Dark"),
+        ("header.themeLight", "Light"),
         ("status.running", "Running"),
         ("status.starting", "Starting"),
         ("status.stopping", "Stopping"),
@@ -227,6 +230,17 @@ fn dict_en() -> BTreeMap<&'static str, &'static str> {
         ("settings.title", "Server Configuration"),
         ("settings.desc", "Customize data directory, network binding, and token/context limits. Saved atomically to launcher-config.json."),
         ("settings.storageCard", "Data Directory & Safety"),
+        ("settings.appearanceCard", "Appearance & App Icon"),
+        ("settings.themeLabel", "Interface Theme"),
+        ("settings.themeDark", "Plum Dark"),
+        ("settings.themeLight", "Plum Light"),
+        ("settings.iconLabel", "Desktop App Icon"),
+        ("settings.iconDark", "Pierogi Dark"),
+        ("settings.iconLight", "Pierogi Light"),
+        ("settings.iconDarkSub", "Dark iridescent acrylic"),
+        ("settings.iconLightSub", "Translucent light acrylic"),
+        ("settings.iconHint", "Updates the window, taskbar, and Desktop/Start Menu shortcut icons immediately."),
+        ("settings.appearanceSaved", "Appearance updated."),
         ("settings.dataDir", "Data Directory (DATA_DIR)"),
         ("settings.browse", "Browse..."),
         ("settings.dataWarn", "Safety Lock: Changing Data Directory points the server to that folder without copying, modifying, or deleting any existing personal files or vaults."),
@@ -263,11 +277,14 @@ fn dict_en() -> BTreeMap<&'static str, &'static str> {
 
 fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("app.title", "ModularChat 5.0.5 — Gerenciador do Servidor"),
-        ("app.brand", "ModularChat 5.0.5"),
+        ("app.title", "ModularChat 5.0.6 — Gerenciador do Servidor"),
+        ("app.brand", "ModularChat 5.0.6"),
         ("app.subtitle", "Gerenciador Nativo em Rust"),
         ("header.terminal", "Terminal"),
         ("header.terminalTooltip", "Mostrar ou ocultar logs ao vivo do servidor, compilação e conexões"),
+        ("header.themeTooltip", "Alternar entre modo escuro e modo claro"),
+        ("header.themeDark", "Escuro"),
+        ("header.themeLight", "Claro"),
         ("status.running", "Em execução"),
         ("status.starting", "Iniciando"),
         ("status.stopping", "Parando"),
@@ -387,6 +404,17 @@ fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
         ("settings.title", "Configurações do Servidor"),
         ("settings.desc", "Personalize pasta de dados, rede e limites de tokens/contexto. Salvo de forma atômica em launcher-config.json."),
         ("settings.storageCard", "Pasta de Dados e Segurança"),
+        ("settings.appearanceCard", "Aparência e Ícone do App"),
+        ("settings.themeLabel", "Tema da Interface"),
+        ("settings.themeDark", "Ameixa Escuro"),
+        ("settings.themeLight", "Ameixa Claro"),
+        ("settings.iconLabel", "Ícone do Programa no PC"),
+        ("settings.iconDark", "Pierogi Dark"),
+        ("settings.iconLight", "Pierogi Light"),
+        ("settings.iconDarkSub", "Vidro líquido escuro iridescente"),
+        ("settings.iconLightSub", "Vidro líquido claro translúcido"),
+        ("settings.iconHint", "Atualiza na hora o ícone da janela, barra de tarefas e atalhos da Área de Trabalho / Menu Iniciar."),
+        ("settings.appearanceSaved", "Aparência atualizada."),
         ("settings.dataDir", "Pasta de Dados (DATA_DIR)"),
         ("settings.browse", "Procurar..."),
         ("settings.dataWarn", "Trava de Segurança: alterar a Pasta de Dados apenas aponta o servidor para ela sem copiar, alterar ou apagar arquivos pessoais ou cofres."),
@@ -423,11 +451,14 @@ fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
 
 fn dict_zh_tw() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("app.title", "ModularChat 5.0.5 — 伺服器管理器"),
-        ("app.brand", "ModularChat 5.0.5"),
+        ("app.title", "ModularChat 5.0.6 — 伺服器管理器"),
+        ("app.brand", "ModularChat 5.0.6"),
         ("app.subtitle", "原生 Rust 伺服器管理器"),
         ("header.terminal", "終端機"),
         ("header.terminalTooltip", "切換即時後端、建置與伺服器主控台記錄"),
+        ("header.themeTooltip", "切換深色與淺色模式"),
+        ("header.themeDark", "深色"),
+        ("header.themeLight", "淺色"),
         ("status.running", "執行中"),
         ("status.starting", "啟動中"),
         ("status.stopping", "停止中"),
@@ -547,6 +578,17 @@ fn dict_zh_tw() -> BTreeMap<&'static str, &'static str> {
         ("settings.title", "伺服器設定"),
         ("settings.desc", "自訂資料目錄、網路繫結與 Token/上下文上限。以原子方式儲存至 launcher-config.json。"),
         ("settings.storageCard", "資料目錄與安全保護"),
+        ("settings.appearanceCard", "外觀與應用程式圖示"),
+        ("settings.themeLabel", "介面主題"),
+        ("settings.themeDark", "深色梅酒"),
+        ("settings.themeLight", "淺色梅酒"),
+        ("settings.iconLabel", "電腦版應用程式圖示"),
+        ("settings.iconDark", "Pierogi Dark"),
+        ("settings.iconLight", "Pierogi Light"),
+        ("settings.iconDarkSub", "深色虹彩壓克力"),
+        ("settings.iconLightSub", "淺色半透明壓克力"),
+        ("settings.iconHint", "立即更新視窗、工作列以及桌面／開始功能表捷徑圖示。"),
+        ("settings.appearanceSaved", "外觀已更新。"),
         ("settings.dataDir", "資料目錄 (DATA_DIR)"),
         ("settings.browse", "瀏覽..."),
         ("settings.dataWarn", "安全鎖：變更資料目錄僅會將伺服器指向該資料夾，絕不會複製、修改或刪除既有的個人檔案或保險庫。"),
@@ -644,8 +686,8 @@ mod tests {
                 );
             }
             assert!(
-                dict["app.title"].contains("5.0.5") && dict["app.brand"].contains("5.0.5"),
-                "expected 5.0.5 version labels in `{lang}`"
+                dict["app.title"].contains("5.0.6") && dict["app.brand"].contains("5.0.6"),
+                "expected 5.0.6 version labels in `{lang}`"
             );
             assert!(
                 dict["overview.pairingCard"].chars().count() <= 20,

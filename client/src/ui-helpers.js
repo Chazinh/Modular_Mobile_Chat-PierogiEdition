@@ -69,6 +69,19 @@ export const canOpenMessageMenu = (msg, busy) => !busy || msg?.role === 'user';
 
 export const clampPreferredPairs = (value) => Math.min(50, Math.max(8, Math.round(Number(value) || 15)));
 
+// Picks the previous/next finished version of an assistant message, wrapping around cleanly.
+export function pickAdjacentVersion(versions, currentVersionId, delta) {
+  const ready = (Array.isArray(versions) ? versions : []).filter((v) => v && v.status !== 'generating');
+  if (ready.length < 2) return null;
+  let idx = ready.findIndex((v) => (currentVersionId ? v.id === currentVersionId : !!v.selected));
+  if (idx < 0) idx = ready.findIndex((v) => v.selected);
+  if (idx < 0) idx = ready.length - 1;
+  const step = Number(delta) || 0;
+  if (!step) return ready[idx];
+  const nextIdx = ((idx + step) % ready.length + ready.length) % ready.length;
+  return ready[nextIdx] || null;
+}
+
 // Coalesces rapid slider drags into a single persisted write (or immediate flush on drawer close/back).
 export function createDebouncedSaver(onFlush, delayMs = 400, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let timer = null;

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Monitor, CheckCircle2, Loader2, ShieldCheck, Wifi, X } from 'lucide-react';
 import { api, config, isNative } from '../api.js';
 import { testPcConnection } from '../server-connection.js';
@@ -116,16 +117,16 @@ export default function QrPairingConfirmModal({ payload, onCancel, onDone }) {
     }
   }
 
-  return (
+  const modal = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-[#100810]/60 p-4 backdrop-blur-sm mc-modal-backdrop"
       onClick={() => !busy && onCancel?.()}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={tr('Aceitar pareamento')}
-        className="mc-bubble w-full max-w-sm space-y-4 rounded-[28px] border border-white/15 bg-cardDark/95 p-5 shadow-2xl"
+        className="mc-bubble mc-modal-card w-full max-w-sm space-y-4 rounded-[28px] border border-white/15 bg-cardDark/95 p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2">
@@ -234,4 +235,8 @@ export default function QrPairingConfirmModal({ payload, onCancel, onDone }) {
       </div>
     </div>
   );
+
+  // Portal to document.body so CSS `transform` on `.mc-drawer-panel` never traps `fixed inset-0`
+  // inside the side menu and turns the drawer background black behind the confirmation modal.
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

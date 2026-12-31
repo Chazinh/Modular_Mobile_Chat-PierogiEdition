@@ -420,10 +420,10 @@ async fn timeline_puts_episodes_and_notes_outside_the_window_in_order_without_ga
     let ctx = ctx.unwrap();
     let live = last(&ctx);
     assert!(live.contains("LINHA DO TEMPO ANTERIOR"));
-    assert!(live.contains("- Episódio inicial"));
+    assert!(live.contains("- [T1–2] Episódio inicial"));
     for n in [3, 4] {
         assert!(
-            live.contains(&format!("- Nota do turno {n}.")),
+            live.contains(&format!("- [T{n}] Nota do turno {n}.")),
             "turno {n}"
         );
     }

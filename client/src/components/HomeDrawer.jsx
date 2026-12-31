@@ -24,7 +24,7 @@ import '../drawer.css';
 const LocalHostSettings = lazy(() => import('./LocalHostSettings.jsx'));
 const ModelManager = lazy(() => import('./ModelManager.jsx'));
 
-export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, onCreate, onChanged, onResetServer }) {
+export default function HomeDrawer({ fontSize, onFontSize, onClose, onCreate, onChanged, onResetServer }) {
   const confirm = useConfirm();
   const language = useLanguage();
   const [page, setPage] = useState(null); // null | style | reading | eye | lang | icon | pairing | backup | trash | models
@@ -234,8 +234,6 @@ export default function HomeDrawer({ hostStatus, fontSize, onFontSize, onClose, 
                   onClick={() => setPage('trash')}
                 />
               </div>
-
-              {hostStatus && <div className="my-2">{hostStatus}</div>}
             </StairList>
           </div>
         )}

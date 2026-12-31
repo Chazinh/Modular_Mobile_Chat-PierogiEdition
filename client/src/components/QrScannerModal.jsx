@@ -7,6 +7,8 @@ import { parsePairingPayload } from '../hosting-pairing.js';
 
 const PREFERRED_ZOOMS = [1, 1.8, 2.5];
 const MAX_CROP_CANVAS = 640;
+// 1x1 transparent GIF suppresses Android WebView's stretched gray default play-button video poster.
+const EMPTY_VIDEO_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 export function chooseDefaultZoom(zoomCap) {
   if (!zoomCap || !Number.isFinite(zoomCap.min) || !Number.isFinite(zoomCap.max) || zoomCap.max <= zoomCap.min) {
@@ -59,6 +61,7 @@ export default function QrScannerModal({ isOpen, onClose, onScanned, allowLoopba
   const [zoomOptions, setZoomOptions] = useState(PREFERRED_ZOOMS);
   const [zoomLevel, setZoomLevel] = useState(1.8);
   const [hardwareZoom, setHardwareZoom] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
   const videoRef = useRef(null);
   const fileRef = useRef(null);
   const streamRef = useRef(null);
@@ -88,6 +91,7 @@ export default function QrScannerModal({ isOpen, onClose, onScanned, allowLoopba
     if (videoRef.current) {
       try { videoRef.current.srcObject = null; } catch { /* ignore */ }
     }
+    setVideoReady(false);
   }
 
   function handleDecodedText(raw) {
@@ -146,6 +150,7 @@ export default function QrScannerModal({ isOpen, onClose, onScanned, allowLoopba
     setManualError('');
     setManualText('');
     setCameraMessage('');
+    setVideoReady(false);
     hwZoomRef.current = false;
     setHardwareZoom(false);
     zoomRef.current = 1.8;
@@ -212,6 +217,7 @@ export default function QrScannerModal({ isOpen, onClose, onScanned, allowLoopba
       video.srcObject = stream;
       try { await video.play(); } catch { /* autoplay fallback */ }
       if (cancelled) return;
+      if (video.videoWidth > 0 && video.readyState >= 2) setVideoReady(true);
       setCameraState('scanning');
 
       let lastTick = 0;
@@ -311,15 +317,27 @@ export default function QrScannerModal({ isOpen, onClose, onScanned, allowLoopba
     >
       {isCameraActive ? (
         <>
-          {/* Fullscreen live camera viewfinder */}
+          {/* Fullscreen live camera viewfinder (hidden until live pixels arrive; transparent poster suppresses WebView's gray play icon) */}
           <div className="absolute inset-0 overflow-hidden bg-black">
             <video
               ref={videoRef}
               muted
               playsInline
               autoPlay
-              className="absolute inset-0 h-full w-full object-cover"
-              style={previewScale > 1 ? { transform: `scale(${previewScale})`, transformOrigin: 'center' } : undefined}
+              controls={false}
+              disablePictureInPicture
+              poster={EMPTY_VIDEO_POSTER}
+              onLoadedData={(e) => {
+                if (e.currentTarget.videoWidth > 0) setVideoReady(true);
+              }}
+              onPlaying={(e) => {
+                if (e.currentTarget.videoWidth > 0) setVideoReady(true);
+              }}
+              className="absolute inset-0 h-full w-full object-cover transition-opacity duration-150"
+              style={{
+                opacity: videoReady ? 1 : 0,
+                ...(previewScale > 1 ? { transform: `scale(${previewScale})`, transformOrigin: 'center' } : {}),
+              }}
             />
           </div>
 

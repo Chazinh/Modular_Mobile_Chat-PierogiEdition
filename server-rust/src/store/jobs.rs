@@ -375,9 +375,19 @@ impl Database {
         let mut groups = Vec::<Vec<Value>>::new();
         let mut group = Vec::<Value>::new();
         let mut previous_scene = String::new();
-        for i in path.iter().filter(|i| {
-            n(i, "seq") < cutoff && i["summary"].is_string() && !covered.contains(&s(i, "id"))
-        }) {
+        for i in path.iter().take_while(|i| n(i, "seq") < cutoff) {
+            if !i["summary"].is_string() || covered.contains(&s(i, "id")) {
+                // Never stitch turns across an unextracted gap or an already-covered episode:
+                // doing so creates a non-contiguous [from_seq..to_seq] episode that later
+                // sorts ahead of the delayed middle note and inverts chronological order.
+                if group.len() >= 8 {
+                    groups.push(std::mem::take(&mut group));
+                } else {
+                    group.clear();
+                }
+                previous_scene.clear();
+                continue;
+            }
             let location = scenes.get(&s(i, "id")).cloned().unwrap_or_default();
             let scene_changed = !location.is_empty()
                 && !previous_scene.is_empty()

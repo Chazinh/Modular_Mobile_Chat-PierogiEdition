@@ -7,6 +7,27 @@ implemented features.
 
 ## Released
 
+### ModularChat 5.0.6 (Pierogi Edition): Chronological Memory Ordering, Multi-Version Switcher, PC Light Mode & Mobile QR/Persona Polish — 2026-12-31
+
+- **Long-Conversation Memory Chronological Ordering (`server-rust/src/context.rs`, `server-rust/src/jobs.rs`, `server-rust/src/store/context.rs`, `server-rust/src/store/jobs.rs`, `server-rust/src/store/memory.rs`)**:
+  - Stamped explicit sequential turn markers (`[T#]` / `[T#–T#]`) onto consolidated episodes, recalled long-term facts, and recent conversation turns without adding wall-clock timestamps (avoiding chronological distortion when characters refer to past events).
+  - Sorted recalled long-term facts by source turn (`sourceSeq`) inside the prompt, preserved strict turn progression during episode consolidation and stratified timeline selection, and reinforced turn-order preservation in extraction prompts to stop middle-of-conversation event-order swapping past ~100 turns.
+- **Unbounded Multi-Version Regeneration & Inline Version Switcher (`server-rust/src/store/repo.rs`, `server-rust/src/store/turns.rs`, `client/src/ui-helpers.js`, `client/src/components/ChatView.jsx`, `client/src/locales/en.json`)**:
+  - Added 1-based chronological `versionIndex` alongside `versionCount` on assistant messages and filtered in-flight `generating` rows out of `vcount`/`vindex` and `GET /versions` so counts stay accurate during active regenerations (preserving unbounded multi-version history — 10, 12, 20+ alternatives intact across HTTP and encrypted PC ↔ Mobile sync).
+  - Added a compact inline `< X/Y >` version switcher directly in the assistant card footer using `pickAdjacentVersion` (wrapping seamlessly across all saved alternatives), with the center pill opening `VersionsSheet` titled with the exact total (`Alternatives for this response ({0})`) and highlighting the active version, plus in-flight/offline disabled guards on version and branch switches.
+- **PC Server Manager Light Mode, Icon Switcher & Auto-Open Live Terminal (`launcher-rust/src/{config.rs,api.rs,main.rs,i18n.rs}`, `launcher-rust/src/ui/index.html`, `launcher-rust/build.rs`)**:
+  - Added a Light / Dark UI theme switcher (`[data-theme="light"]`) with synchronized Windows DWM titlebar styling (`DwmSetWindowAttribute`) and persisted preference in `launcher-config.json`.
+  - Added a Dark / Light Pierogi app icon selector updating both the live window/taskbar icon and header branding at runtime.
+  - Restored automatic opening of the bottom live Terminal (`>_`) drawer whenever starting or restarting the server.
+- **Mobile QR Scanner, Pairing Modal & Persona Editor Polish (`client/src/components/{QrScannerModal,QrPairingConfirmModal,ServerSetup,PersonaManager}.jsx`, `client/src/{index.css,drawer.css}`)**:
+  - Suppressed Android WebView's stretched gray play-button placeholder before camera frames arrive in `QrScannerModal` (1×1 transparent poster, `controls={false}`, `disablePictureInPicture`, fade-in on `onLoadedData`/`onPlaying`, and WebKit media-controls CSS rules).
+  - Portaled `QrPairingConfirmModal` to `document.body` (`z-[95]`) so opening pairing confirmation from the side drawer never leaves a black backdrop behind the drawer.
+  - Enlarged the persona description editor (`rows={10}`, `h-[44dvh] min-h-[220px] max-h-[56dvh]`) while keeping auto sheet height and Android keyboard anti-flicker protection.
+  - Removed the duplicate offline AutoHost / "Connect to PC" status card from the bottom of the mobile side drawers (`HomeDrawer.jsx`, `SettingsDrawer.jsx`) so it renders only on the main screens (`ChatList.jsx`, `ChatView.jsx`).
+- **Version Bump, Fresh ARM64 AutoHost & Automated Regression Tests (`package.json`, `client/package.json`, `launcher-rust/`, `installer-rust/`, `scripts/build-windows-release.ps1`, `client/android/`, `server-rust/tests/`, `tests/`)**:
+  - Bumped all PC, client, installer, and Android (`versionCode=129`, `versionName="5.0.6"`) metadata and shortcuts to `5.0.6`, and recompiled Android ARM64 `libmodularchat_server.so` (NDK `28.2.13676358`, 16 KiB ELF LOAD alignment) so embedded AutoHost includes the memory chronology and `versionIndex` improvements.
+  - Added automated anti-regression coverage in `server-rust/tests/regression_regeneration_versions.rs` (12+ regenerations, in-flight filtering, version selection, failed empty attempt preservation, 12+ root/child user-edit branches, and encrypted PC ↔ Mobile sync parity), expanded `server-rust/tests/regression_long_conversation_middle_memory.rs`, `launcher-rust` unit tests, and `tests/regression-v506-ui-and-camera.test.js`.
+
 ### ModularChat 5.0.5 (Pierogi Edition): 120 Hz Battery Optimization & Web Plum Pierogi Favicon — 2026-12-30
 
 - **120 Hz Mobile GPU & WebView Battery Optimization (`client/src/glass.css`, `client/src/drawer.css`, `client/src/index.css`, `client/index.html`)**:

@@ -12,6 +12,8 @@ use wry::{WebContext, WebViewBuilder};
 #[derive(Debug)]
 enum LauncherEvent {
     SetTitle(String),
+    SetTheme(String),
+    SetIcon(String),
 }
 
 struct CliArgs {
@@ -55,8 +57,8 @@ fn parse_args() -> CliArgs {
     out
 }
 
-fn decode_window_icon() -> Option<Icon> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(api::LOGO_PNG));
+fn decode_window_icon(variant: &str) -> Option<Icon> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(api::logo_png_for(variant)));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()?];
@@ -77,11 +79,11 @@ fn decode_window_icon() -> Option<Icon> {
 }
 
 #[cfg(windows)]
-fn apply_dark_titlebar(window: &tao::window::Window) {
+fn apply_titlebar_theme(window: &tao::window::Window, dark_mode: bool) {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     let hwnd = window.hwnd() as *mut core::ffi::c_void;
-    let dark: i32 = 1;
+    let dark: i32 = if dark_mode { 1 } else { 0 };
     // DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Windows 10 2004+ & Windows 11).
     unsafe {
         let _ = DwmSetWindowAttribute(
@@ -94,7 +96,7 @@ fn apply_dark_titlebar(window: &tao::window::Window) {
 }
 
 #[cfg(not(windows))]
-fn apply_dark_titlebar(_window: &tao::window::Window) {}
+fn apply_titlebar_theme(_window: &tao::window::Window, _dark_mode: bool) {}
 
 fn generate_session_token() -> String {
     use rand::Rng;
@@ -123,7 +125,7 @@ fn main() {
     logs.info(
         "launcher",
         format!(
-            "ModularChat 5.0.5 Server Manager ready (locale={}, dataDir={})",
+            "ModularChat 5.0.6 Server Manager ready (locale={}, dataDir={})",
             cfg.effective_language().code(),
             cfg.data_dir
         ),
@@ -143,9 +145,17 @@ fn main() {
     let token = generate_session_token();
     let mut state = api::AppState::new(token.clone(), cfg.clone(), paths.clone(), logs);
     if let Some(ref el) = event_loop {
-        let proxy = el.create_proxy();
+        let proxy_title = el.create_proxy();
         state.on_title_change = Some(Arc::new(move |title| {
-            let _ = proxy.send_event(LauncherEvent::SetTitle(title));
+            let _ = proxy_title.send_event(LauncherEvent::SetTitle(title));
+        }));
+        let proxy_theme = el.create_proxy();
+        state.on_theme_change = Some(Arc::new(move |theme| {
+            let _ = proxy_theme.send_event(LauncherEvent::SetTheme(theme));
+        }));
+        let proxy_icon = el.create_proxy();
+        state.on_icon_change = Some(Arc::new(move |icon| {
+            let _ = proxy_icon.send_event(LauncherEvent::SetIcon(icon));
         }));
     }
     let router = api::router(state.clone());
@@ -182,7 +192,7 @@ fn main() {
     let initial_title = i18n::dictionary(cfg.effective_language())
         .get("app.title")
         .copied()
-        .unwrap_or("ModularChat 5.0.5 — Server Manager");
+        .unwrap_or("ModularChat 5.0.6 — Server Manager");
 
     let mut builder = WindowBuilder::new()
         .with_title(initial_title)
@@ -192,12 +202,13 @@ fn main() {
         .with_maximized(false)
         .with_fullscreen(None);
 
-    if let Some(icon) = decode_window_icon() {
+    if let Some(icon) = decode_window_icon(&cfg.app_icon) {
         builder = builder.with_window_icon(Some(icon));
     }
 
     let window = builder.build(&event_loop).expect("create desktop window");
-    apply_dark_titlebar(&window);
+    let is_light_initial = cfg.theme.eq_ignore_ascii_case("light");
+    apply_titlebar_theme(&window, !is_light_initial);
 
     // Center window on primary monitor cleanly.
     if let Some(monitor) = window.primary_monitor().or_else(|| window.current_monitor()) {
@@ -211,10 +222,15 @@ fn main() {
     let _ = std::fs::create_dir_all(&paths.webview_data_dir);
     let mut web_context = WebContext::new(Some(paths.webview_data_dir.clone()));
     let ui_url = format!("http://127.0.0.1:{port}/?token={token}");
+    let bg = if is_light_initial {
+        (247, 240, 245, 255)
+    } else {
+        (16, 11, 16, 255)
+    };
 
     let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&ui_url)
-        .with_background_color((16, 11, 16, 255))
+        .with_background_color(bg)
         .with_devtools(cfg!(debug_assertions))
         .build(&window)
         .expect("initialize Edge WebView2");
@@ -227,6 +243,14 @@ fn main() {
         match event {
             Event::UserEvent(LauncherEvent::SetTitle(title)) => {
                 window.set_title(&title);
+            }
+            Event::UserEvent(LauncherEvent::SetTheme(theme)) => {
+                apply_titlebar_theme(&window, !theme.eq_ignore_ascii_case("light"));
+            }
+            Event::UserEvent(LauncherEvent::SetIcon(icon)) => {
+                if let Some(decoded) = decode_window_icon(&icon) {
+                    window.set_window_icon(Some(decoded));
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

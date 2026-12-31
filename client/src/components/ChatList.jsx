@@ -281,7 +281,6 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
 
       {drawerOpen && (
         <HomeDrawer
-          hostStatus={hostStatus}
           fontSize={fontSize}
           onFontSize={onFontSize}
           onClose={() => setDrawerOpen(false)}

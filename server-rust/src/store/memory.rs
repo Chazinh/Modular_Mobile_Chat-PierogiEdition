@@ -186,7 +186,7 @@ impl Database {
             .collect();
         let (relationships, threads) = self.story_at(c, &eligible)?;
         Ok(
-            json!({"sync":self.sync_lag(c)?,"scene":self.scene_at(c,i64::MAX)?,"timeline":self.timeline(c,i64::MAX,None)?.view(),"memories":memories.iter().take(200).map(|m|memory_view(m,knowledge.get(&s(m,"id")))).collect::<Vec<_>>(),"relationships":relationships,"threads":threads,"episodes":self.rows("SELECT id,from_seq,to_seq,summary,interaction_ids_json FROM episodes WHERE conv_id=? AND validity='ok' ORDER BY from_seq",&[json!(c)])?,"flags":flags,"jobs":jobs}),
+            json!({"sync":self.sync_lag(c)?,"scene":self.scene_at(c,i64::MAX)?,"timeline":self.timeline(c,i64::MAX,None)?.view(),"memories":memories.iter().take(200).map(|m|memory_view(m,knowledge.get(&s(m,"id")),eligible.seq.get(&s(m,"source_interaction_id")).copied())).collect::<Vec<_>>(),"relationships":relationships,"threads":threads,"episodes":self.rows("SELECT id,from_seq,to_seq,summary,interaction_ids_json FROM episodes WHERE conv_id=? AND validity='ok' ORDER BY from_seq",&[json!(c)])?,"flags":flags,"jobs":jobs}),
         )
     }
     pub(super) fn story_at(
@@ -1225,6 +1225,14 @@ fn number(p: &Value, key: &str, default: f64) -> f64 {
         .unwrap_or(default)
         .clamp(0.0, 1.0)
 }
-pub(super) fn memory_view(m: &Value, knowledge: Option<&Vec<Value>>) -> Value {
-    json!({"id":m["id"],"kind":m["kind"],"subject":m["subject"],"content":m["content"],"importance":m["importance"],"confidence":m["confidence"],"visibility":m["visibility"],"status":m["status"],"reviewState":m["review_state"],"sourceInteractionId":m["source_interaction_id"],"sourceVersionId":m["source_version_id"],"pinned":n(m,"pinned")!=0,"knowledge":knowledge.cloned().unwrap_or_default(),"createdAt":m["created_at"]})
+pub(super) fn memory_view(
+    m: &Value,
+    knowledge: Option<&Vec<Value>>,
+    source_seq: Option<i64>,
+) -> Value {
+    let mut out = json!({"id":m["id"],"kind":m["kind"],"subject":m["subject"],"content":m["content"],"importance":m["importance"],"confidence":m["confidence"],"visibility":m["visibility"],"status":m["status"],"reviewState":m["review_state"],"sourceInteractionId":m["source_interaction_id"],"sourceVersionId":m["source_version_id"],"pinned":n(m,"pinned")!=0,"knowledge":knowledge.cloned().unwrap_or_default(),"createdAt":m["created_at"]});
+    if let Some(seq) = source_seq.filter(|&seq| seq > 0) {
+        out["sourceSeq"] = json!(seq);
+    }
+    out
 }

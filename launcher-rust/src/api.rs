@@ -20,8 +20,37 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-pub const LOGO_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-dark-tile-192.png");
+pub const LOGO_DARK_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-dark-tile-192.png");
+pub const LOGO_LIGHT_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-light-tile-192.png");
+pub const LOGO_PNG: &[u8] = LOGO_DARK_PNG;
 pub const UI_HTML: &str = include_str!("ui/index.html");
+
+pub fn logo_png_for(variant: &str) -> &'static [u8] {
+    if variant.trim().eq_ignore_ascii_case("light") {
+        LOGO_LIGHT_PNG
+    } else {
+        LOGO_DARK_PNG
+    }
+}
+
+/// Wraps a square PNG (192x192) into a standards-compliant Vista+ Windows `.ico` container.
+pub fn wrap_png_as_ico(png_bytes: &[u8], width: u8, height: u8) -> Vec<u8> {
+    let size = png_bytes.len() as u32;
+    let mut out = Vec::with_capacity(22 + png_bytes.len());
+    // ICONDIR (6 bytes): reserved=0, type=1 (ICO), count=1
+    out.extend_from_slice(&[0, 0, 1, 0, 1, 0]);
+    // ICONDIRENTRY (16 bytes): width, height, colorCount=0, reserved=0, planes=1, bitCount=32, bytesInRes, imageOffset=22
+    out.push(width);
+    out.push(height);
+    out.push(0);
+    out.push(0);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&22u32.to_le_bytes());
+    out.extend_from_slice(png_bytes);
+    out
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -33,6 +62,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub detected_locale: Option<String>,
     pub on_title_change: Option<Arc<dyn Fn(String) + Send + Sync>>,
+    pub on_theme_change: Option<Arc<dyn Fn(String) + Send + Sync>>,
+    pub on_icon_change: Option<Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 impl AppState {
@@ -58,6 +89,8 @@ impl AppState {
             http,
             detected_locale: i18n::detect_system_locale_raw(),
             on_title_change: None,
+            on_theme_change: None,
+            on_icon_change: None,
         }
     }
 
@@ -91,11 +124,14 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(serve_index))
         .route("/assets/logo.png", get(serve_logo))
+        .route("/assets/logo-dark.png", get(serve_logo_dark))
+        .route("/assets/logo-light.png", get(serve_logo_light))
         .route("/api/i18n", get(api_i18n))
         .route("/api/state", get(api_state))
         .route("/api/logs", get(api_logs))
         .route("/api/logs/clear", post(api_logs_clear))
         .route("/api/language", post(api_language))
+        .route("/api/appearance", post(api_appearance))
         .route("/api/config/save", post(api_config_save))
         .route("/api/pick-folder", post(api_pick_folder))
         .route("/api/pick-file", post(api_pick_file))
@@ -129,10 +165,30 @@ async fn serve_index(
     Html(injected).into_response()
 }
 
-async fn serve_logo() -> Response {
+async fn serve_logo(State(state): State<AppState>) -> Response {
+    let icon = state.current_config().app_icon;
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        logo_png_for(&icon),
+    )
+        .into_response()
+}
+
+async fn serve_logo_dark() -> Response {
     (
         [(header::CONTENT_TYPE, HeaderValue::from_static("image/png"))],
-        LOGO_PNG,
+        LOGO_DARK_PNG,
+    )
+        .into_response()
+}
+
+async fn serve_logo_light() -> Response {
+    (
+        [(header::CONTENT_TYPE, HeaderValue::from_static("image/png"))],
+        LOGO_LIGHT_PNG,
     )
         .into_response()
 }
@@ -309,6 +365,62 @@ async fn api_language(
     Json(json!({ "ok": true, "language": lang.code() })).into_response()
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppearanceReq {
+    #[serde(default)]
+    theme: Option<String>,
+    #[serde(default)]
+    app_icon: Option<String>,
+}
+
+async fn api_appearance(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<AppearanceReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let mut cfg = state.current_config();
+    let prev_theme = cfg.theme.clone();
+    let prev_icon = cfg.app_icon.clone();
+    if let Some(theme) = req.theme.as_deref() {
+        cfg.theme = config::normalize_variant(theme);
+    }
+    if let Some(icon) = req.app_icon.as_deref() {
+        cfg.app_icon = config::normalize_variant(icon);
+    }
+    let path = state.current_paths().config_path;
+    if let Err(err) = config::save_config(&path, &cfg) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": err}))).into_response();
+    }
+    *state.config.write().unwrap_or_else(|e| e.into_inner()) = cfg.clone();
+
+    if cfg.theme != prev_theme
+        && let Some(ref cb) = state.on_theme_change
+    {
+        cb(cfg.theme.clone());
+    }
+    if cfg.app_icon != prev_icon {
+        if let Some(ref cb) = state.on_icon_change {
+            cb(cfg.app_icon.clone());
+        }
+        let icon_choice = cfg.app_icon.clone();
+        let exe_dir = state.current_paths().exe_dir;
+        let logs = state.logs.clone();
+        tokio::task::spawn_blocking(move || {
+            update_windows_shortcut_icons(&exe_dir, &icon_choice, &logs);
+        });
+    }
+    Json(json!({
+        "ok": true,
+        "theme": cfg.theme,
+        "appIcon": cfg.app_icon,
+    }))
+    .into_response()
+}
+
 async fn api_config_save(
     headers: HeaderMap,
     State(state): State<AppState>,
@@ -321,6 +433,12 @@ async fn api_config_save(
     let current = state.current_config();
     if next.language.is_none() {
         next.language = current.language;
+    }
+    if next.theme.trim().is_empty() {
+        next.theme = current.theme.clone();
+    }
+    if next.app_icon.trim().is_empty() {
+        next.app_icon = current.app_icon.clone();
     }
     for (k, v) in current.extra {
         next.extra.entry(k).or_insert(v);
@@ -801,6 +919,64 @@ async fn api_open_path(
     Json(json!({ "ok": true })).into_response()
 }
 
+#[cfg(windows)]
+fn update_windows_shortcut_icons(exe_dir: &std::path::Path, variant: &str, logs: &LogBuffer) {
+    use std::os::windows::process::CommandExt;
+    let file_name = if variant.eq_ignore_ascii_case("light") {
+        "pierogi-light.ico"
+    } else {
+        "pierogi-dark.ico"
+    };
+    let ico_bytes = wrap_png_as_ico(logo_png_for(variant), 192, 192);
+    let ico_dir = config::default_localappdata_dir().join("assets");
+    let ico_path = ico_dir.join(file_name);
+    let written_ico = if config::atomic_write(&ico_path, &ico_bytes).is_ok() {
+        ico_path
+    } else {
+        let fallback = exe_dir.join("assets").join(file_name);
+        if config::atomic_write(&fallback, &ico_bytes).is_ok() {
+            fallback
+        } else {
+            return;
+        }
+    };
+    let escaped = written_ico.to_string_lossy().replace('\'', "''");
+    // Update existing ModularChat desktop & Start Menu shortcuts cleanly (only ones pointing to ModularChat.exe).
+    let script = format!(
+        "$ico = '{escaped}'; \
+         $ws = New-Object -ComObject WScript.Shell; \
+         $dirs = @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\ModularChat')); \
+         foreach ($d in $dirs) {{ \
+           if ($d -and (Test-Path -LiteralPath $d)) {{ \
+             Get-ChildItem -LiteralPath $d -Filter 'ModularChat*.lnk' -File -ErrorAction SilentlyContinue | ForEach-Object {{ \
+               $s = $ws.CreateShortcut($_.FullName); \
+               if ($s.TargetPath -like '*ModularChat.exe') {{ \
+                 $s.IconLocation = \"$ico,0\"; \
+                 $s.Save(); \
+               }} \
+             }}; \
+           }} \
+         }}; \
+         Add-Type -Namespace MC -Name Shell -MemberDefinition '[System.Runtime.InteropServices.DllImport(\"shell32.dll\")] public static extern void SHChangeNotify(int wEventId, int uFlags, System.IntPtr dwItem1, System.IntPtr dwItem2);' -ErrorAction SilentlyContinue; \
+         [MC.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)"
+    );
+    let _ = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
+        .creation_flags(0x0800_0000)
+        .output();
+    logs.info("launcher", format!("Updated app icon to pierogi-{variant}"));
+}
+
+#[cfg(not(windows))]
+fn update_windows_shortcut_icons(_exe_dir: &std::path::Path, _variant: &str, _logs: &LogBuffer) {}
+
 fn open_url_in_browser(url: &str) {
     #[cfg(windows)]
     {
@@ -959,7 +1135,7 @@ mod tests {
         assert_eq!(UI_HTML.matches("id=\"ov-qr-box\"").count(), 1);
         assert_eq!(UI_HTML.matches("id=\"qr-zoom-modal\"").count(), 1);
         assert_eq!(UI_HTML.matches("id=\"qr-zoom-box\"").count(), 1);
-        assert!(UI_HTML.contains("ModularChat 5.0.5"));
+        assert!(UI_HTML.contains("ModularChat 5.0.6"));
 
         // Verify widened rail & enlarged QR CSS dimensions (>= 168px sidebar, >= 280px zoom).
         let extract_px = |selector: &str, prop: &str| -> u32 {
@@ -982,6 +1158,13 @@ mod tests {
         assert!(extract_px(".qr-zoom-box {", "width:") >= 280);
         assert!(extract_px(".qr-zoom-box {", "height:") >= 280);
 
+        // Light mode theme, dual Pierogi icon switcher, and auto-open terminal on start must be present.
+        assert!(UI_HTML.contains(":root[data-theme=\"light\"]"));
+        assert!(UI_HTML.contains("id=\"btn-theme-toggle\""));
+        assert!(UI_HTML.contains("data-app-icon=\"dark\""));
+        assert!(UI_HTML.contains("data-app-icon=\"light\""));
+        assert!(UI_HTML.contains("if (!running) toggleTerminal(true);"));
+
         // Verify every data-i18n attribute in index.html resolves in all 3 locales.
         let dicts = i18n::all_dictionaries();
         let mut rest = UI_HTML;
@@ -997,5 +1180,77 @@ mod tests {
             }
             rest = &after[end + 1..];
         }
+    }
+
+    #[tokio::test]
+    async fn appearance_endpoint_persists_theme_and_icon_and_serves_both_logos() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let cfg_path = dir.path().join("launcher-config.json");
+        let cfg = LauncherConfig::default_with_data_dir(data_dir);
+        let paths = RuntimePaths {
+            config_path: cfg_path.clone(),
+            exe_dir: dir.path().to_path_buf(),
+            repo_root: None,
+            server_exe: None,
+            client_dist: None,
+            colab_script: None,
+            webview_data_dir: dir.path().join("wv2"),
+        };
+        let state = AppState::new("tok-app".into(), cfg, paths, LogBuffer::new());
+        let app = router(state);
+
+        // Switch theme to light and icon to light.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/appearance")
+                    .header("x-mc-token", "tok-app")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"theme": "light", "appIcon": "light"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["theme"], "light");
+        assert_eq!(body["appIcon"], "light");
+
+        let reloaded = config::load_config(&cfg_path, dir.path().join("fb"));
+        assert_eq!(reloaded.theme, "light");
+        assert_eq!(reloaded.app_icon, "light");
+
+        // Dynamic /assets/logo.png now serves LOGO_LIGHT_PNG; both static variants work.
+        let active_logo = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/logo.png").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(active_logo.status(), StatusCode::OK);
+        assert_eq!(
+            active_logo.into_body().collect().await.unwrap().to_bytes().as_ref(),
+            LOGO_LIGHT_PNG
+        );
+
+        let dark_logo = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/logo-dark.png").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            dark_logo.into_body().collect().await.unwrap().to_bytes().as_ref(),
+            LOGO_DARK_PNG
+        );
+
+        // ICO wrapper emits valid Vista+ PNG-in-ICO header.
+        let ico = wrap_png_as_ico(LOGO_LIGHT_PNG, 192, 192);
+        assert_eq!(&ico[0..6], &[0, 0, 1, 0, 1, 0]);
+        assert_eq!(ico[6], 192);
+        assert_eq!(ico[7], 192);
+        assert_eq!(&ico[22..], LOGO_LIGHT_PNG);
     }
 }

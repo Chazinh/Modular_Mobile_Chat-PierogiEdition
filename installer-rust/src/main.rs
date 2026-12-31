@@ -420,7 +420,7 @@ fn main() {
     let title = i18n::dictionary(initial_lang)
         .get("window.title")
         .copied()
-        .unwrap_or("ModularChat 5.0.5 — Setup");
+        .unwrap_or("ModularChat 5.0.6 — Setup");
 
     let mut builder = WindowBuilder::new()
         .with_title(title)

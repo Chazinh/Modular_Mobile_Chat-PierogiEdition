@@ -65,9 +65,22 @@ pub struct LauncherConfig {
     /// Optional explicit output folder where compiled app artifacts are copied after Build/Update.
     #[serde(default)]
     pub build_output_dir: Option<String>,
+    /// UI color theme (`"dark"` or `"light"`).
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// Selected Pierogi app icon variant (`"dark"` or `"light"`).
+    #[serde(default = "default_app_icon")]
+    pub app_icon: String,
     /// Preserve unknown fields written by newer versions or installer metadata.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+fn default_theme() -> String {
+    "dark".to_owned()
+}
+fn default_app_icon() -> String {
+    "dark".to_owned()
 }
 
 fn default_host() -> String {
@@ -117,6 +130,8 @@ impl LauncherConfig {
             local_embed_model: String::new(),
             local_idle_ms: default_local_idle_ms(),
             build_output_dir: None,
+            theme: default_theme(),
+            app_icon: default_app_icon(),
             extra: BTreeMap::new(),
         }
     }
@@ -166,6 +181,8 @@ impl LauncherConfig {
             .take()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
+        self.theme = normalize_variant(&self.theme);
+        self.app_icon = normalize_variant(&self.app_icon);
         Ok(())
     }
 
@@ -247,6 +264,14 @@ impl LauncherConfig {
             env.insert("MC_ALLOWED_HOSTS".into(), hosts.trim().to_owned());
         }
         env
+    }
+}
+
+pub fn normalize_variant(raw: &str) -> String {
+    if raw.trim().eq_ignore_ascii_case("light") {
+        "light".to_owned()
+    } else {
+        "dark".to_owned()
     }
 }
 
@@ -476,11 +501,15 @@ mod tests {
         loaded.max_generations = 6;
         loaded.upstream_max_concurrent = 3;
         loaded.build_output_dir = Some("C:\\temp\\mc-out".into());
+        loaded.theme = "light".into();
+        loaded.app_icon = "LIGHT".into();
         save_config(&cfg_path, &loaded).unwrap();
 
         let reloaded = load_config(&cfg_path, dir.path().join("fallback"));
         assert_eq!(reloaded.max_generations, 6);
         assert_eq!(reloaded.upstream_max_concurrent, 3);
+        assert_eq!(reloaded.theme, "light");
+        assert_eq!(reloaded.app_icon, "light");
         assert_eq!(
             reloaded.build_output_dir.as_deref(),
             Some("C:\\temp\\mc-out")

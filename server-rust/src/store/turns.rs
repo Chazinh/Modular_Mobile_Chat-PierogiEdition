@@ -376,7 +376,7 @@ impl Database {
         self.conv(c, false)?;
         let p = self.part(c, part)?;
         let rows = self.rows(
-            "SELECT * FROM versions WHERE part_id=? ORDER BY created_at,rowid",
+            "SELECT * FROM versions WHERE part_id=? AND status!='generating' ORDER BY created_at,rowid",
             &[json!(part)],
         )?;
         Ok(json!(rows.iter().map(|v|json!({"id":v["id"],"status":v["status"],"origin":v["origin"],"routeId":v["route_id"],"effort":v["effort"],"createdAt":v["created_at"],"selected":v["id"]==p["selected_version_id"],"length":rules::utf16_len(v["content"].as_str().unwrap_or_default()),"preview":rules::clip(v["content"].as_str().unwrap_or_default(),160),"content":v["content"]})).collect::<Vec<_>>()))

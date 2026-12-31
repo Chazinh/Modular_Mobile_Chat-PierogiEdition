@@ -216,7 +216,7 @@ impl Database {
             "sync":{"lag":total_pending_lag,"olderPending":older_pending_count,"lastSyncedSeq":last_synced,"synced":total_pending_lag == 0},
             "relationships":relationships,"threads":threads,"pathLength":path.len(),"episodes":episodes,
             "notes":notes.iter().map(|note|json!({"interactionId":note["interaction_id"],"seq":note["seq"],"summary":note["summary"]})).collect::<Vec<_>>(),
-            "globalSettings":global_settings,"pinned":pinned.iter().take(12).map(|m|memory_view(m,knowledge.get(&s(m,"id")))).collect::<Vec<_>>(),"timeline":timeline.summary()}),
+            "globalSettings":global_settings,"pinned":pinned.iter().take(12).map(|m|memory_view(m,knowledge.get(&s(m,"id")),eligible.seq.get(&s(m,"source_interaction_id")).copied())).collect::<Vec<_>>(),"timeline":timeline.summary()}),
         )
     }
     pub(super) fn timeline(
