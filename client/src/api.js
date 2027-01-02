@@ -110,7 +110,7 @@ export function createApiTransport({ acquire = acquireTarget, fetch: send = (...
     const maxRetries = method === 'GET' && !options.origin && options.pc === undefined && !options.embedded
       ? DEFAULT_RETRY_DELAYS_MS.length : 0;
     for (let attempt = 0; ; attempt++) {
-      const timeout = AbortSignal.timeout(25000);
+      const timeout = AbortSignal.timeout(options.timeoutMs || 25000);
       const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
       let target, dispatched = false, waitMs = null;
       try {
@@ -170,7 +170,37 @@ export function createApiTransport({ acquire = acquireTarget, fetch: send = (...
       target?.release(); // Includes the response body and the complete SSE lifetime.
     }
   }
-  return { request, stream };
+  async function blob(path, options = {}) {
+    const timeout = AbortSignal.timeout(options.timeoutMs || 45000);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    let target;
+    try {
+      target = await acquire({ ...options, signal, write: false });
+      const res = await send(`${target.server}${path}`, {
+        method: 'GET',
+        headers: headers(target, false),
+        signal,
+        redirect: 'error',
+        credentials: target.server ? 'omit' : 'same-origin',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        auth(res, data, target);
+        throw new ApiError(data.error || `HTTP ${res.status}`, res.status, data);
+      }
+      if (target?.kind === 'pc') alive?.();
+      const data = await res.blob();
+      return { blob: data, mime: res.headers.get('content-type') || data.type || 'image/jpeg' };
+    } catch (error) {
+      if (options.signal?.aborted) throw options.signal.reason || error;
+      if (error instanceof ApiError) throw error;
+      failed(target);
+      throw networkError(target);
+    } finally {
+      target?.release();
+    }
+  }
+  return { request, stream, blob };
 }
 const transport = createApiTransport();
 const request = transport.request;
@@ -227,7 +257,7 @@ const settingsReads = createLatestRequest(connectionSnapshot);
 function invalidateSettings() { globalSettingsCache = null; settingsReads.cancel(); }
 const CACHE_LIST = 'chats';
 const CACHE_CHAT = (id) => `chat.${id}`;
-const PUBLIC_PRESETS = new Set(['gemini-helium', 'gemini-neon', 'gemma-4', 'mobile-local', 'mobile-api']);
+const PUBLIC_PRESETS = new Set(['gemini-helium', 'gemini-neon', 'gemini-hydrogen', 'gemma-4', 'mobile-local', 'mobile-api']);
 export const publicPresets = data => data ? {
   ...data,
   presets: (data.presets || [])
@@ -255,6 +285,9 @@ export function normalizeChatPreset(chat) {
     if (/^antigravity:gemini-?(?:4-)?neon|gemini-?(?:4-)?neon(?:[^0-9]|$)|(?:^|[/:])neon(?:-|$)/.test(r) && !r.includes('orchestrator')) {
       return { ...chat, presetId: 'gemini-neon' };
     }
+    if (/^antigravity:gemini-?(?:4-)?hydrogen(?:[^0-9]|$)/.test(r)) {
+      return { ...chat, presetId: 'gemini-hydrogen' };
+    }
   }
   return chat;
 }
@@ -267,7 +300,7 @@ export function mergeWithDefaults(data, { injectMissing = true } = {}) {
   })) };
   const defaults = publicPresets(DEFAULT_PRESETS);
   if (!data?.presets?.length) return defaults;
-  const hasStandardPresets = data.presets.some(p => p.id === 'gemini-helium' || p.id === 'gemini-neon' || p.id === 'gemma-4');
+  const hasStandardPresets = data.presets.some(p => p.id === 'gemini-helium' || p.id === 'gemini-neon' || p.id === 'gemini-hydrogen' || p.id === 'gemma-4');
   if (!hasStandardPresets) return data;
 
   const map = new Map(data.presets.map((p) => [p.id, p]));
@@ -277,11 +310,11 @@ export function mergeWithDefaults(data, { injectMissing = true } = {}) {
       if (injectMissing) data.presets.push({ ...dp });
     } else {
       if (dp.groupRoute && !existing.groupRoute) existing.groupRoute = dp.groupRoute;
-      if (dp.thinkingCanDisable && !existing.thinkingCanDisable) existing.thinkingCanDisable = true;
-      if (Array.isArray(dp.efforts) && (!Array.isArray(existing.efforts) || existing.efforts.length < dp.efforts.length)) {
+      if (injectMissing && dp.thinkingCanDisable && existing.thinkingCanDisable === undefined) existing.thinkingCanDisable = true;
+      if (Array.isArray(dp.efforts) && (!Array.isArray(existing.efforts) || (injectMissing && existing.efforts.length < dp.efforts.length))) {
         existing.efforts = [...dp.efforts];
       }
-      if (dp.defaultEffort !== undefined && existing.defaultEffort !== dp.defaultEffort) {
+      if (dp.defaultEffort !== undefined && existing.defaultEffort === undefined) {
         existing.defaultEffort = dp.defaultEffort;
       }
       if (dp.label && (existing.label === 'GLM 5.2' || !existing.label)) existing.label = dp.label;
@@ -372,6 +405,7 @@ export const api = {
   startPairing: () => request('POST', '/api/pair/start', undefined, { pc: config.connection.local || config.connection.remote || '' }),
   status: () => request('GET', '/api/status'),
   devices: (options) => request('GET', '/api/devices', undefined, options),
+  pruneOldDevices: (options) => request('POST', '/api/devices/prune', {}, options),
   revokeDevice: (id, options) => {
     if (!id || String(id).trim().toLowerCase() === 'local' || (options?.device && !canDeleteHostEntry(options.device))) {
       return Promise.reject(new ApiError('O host Android embutido não pode ser removido.', 403, { code: 'PROTECTED_LOCAL_HOST' }));
@@ -477,6 +511,10 @@ export const api = {
   deleteMessage: (chatId, messageId) => request('DELETE', `/api/chats/${chatId}/messages/${messageId}`),
   versions: (chatId, messageId) => request('GET', `/api/chats/${chatId}/messages/${messageId}/versions`),
   selectVersion: (chatId, messageId, versionId) => request('POST', `/api/chats/${chatId}/messages/${messageId}/versions/${versionId}/select`),
+  imageGenStatus: () => request('GET', '/api/image-gen/status'),
+  generateMessageImage: (chatId, messageId) => request('POST', `/api/chats/${chatId}/messages/${messageId}/image`, {}, { timeoutMs: 150000 }),
+  fetchMessageImageBlob: (chatId, imageId, options = {}) => transport.blob(`/api/chats/${chatId}/images/${encodeURIComponent(imageId)}`, options),
+  deleteMessageImage: (chatId, imageId) => request('DELETE', `/api/chats/${chatId}/images/${encodeURIComponent(imageId)}`),
   activateBranch: (chatId, interactionId) => request('POST', `/api/chats/${chatId}/branches/activate`, { interactionId }),
   resolveFlag: (chatId, flagId, action) => request('POST', `/api/chats/${chatId}/flags/${flagId}/resolve`, { action }),
   stopGeneration: (chatId, genId = 'active', body = undefined) => {

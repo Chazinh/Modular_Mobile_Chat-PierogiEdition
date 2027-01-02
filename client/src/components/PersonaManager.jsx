@@ -3,7 +3,9 @@ import { tr, useLanguage } from '../i18n.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Check, Pencil, Trash2, Camera, Star } from 'lucide-react';
 import { api } from '../api.js';
-import { Avatar, fileToAvatar } from '../ui.jsx';
+import { Avatar } from '../ui.jsx';
+import AvatarCropModal from './AvatarCropModal.jsx';
+import FullscreenNotepadModal from './FullscreenNotepadModal.jsx';
 import { Screen, Sheet } from './Sheet.jsx';
 
 // Persona profiles (global). With `chat`, lets you pick which profile this conversation uses.
@@ -102,6 +104,8 @@ function EditPersona({ p, onClose, onSaved, onError }) {
   const [isDefault, setIsDefault] = useState(!!p.isDefault);
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState('');
+  const [cropFile, setCropFile] = useState(null);
+  const [notepadOpen, setNotepadOpen] = useState(false);
   const fileRef = useRef(null);
 
   async function save() {
@@ -144,12 +148,30 @@ function EditPersona({ p, onClose, onSaved, onError }) {
             <Avatar name={name || '?'} avatar={avatar} size={52} round />
             <span className="absolute -bottom-1 -right-1 rounded-full bg-accentPurple p-1"><Camera size={12} /></span>
           </button>
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={async (e) => e.target.files?.[0] && setAvatar(await fileToAvatar(e.target.files[0]))} />
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) setCropFile(f);
+            }}
+          />
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Nome (ex.: Alex)')} className="flex-1 rounded-xl bg-composer px-4 py-3 text-[16px] outline-none" />
         </div>
         <label className="block text-sm">
           <span className="text-textMuted">{tr("Descrição (idade, aparência, origem, jeito...) — vai para o modelo como sua ficha")}</span>
-          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={10} className="mt-1.5 h-[44dvh] min-h-[220px] max-h-[56dvh] w-full resize-y overflow-y-auto rounded-xl bg-composer px-4 py-3 text-[15px] leading-relaxed outline-none" />
+          <textarea
+            value={description}
+            readOnly
+            onClick={() => setNotepadOpen(true)}
+            onFocus={() => setNotepadOpen(true)}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={10}
+            className="mt-1.5 h-[44dvh] min-h-[220px] max-h-[56dvh] w-full cursor-text resize-y overflow-y-auto rounded-xl bg-composer px-4 py-3 text-[15px] leading-relaxed outline-none"
+          />
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />{tr(" Padrão para chats novos\n        ")}</label>
@@ -160,6 +182,25 @@ function EditPersona({ p, onClose, onSaved, onError }) {
             <Trash2 size={16} />{tr(" Apagar perfil\n          ")}</button>
         )}
       </div>
+      <AvatarCropModal
+        file={cropFile}
+        round
+        title={tr("Ajustar foto")}
+        onCancel={() => setCropFile(null)}
+        onConfirm={(dataUrl) => {
+          setAvatar(dataUrl);
+          setCropFile(null);
+        }}
+      />
+      <FullscreenNotepadModal
+        open={notepadOpen}
+        title={name.trim() ? `${tr("Persona")} · ${name.trim()}` : tr("Persona")}
+        value={description}
+        onChange={setDescription}
+        placeholder={tr("Descrição (idade, aparência, origem, jeito...) — vai para o modelo como sua ficha")}
+        maxLength={20000}
+        onDone={() => setNotepadOpen(false)}
+      />
     </Sheet>
   );
 }

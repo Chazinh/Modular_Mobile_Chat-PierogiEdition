@@ -49,7 +49,8 @@
       "antigravity:gemini-4-neon"
     ],
     "efforts": [
-      "low"
+      "low",
+      "medium"
     ],
     "defaultEffort": "low",
     "thinking": "level",

@@ -8,6 +8,7 @@ pub mod config;
 pub mod context;
 pub mod curation;
 pub mod generation;
+pub mod image_gen;
 pub mod jobs;
 pub mod local;
 mod local_discovery;

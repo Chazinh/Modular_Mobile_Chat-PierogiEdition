@@ -1,9 +1,12 @@
 use crate::{Error, Result, s};
 use serde_json::{Value, json};
-use std::sync::LazyLock;
+use std::{
+    path::Path,
+    sync::{LazyLock, RwLock},
+};
 
 /// Version of the preset definitions; every generation records it.
-pub const PRESET_VERSION: u32 = 15;
+pub const PRESET_VERSION: u32 = 16;
 // Keep historical request contracts for existing chats, but do not offer these narrative models.
 const HIDDEN_NARRATIVE_PRESETS: &[&str] = &[
     "minimax-m31",
@@ -23,7 +26,7 @@ const RETIRED_PRESETS: &[&str] = &[
     "gemini-4-hydrogen",
     "glm-52",
 ];
-/// Routes that must not be exposed or selected.
+/// Routes that must not be exposed or selected (except explicit `antigravity:` routes configured from CLI).
 const RETIRED_ROUTE_MARKS: &[&str] = &[
     "space-bunny",
     "nvidia/z-ai/glm-5.2",
@@ -38,13 +41,14 @@ const RETIRED_ROUTE_MARKS: &[&str] = &[
 ];
 fn is_retired_route(route: &str) -> bool {
     let lower = route.trim().to_ascii_lowercase();
+    if lower.starts_with("antigravity:") {
+        return false;
+    }
     if RETIRED_ROUTE_MARKS.iter().any(|m| lower.contains(m)) {
         return true;
     }
-    matches!(
-        lower.as_str(),
-        "deepseek" | "opus" | "sonnet" | "argon" | "hydrogen" | "glm"
-    ) || lower.ends_with("/opus")
+    matches!(lower.as_str(), "deepseek" | "opus" | "sonnet" | "argon" | "hydrogen" | "glm")
+        || lower.ends_with("/opus")
         || lower.ends_with("/sonnet")
         || lower.ends_with("/argon")
         || lower.ends_with("/hydrogen")
@@ -54,6 +58,9 @@ fn is_retired_route(route: &str) -> bool {
 }
 pub fn narrative_route_visible(route: &str) -> bool {
     let lower = route.to_lowercase();
+    if lower.starts_with("antigravity:") {
+        return true;
+    }
     !["minimax", "nemotron", "muse", "kimi-k3", "step-5-preview"]
         .iter()
         .any(|mark| lower.contains(mark))
@@ -65,40 +72,205 @@ pub fn selectable_route(route: &str) -> bool {
         && !route.chars().any(char::is_control)
         && !is_retired_route(route)
 }
-static PRESETS: LazyLock<Vec<Value>> =
+static BASE_PRESETS: LazyLock<Vec<Value>> =
     LazyLock::new(|| serde_json::from_str(include_str!("presets.json")).unwrap());
+static RUNTIME_PRESETS: RwLock<Option<Vec<Value>>> = RwLock::new(None);
+
+fn active_presets() -> Vec<Value> {
+    if let Ok(guard) = RUNTIME_PRESETS.read()
+        && let Some(custom) = guard.as_ref()
+    {
+        return custom.clone();
+    }
+    BASE_PRESETS.clone()
+}
+
+fn compile_matchers(presets: &[Value]) -> Vec<(String, Vec<regex::Regex>, Vec<regex::Regex>)> {
+    let compile = |v: &Value| -> Vec<regex::Regex> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_str())
+            .filter_map(|p| regex::Regex::new(p).ok())
+            .collect()
+    };
+    presets
+        .iter()
+        .filter(|p| p["match"].is_array())
+        .map(|p| (s(p, "id"), compile(&p["match"]), compile(&p["exclude"])))
+        .collect()
+}
+
+/// Converts a user-configured Antigravity CLI entry from `DATA_DIR/antigravity-models.json`
+/// into a full preset object compatible with `presets.json`.
+pub fn build_antigravity_preset_value(entry: &Value) -> Option<Value> {
+    let model_id = entry["modelId"]
+        .as_str()
+        .or_else(|| entry["routeId"].as_str().and_then(|r| r.strip_prefix("antigravity:")))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let id = entry["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(model_id);
+    let route_id = format!("antigravity:{model_id}");
+    let label = entry["label"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(model_id);
+    let efforts: Vec<String> = entry["efforts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(|s| s.trim().to_ascii_lowercase()))
+        .filter(|e| matches!(e.as_str(), "low" | "medium" | "high" | "xhigh"))
+        .collect();
+    let default_effort = if efforts.is_empty() {
+        Value::Null
+    } else {
+        entry["defaultEffort"]
+            .as_str()
+            .map(|e| e.trim().to_ascii_lowercase())
+            .filter(|e| efforts.iter().any(|x| x == e))
+            .map(|e| json!(e))
+            .unwrap_or_else(|| json!(efforts[0]))
+    };
+    let thinking_can_disable = entry["thinkingCanDisable"]
+        .as_bool()
+        .unwrap_or(!efforts.is_empty());
+    let thinking_default = entry["thinkingDefault"]
+        .as_bool()
+        .unwrap_or(!efforts.is_empty());
+    let thinking = if efforts.is_empty() && !thinking_can_disable {
+        "none"
+    } else {
+        "level"
+    };
+    let family = if model_id.to_ascii_lowercase().contains("claude") {
+        "claude"
+    } else {
+        "gemini"
+    };
+    let escaped_model = regex::escape(&model_id.to_ascii_lowercase());
+    let escaped_route = regex::escape(&route_id.to_ascii_lowercase());
+    let mut patterns = vec![format!("^{escaped_route}$"), format!("^{escaped_model}$")];
+    if id == "gemini-helium" {
+        patterns = vec![
+            "^antigravity:gemini-?(?:4-)?helium(?:[^0-9]|$)".into(),
+            "gemini-?(?:4-)?helium(?:[^0-9]|$)".into(),
+            "(^|[/:])helium($|-)".into(),
+        ];
+    } else if id == "gemini-neon" {
+        patterns = vec![
+            "^antigravity:gemini-?(?:4-)?neon(?:[^0-9]|$)".into(),
+            "gemini-?(?:4-)?neon(?:[^0-9]|$)".into(),
+            "(^|[/:])neon($|-)".into(),
+        ];
+    } else if id == "gemini-hydrogen" {
+        patterns = vec![
+            "^antigravity:gemini-?(?:4-)?hydrogen(?:[^0-9]|$)".into(),
+            "gemini-?(?:4-)?hydrogen(?:[^0-9]|$)".into(),
+            "(^|[/:])hydrogen($|-)".into(),
+        ];
+    }
+    let mut out = json!({
+        "id": id,
+        "groupRoute": route_id,
+        "thinkingCanDisable": thinking_can_disable,
+        "thinkingDefault": thinking_default,
+        "selectable": true,
+        "label": label,
+        "family": family,
+        "match": patterns,
+        "preferredRoutes": [route_id],
+        "efforts": efforts,
+        "defaultEffort": default_effort,
+        "thinking": thinking,
+        "sampling": "default",
+        "providerReserve": 16384,
+        "contextWindow": 1000000,
+        "maxOutput": 65536,
+        "capacitySource": "documented",
+        "systemMode": "system"
+    });
+    if id == "gemini-neon" || model_id.to_ascii_lowercase().contains("carbon") {
+        out["exclude"] = json!(["orchestrator"]);
+    }
+    Some(out)
+}
+
+/// Loads optional runtime Antigravity CLI model overrides from `DATA_DIR/antigravity-models.json`.
+/// Non-Antigravity built-in presets (`gemma-4`, `mobile-local`, `mobile-api`, `generic`) are always preserved.
+pub fn load_antigravity_overrides(data_dir: &Path) {
+    let path = data_dir.join("antigravity-models.json");
+    let parsed: Option<Vec<Value>> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')).ok())
+        .and_then(|val| {
+            let list = val["models"]
+                .as_array()
+                .or_else(|| val.as_array())?
+                .iter()
+                .filter_map(build_antigravity_preset_value)
+                .collect::<Vec<_>>();
+            (!list.is_empty()).then_some(list)
+        });
+    let mut guard = RUNTIME_PRESETS.write().unwrap_or_else(|e| e.into_inner());
+    if let Some(mut custom) = parsed {
+        for base in BASE_PRESETS.iter() {
+            let is_ag = base["groupRoute"]
+                .as_str()
+                .is_some_and(|r| r.starts_with("antigravity:"));
+            if !is_ag && !custom.iter().any(|c| c["id"] == base["id"]) {
+                custom.push(base.clone());
+            }
+        }
+        *guard = Some(custom);
+    } else {
+        *guard = None;
+    }
+}
+
+/// Returns all configured Antigravity CLI routes (from runtime overrides or built-in defaults).
+pub fn antigravity_routes() -> Vec<String> {
+    let routes: Vec<String> = active_presets()
+        .into_iter()
+        .filter_map(|p| {
+            p["groupRoute"]
+                .as_str()
+                .filter(|r| r.starts_with("antigravity:"))
+                .map(str::to_owned)
+        })
+        .collect();
+    if routes.is_empty() {
+        crate::antigravity::ANTIGRAVITY_ROUTES
+            .iter()
+            .map(|r| (*r).to_owned())
+            .collect()
+    } else {
+        routes
+    }
+}
+
 pub fn by_id(id: &str) -> Value {
-    PRESETS
+    let presets = active_presets();
+    presets
         .iter()
         .find(|p| p["id"] == id)
-        .unwrap_or_else(|| PRESETS.last().unwrap())
+        .unwrap_or_else(|| presets.last().unwrap())
         .clone()
 }
-/// Compiled `match`/`exclude` patterns of each preset (presets.json), in file order. A route belongs to the first
-/// preset with a matching pattern and no matching exclusion; anything else is the generic preset.
-static MATCHERS: LazyLock<Vec<(String, Vec<regex::Regex>, Vec<regex::Regex>)>> =
-    LazyLock::new(|| {
-        let compile = |v: &Value| -> Vec<regex::Regex> {
-            v.as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|p| p.as_str())
-                .map(|p| regex::Regex::new(p).expect("invalid pattern in presets.json"))
-                .collect()
-        };
-        PRESETS
-            .iter()
-            .filter(|p| p["match"].is_array())
-            .map(|p| (s(p, "id"), compile(&p["match"]), compile(&p["exclude"])))
-            .collect()
-    });
 /// Preset of a route, matched on the lowercase route (the provider prefix, if any, is just part of the text).
 pub fn for_route(route: &str) -> Value {
     if route.starts_with("mobile-api:") {
         return by_id("mobile-api");
     }
     let r = route.to_lowercase();
-    let id = MATCHERS
+    let presets = active_presets();
+    let matchers = compile_matchers(&presets);
+    let id = matchers
         .iter()
         .find(|(_, m, x)| m.iter().any(|re| re.is_match(&r)) && !x.iter().any(|re| re.is_match(&r)))
         .map_or("generic", |(id, _, _)| id.as_str());
@@ -113,7 +285,8 @@ pub fn alias_route(preset: &Value, route: &str) -> String {
 }
 /// Resolves `"generic"` or an unknown preset ID to a specific preset when `route_id` matches one.
 fn effective_preset(preset_id: &str, route_id: &str) -> Value {
-    let known = PRESETS.iter().any(|p| p["id"] == preset_id);
+    let presets = active_presets();
+    let known = presets.iter().any(|p| p["id"] == preset_id);
     if !known || preset_id == "generic" {
         let inferred = for_route(route_id);
         if inferred["id"] != "generic" {
@@ -127,10 +300,13 @@ fn effective_preset(preset_id: &str, route_id: &str) -> Value {
 /// replaced routes become the current route and presets without effort drop an old effort. Read-only:
 /// the stored record is not changed.
 pub fn migrate(preset_id: &str, route_id: &str, effort: &Value) -> (String, String, Value) {
+    let presets = active_presets();
     let lower = route_id.to_lowercase();
-    if RETIRED_PRESETS.contains(&preset_id) || is_retired_route(&lower)
-    {
-        let d = &PRESETS[0];
+    let is_custom_active = presets
+        .iter()
+        .any(|p| p["id"] == preset_id || p["groupRoute"].as_str().is_some_and(|r| r.eq_ignore_ascii_case(route_id)));
+    if !is_custom_active && (RETIRED_PRESETS.contains(&preset_id) || is_retired_route(&lower)) {
+        let d = &presets[0];
         let default_route = d["preferredRoutes"][0].as_str().unwrap_or_default();
         return (
             default_route.into(),
@@ -138,7 +314,7 @@ pub fn migrate(preset_id: &str, route_id: &str, effort: &Value) -> (String, Stri
             effort_for(d, default_route, effort),
         );
     }
-    let known = PRESETS.iter().any(|p| p["id"] == preset_id);
+    let known = presets.iter().any(|p| p["id"] == preset_id);
     let preset = effective_preset(preset_id, route_id);
     let effective_id = if !known || preset["id"] != preset_id {
         s(&preset, "id")
@@ -193,7 +369,8 @@ pub fn resolve_available_route(preset_id: &str, route: &str, available_ids: &[St
 pub fn public(ids: &[String], validation: &Value) -> Vec<Value> {
     let ids: Vec<String> = ids.iter().filter(|id| narrative_route_visible(id)).cloned().collect();
     let has_server_routes = ids.iter().any(|id| id != "mobile-local" && !id.starts_with("mobile-api:"));
-    PRESETS
+    let presets = active_presets();
+    presets
         .iter()
         .filter(|p| !HIDDEN_NARRATIVE_PRESETS.contains(&s(p, "id").as_str()))
         .map(|p| {
@@ -257,8 +434,9 @@ pub fn resolve_available(body: &Value, current: Option<&Value>, available: &[Str
     if !selectable_route(route) {
         return Err(Error::new(400, "Rota indisponível ou desativada."));
     }
+    let presets = active_presets();
     let preset = if let Some(id) = body["presetId"].as_str() {
-        if !PRESETS.iter().any(|p| p["id"] == id) {
+        if !presets.iter().any(|p| p["id"] == id) {
             return Err(Error::new(400, "Preset desconhecido."));
         }
         let inferred = for_route(route);
@@ -561,10 +739,77 @@ mod tests {
         assert_eq!(medium, "medium");
 
         let (_, _, valid_low) =
-            migrate("gemini-4-hydrogen", "ag/gemini-4-hydrogen-low", &json!("low"));
+            migrate("gemini-4-argon-medium", "ag/gemini-4-argon-medium", &json!("low"));
         assert_eq!(valid_low, "low");
 
         let (_, _, empty) = migrate("claude-opus-5-5", "cc/claude-opus-5-5", &json!(null));
         assert_eq!(empty, "low");
+    }
+
+    #[test]
+    fn v510_neon_supports_medium_and_cli_override_allows_hydrogen_while_legacy_stays_retired() {
+        assert!(!selectable_route("ag/gemini-4-hydrogen-high"));
+        assert!(!narrative_route_visible("ag/gemini-4-hydrogen-high"));
+        assert!(selectable_route("antigravity:gemini-4-hydrogen"));
+        assert!(narrative_route_visible("antigravity:gemini-4-hydrogen"));
+
+        let neon = by_id("gemini-neon");
+        assert_eq!(neon["efforts"], json!(["low", "medium"]));
+        assert_eq!(effort_for(&neon, "antigravity:gemini-4-neon", &json!("medium")), json!("medium"));
+        assert_eq!(effort_for(&neon, "antigravity:gemini-4-neon", &json!("high")), json!("low"));
+
+        let hydrogen = build_antigravity_preset_value(&json!({
+            "id": "gemini-hydrogen",
+            "modelId": "gemini-4-hydrogen",
+            "label": "Gemini Hydrogen",
+            "efforts": ["low", "medium", "high"],
+            "defaultEffort": "low",
+            "thinkingCanDisable": true,
+            "thinkingDefault": true
+        }))
+        .expect("hydrogen preset");
+        assert_eq!(hydrogen["groupRoute"], "antigravity:gemini-4-hydrogen");
+        assert_eq!(hydrogen["efforts"], json!(["low", "medium", "high"]));
+        assert_eq!(hydrogen["thinkingCanDisable"], true);
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("antigravity-models.json"),
+            serde_json::to_vec(&json!({
+                "models": [
+                    {
+                        "id": "gemini-helium",
+                        "modelId": "gemini-helium",
+                        "label": "Gemini Helium",
+                        "efforts": ["low", "medium", "high"],
+                        "defaultEffort": "low",
+                        "thinkingCanDisable": true,
+                        "thinkingDefault": true
+                    },
+                    {
+                        "id": "gemini-hydrogen",
+                        "modelId": "gemini-4-hydrogen",
+                        "label": "Gemini Hydrogen",
+                        "efforts": ["low", "medium", "high"],
+                        "defaultEffort": "low",
+                        "thinkingCanDisable": true,
+                        "thinkingDefault": true
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        load_antigravity_overrides(dir.path());
+        let routes = antigravity_routes();
+        assert!(routes.contains(&"antigravity:gemini-helium".to_string()));
+        assert!(routes.contains(&"antigravity:gemini-4-hydrogen".to_string()));
+        assert_eq!(by_id("gemini-hydrogen")["label"], "Gemini Hydrogen");
+        assert_eq!(by_id("gemma-4")["id"], "gemma-4");
+
+        let empty_dir = tempfile::tempdir().unwrap();
+        load_antigravity_overrides(empty_dir.path());
+        assert!(antigravity_routes().contains(&"antigravity:gemini-4-neon".to_string()));
     }
 }

@@ -72,7 +72,7 @@ export const clampPreferredPairs = (value) => Math.min(50, Math.max(8, Math.roun
 // Desktop browser same-origin ('browser') and Android paired to PC ('pc') both talk directly to the PC server.
 export const isPcConnectedKind = (kind) => kind === 'pc' || kind === 'browser';
 
-export const DESKTOP_SIDEBAR_MIN = 220;
+export const DESKTOP_SIDEBAR_MIN = 264;
 export const DESKTOP_SIDEBAR_MAX = 560;
 export const DESKTOP_SIDEBAR_DEFAULT = 316;
 

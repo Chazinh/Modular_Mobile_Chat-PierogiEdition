@@ -282,6 +282,7 @@ textarea::placeholder,
   flex-shrink: 0;
   position: relative;
   height: 100%;
+  overflow: hidden;
   background: rgb(calc(22 * var(--mc-tr, 1)) calc(13 * var(--mc-tg, 1)) calc(20 * var(--mc-tb, 1)) / .52);
 }
 .mc-desktop-resizer {

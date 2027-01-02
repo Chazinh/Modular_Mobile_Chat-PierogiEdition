@@ -1,9 +1,10 @@
 import { useConfirm } from './ConfirmProvider.jsx';
 import { tr, useLanguage } from '../i18n.js';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ChevronLeft, ChevronRight, ChevronDown, MoreHorizontal, FastForward, RotateCcw, SendHorizontal, Square, Copy, Pencil, Trash2,
-  ArrowDown, Keyboard, Layers, Info, WifiOff, Check, AlertTriangle,
+  ArrowDown, Keyboard, Layers, Info, WifiOff, Check, AlertTriangle, Image as ImageIcon, ImagePlus, Loader2,
 } from 'lucide-react';
 import { api, config, uuid, isNative, staleReceiptError, publicPresets } from '../api.js';
 import { DEFAULT_PRESETS } from '../default-presets.js';
@@ -22,6 +23,7 @@ import { flushStyleSettings } from '../style-settings.js';
 import { useResume } from '../lifecycle.js';
 import { useReadingGesture, useDrawerGesture, useTopBar } from '../gestures.js';
 import AvatarViewerModal from './AvatarViewerModal.jsx';
+import SceneImageModal from './SceneImageModal.jsx';
 import RenameModal from './RenameModal.jsx';
 import { resetPull } from '../drawer-motion.js';
 import PcConnectionButton from './PcConnectionButton.jsx';
@@ -88,6 +90,8 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   const [cast, setCast] = useState([]);
   const [modelOnline, setModelOnline] = useState(null);
   const [viewerAvatar, setViewerAvatar] = useState(null);
+  const [sceneImageMsgId, setSceneImageMsgId] = useState(null);
+  const [generatingImages, setGeneratingImages] = useState(() => new Set());
   const [renameOpen, setRenameOpen] = useState(false);
 
   const chatRef = useRef(null);
@@ -127,8 +131,8 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   // opening a panel from the bar also collapses it
   const { hide: hideBar } = topBar;
   useEffect(() => {
-    if (drawer || memoryOpen || renameOpen || viewerAvatar) hideBar();
-  }, [drawer, memoryOpen, renameOpen, viewerAvatar, hideBar]);
+    if (drawer || memoryOpen || renameOpen || viewerAvatar || sceneImageMsgId) hideBar();
+  }, [drawer, memoryOpen, renameOpen, viewerAvatar, sceneImageMsgId, hideBar]);
 
   // ---------- loading / sync ----------
   const load = useCallback(async (pending, { manual = false } = {}) => {
@@ -215,6 +219,35 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
       if (ev.type !== 'disconnect' && ev.type !== 'connection_lost') {
         setOffline(false);
       }
+      if (ev.type === 'message_image_status' && ev.convId === chatId && ev.messageId) {
+        setGeneratingImages((prev) => {
+          const next = new Set(prev);
+          if (ev.status === 'generating') next.add(ev.messageId);
+          else next.delete(ev.messageId);
+          return next;
+        });
+        if (ev.status === 'error' && ev.error) flash(ev.error);
+        return;
+      }
+      if (ev.type === 'message_image' && ev.convId === chatId && ev.messageId) {
+        setGeneratingImages((prev) => {
+          if (!prev.has(ev.messageId)) return prev;
+          const next = new Set(prev);
+          next.delete(ev.messageId);
+          return next;
+        });
+        if (Array.isArray(ev.images)) {
+          setChat((cur) => {
+            if (!cur?.history) return cur;
+            return {
+              ...cur,
+              history: cur.history.map((x) => (x.id === ev.messageId ? { ...x, images: ev.images } : x)),
+            };
+          });
+        }
+        flash(tr('Imagem da cena pronta.'));
+        return;
+      }
       if ((ev.convId !== chatId && ev.type !== 'connection') || busyRef.current) return;
       const cur = chatRef.current;
       if (ev.revision != null && cur && ev.revision <= cur.revision && ev.type !== 'flags') return;
@@ -263,7 +296,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   const displayedHistory = hasMore ? visibleHistory.slice(visibleHistory.length - renderedCount) : visibleHistory;
   useReadingGesture(scrollRef, !desktopMode && !drawer && !editMsg && !menuMsg);
   const openDrawer = () => { resetPull(); setDrawer(true); };
-  const drawerGesture = useDrawerGesture(() => setDrawer(true), !desktopMode && !drawer && !editMsg && !menuMsg && !castOpen && !memoryOpen && !versionsFor && !detailFor && !renameOpen && !viewerAvatar);
+  const drawerGesture = useDrawerGesture(() => setDrawer(true), !desktopMode && !drawer && !editMsg && !menuMsg && !castOpen && !memoryOpen && !versionsFor && !detailFor && !renameOpen && !viewerAvatar && !sceneImageMsgId);
   // Reading anchor: first message whose bottom is below the visible top. Binary search over the list's
   // children (ordered by layout): ~9 geometry reads instead of one per message.
   const rememberReading = useEvent(() => {
@@ -801,6 +834,41 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
       ? tr("Verificando conexão · toque ou puxe para baixo")
       : tr("Sem conexão com o servidor ativo · toque ou puxe para baixo");
   const showHostStatus = hostStatus && !drawer;
+  const onGenerateSceneImage = useEvent(async (msg) => {
+    if (!msg?.id || offline) return;
+    setGeneratingImages((prev) => {
+      if (prev.has(msg.id)) return prev;
+      const next = new Set(prev);
+      next.add(msg.id);
+      return next;
+    });
+    try {
+      const res = await api.generateMessageImage(chatId, msg.id);
+      if (Array.isArray(res?.images)) {
+        setChat((cur) => {
+          if (!cur?.history) return cur;
+          return {
+            ...cur,
+            history: cur.history.map((x) => (x.id === msg.id ? { ...x, images: res.images } : x)),
+          };
+        });
+        flash(tr('Imagem da cena pronta.'));
+      }
+    } catch (err) {
+      flash(err?.message || tr('Não foi possível gerar a imagem da cena.'));
+    } finally {
+      setGeneratingImages((prev) => {
+        if (!prev.has(msg.id)) return prev;
+        const next = new Set(prev);
+        next.delete(msg.id);
+        return next;
+      });
+    }
+  });
+  const onOpenSceneImage = useEvent((msg) => {
+    if (msg?.id) setSceneImageMsgId(msg.id);
+  });
+  const activeSceneImageMsg = sceneImageMsgId ? history.find((m) => m.id === sceneImageMsgId) : null;
 
   return (
     <div {...(desktopMode ? {} : drawerGesture)} className={desktopMode ? 'mc-chat mc-desktop-chat flex flex-col' : 'mc-chat fixed inset-0 z-30 flex flex-col bg-bgDark'}>
@@ -1016,12 +1084,15 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
                 m={m}
                 isLast={isLast}
                 busy={(isLast || hasVersions) && busy}
-                offline={(isLast || hasVersions) && offline}
+                offline={offline}
+                imageGenerating={generatingImages.has(m.id)}
                 onLongPress={openMenu}
                 onVersions={onVersions}
                 onVersionStep={onVersionStep}
                 onContinue={onContinue}
                 onRegenerate={onRegenerate}
+                onGenerateImage={onGenerateSceneImage}
+                onOpenImage={onOpenSceneImage}
               />
             );
           })}
@@ -1156,6 +1227,18 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
         <AvatarViewerModal item={viewerAvatar} onClose={() => setViewerAvatar(null)} />
       )}
 
+      {activeSceneImageMsg && (
+        <SceneImageModal
+          chatId={chatId}
+          chatName={chat?.name}
+          images={activeSceneImageMsg.images || []}
+          generating={generatingImages.has(activeSceneImageMsg.id)}
+          onGenerate={() => onGenerateSceneImage(activeSceneImageMsg)}
+          onClose={() => setSceneImageMsgId(null)}
+          onNotice={flash}
+        />
+      )}
+
       {renameOpen && (
         <RenameModal
           initial={chat?.name || ''}
@@ -1206,12 +1289,16 @@ const UserBubble = memo(function UserBubble({ m, busy, offline, onLongPress, onB
   );
 });
 
-const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, onContinue, onRegenerate, onLongPress, onVersions, onVersionStep }) {
+const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, imageGenerating = false, onContinue, onRegenerate, onLongPress, onVersions, onVersionStep, onGenerateImage, onOpenImage }) {
   useLanguage();
   const press = useLongPress(() => onLongPress(m));
   const note = m.status === 'length' ? null : STATUS_NOTE[m.status];
-  const showFooter = (m.versionCount > 1) || (isLast && !busy);
+  const images = Array.isArray(m.images) ? m.images : [];
+  const hasImage = images.length > 0;
+  const canSceneImage = m.status !== 'generating' && m.status !== 'error';
+  const showFooter = (m.versionCount > 1) || (isLast && !busy) || hasImage || imageGenerating || canSceneImage;
   const currentVersion = m.versionIndex || m.versionCount;
+  const isolate = (e) => e.stopPropagation();
   return (
     <div data-message-id={m.id} className="mc-assistant">
       <div className={`mc-assistant-card ${showFooter ? 'mc-assistant-card-footer' : ''}`}>
@@ -1260,7 +1347,28 @@ const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, on
                 </button>
               </div>
             ) : <span />}
-            {isLast && !busy && <ChatActions offline={offline} onContinue={onContinue} onRegenerate={onRegenerate} />}
+            <div className="mc-chat-actions" onTouchStart={isolate} onPointerDown={isolate} onClick={isolate} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+              {(canSceneImage || hasImage || imageGenerating) && (
+                <button
+                  type="button"
+                  disabled={imageGenerating || (!hasImage && offline)}
+                  aria-busy={imageGenerating || undefined}
+                  onClick={() => (hasImage ? onOpenImage?.(m) : onGenerateImage?.(m))}
+                  className={`mc-chat-action ${hasImage ? 'text-accentPurpleLight' : ''}`}
+                  aria-label={imageGenerating ? tr("Gerando imagem…") : hasImage ? tr("Abrir imagem da cena") : tr("Gerar imagem desta cena")}
+                  title={imageGenerating ? tr("Gerando imagem…") : hasImage ? tr("Abrir imagem da cena") : tr("Gerar imagem desta cena")}
+                >
+                  {imageGenerating ? (
+                    <Loader2 size={14} className="animate-spin text-accentPurpleLight" aria-hidden="true" />
+                  ) : hasImage ? (
+                    <ImageIcon size={14} aria-hidden="true" />
+                  ) : (
+                    <ImagePlus size={14} aria-hidden="true" />
+                  )}
+                </button>
+              )}
+              {isLast && !busy && <ChatActions offline={offline} onContinue={onContinue} onRegenerate={onRegenerate} />}
+            </div>
           </div>
         )}
       </div>
@@ -1286,7 +1394,9 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
   const [collapsed, setCollapsed] = useState(!desktopMode);
   const collapsedRef = useRef(!desktopMode);
   const shellRef = useRef(null);
+  const contentRef = useRef(null);
   const openHeight = useRef(0);
+  const expandedAtRef = useRef(0);
   const textRef = useRef(null);
   useEffect(() => {
     if (desktopMode && collapsedRef.current) {
@@ -1294,10 +1404,28 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
       setCollapsed(false);
     }
   }, [desktopMode]);
+  // Focus MUST execute synchronously inside the tap gesture while the textarea is non-inert
+  // and has real layout height, otherwise Android WebView drops user activation and skips the IME.
   const expand = () => {
+    if (!collapsedRef.current) {
+      textRef.current?.focus({ preventScroll: true });
+      return;
+    }
     openHeight.current = window.visualViewport?.height || window.innerHeight;
-    collapsedRef.current = false; setCollapsed(false);
-    requestAnimationFrame(() => textRef.current?.focus({ preventScroll: true }));
+    expandedAtRef.current = Date.now();
+    collapsedRef.current = false;
+    if (contentRef.current) {
+      contentRef.current.inert = false;
+    }
+    flushSync(() => setCollapsed(false));
+    const t = textRef.current;
+    if (t) {
+      t.focus({ preventScroll: true });
+      try {
+        const len = t.value.length;
+        t.setSelectionRange(len, len);
+      } catch { /* ignore */ }
+    }
   };
   const valueRef = useRef(value);
   const draftTimer = useRef(0);
@@ -1324,6 +1452,7 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
     // Touching the history (to scroll back while typing) must keep the keyboard open: it used to collapse
     // the composer and blur the field on the first touch of every scroll. Other taps outside still close it.
     const outside = event => {
+      if (Date.now() - expandedAtRef.current < 180) return;
       if (shellRef.current?.contains(event.target) || keepsKeyboard(event.target)) return;
       collapse();
     };
@@ -1398,13 +1527,26 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
         style={desktopMode ? undefined : { paddingBottom: 'calc(var(--sab) + 8px)' }}
       >
         <div className="mc-col">
-          <div ref={shellRef} className={`mc-composer-shell mc-glass-pill pointer-events-auto mx-auto rounded-[28px] shadow-xl ${isCollapsed ? 'mc-composer-collapsed' : ''}`}>
+          <div ref={shellRef} className={`mc-composer-stage mx-auto ${isCollapsed ? 'mc-composer-collapsed' : 'mc-composer-open'}`}>
             {!desktopMode && (
-              <button onClick={expand} className="mc-composer-capsule" aria-label={tr('Expandir mensagem')} aria-expanded={!isCollapsed} tabIndex={isCollapsed ? 0 : -1} aria-hidden={!isCollapsed}>
+              <button
+                type="button"
+                onClick={expand}
+                className="mc-composer-capsule mc-glass-pill pointer-events-auto rounded-[28px] shadow-xl"
+                aria-label={tr('Expandir mensagem')}
+                aria-expanded={!isCollapsed}
+                tabIndex={isCollapsed ? 0 : -1}
+                aria-hidden={!isCollapsed}
+              >
                 <Keyboard size={20} />
               </button>
             )}
-            <div className="mc-composer-content" inert={isCollapsed ? true : undefined} aria-hidden={isCollapsed}>
+            <div
+              ref={contentRef}
+              className="mc-composer-shell mc-composer-content mc-glass-pill rounded-[28px] shadow-xl"
+              inert={isCollapsed ? true : undefined}
+              aria-hidden={isCollapsed}
+            >
             <textarea
               ref={textRef}
               rows={1}

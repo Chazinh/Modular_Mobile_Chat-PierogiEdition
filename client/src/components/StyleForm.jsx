@@ -1,7 +1,7 @@
 import { tr, useLanguage, currentLanguage } from '../i18n.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { queueStyleSettings, flushStyleSettings } from '../style-settings.js';
+import { queueStyleSettings, flushStyleSettings, recordGlobalSettings } from '../style-settings.js';
 
 // GLOBAL app settings (apply to every conversation from the next reply on; stored on the PC):
 // character limit per generated text, narration × dialogue ratio and content weight/explicitness.
@@ -28,10 +28,11 @@ export default function StyleForm({ onChange }) {
     setSaved('Salvando…');
     try {
       const r = await flushStyleSettings();
+      if (r?.settings) recordGlobalSettings(r.settings);
       if (!mounted.current) return;
       setError('');
       setSaved('Salvo');
-      if (r) onChange?.(r.settings);
+      if (r?.settings) onChange?.(r.settings);
     } catch (e) {
       if (!mounted.current) return;
       setSaved('');
@@ -45,7 +46,10 @@ export default function StyleForm({ onChange }) {
     try {
       setError('');
       const r = await api.globalSettings();
-      setS({ lengthMode: 'maximum', monologueChars: 300, turnPacing: 'interactive', temperature: 0.8, ...r.settings });
+      const loaded = { lengthMode: 'maximum', monologueChars: 300, turnPacing: 'interactive', temperature: 0.8, ...r.settings };
+      setS(loaded);
+      recordGlobalSettings(loaded);
+      onChange?.(loaded);
       setLimits((l) => ({ tempMin: 0.2, tempMax: 1.4, ...l, ...(r.limits || {}) }));
     } catch (e) {
       setError(e.message || tr("Não foi possível carregar os ajustes."));
@@ -63,7 +67,12 @@ export default function StyleForm({ onChange }) {
 
   // saves after a short delay (dragging the slider does not fire one request per pixel)
   function change(patch) {
-    setS((cur) => ({ ...cur, ...patch }));
+    setS((cur) => {
+      const next = { ...cur, ...patch };
+      recordGlobalSettings(next);
+      onChange?.(next);
+      return next;
+    });
     queueStyleSettings(patch);
     setError('');
     setSaved('Salvando…');

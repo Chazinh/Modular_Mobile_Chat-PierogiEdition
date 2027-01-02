@@ -141,13 +141,13 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
     <div {...(desktopSidebar ? {} : drawerGesture)} className={desktopSidebar ? 'mc-list mc-desktop-list flex flex-col' : 'mc-list fixed inset-0 z-30 flex flex-col bg-bgDark'}>
       {/* Detached floating header with individual smoked-plum acrylic bubbles (or docked in desktop sidebar) */}
       <header
-        className={desktopSidebar ? 'shrink-0 px-3 pb-2 pt-3' : 'pointer-events-none fixed inset-x-0 top-0 z-30 px-3'}
+        className={desktopSidebar ? 'shrink-0 px-2.5 pb-2 pt-3' : 'pointer-events-none fixed inset-x-0 top-0 z-30 px-3'}
         style={desktopSidebar ? undefined : { paddingTop: 'calc(var(--sat) + 8px)' }}
       >
-        <div className="mc-col flex items-center justify-between gap-2">
+        <div className="mc-col flex min-w-0 items-center justify-between gap-1.5">
           {/* Title isolated in its own bubble */}
-          <div className="mc-glass-pill pointer-events-auto flex h-10 items-center gap-2.5 rounded-full px-4 shadow-lg">
-            <h1 className="text-[18px] font-bold tracking-tight">{archivedView ? tr("Arquivados") : tr("Conversas")}</h1>
+          <div className={`mc-glass-pill pointer-events-auto flex min-w-0 items-center rounded-full shadow-lg ${desktopSidebar ? 'h-9 gap-2 px-3' : 'h-10 gap-2.5 px-4'}`}>
+            <h1 className={`truncate font-bold tracking-tight ${desktopSidebar ? 'text-[15.5px]' : 'text-[18px]'}`}>{archivedView ? tr("Arquivados") : tr("Conversas")}</h1>
             <span
               role="status"
               title={statusLabel}
@@ -157,29 +157,29 @@ export default function ChatList({ hostStatus, chats, offline, status, onRefresh
           </div>
 
           {/* Action icons in individual round bubbles */}
-          <div className="flex items-center gap-1.5">
+          <div className={`flex shrink-0 items-center ${desktopSidebar ? 'gap-1' : 'gap-1.5'}`}>
             <button
               onClick={onToggleArchived}
               disabled={switchingArchived}
               aria-busy={switchingArchived}
-              className="mc-glass-pill mc-bubble pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full shadow-lg"
+              className={`mc-glass-pill mc-bubble pointer-events-auto flex items-center justify-center rounded-full shadow-lg ${desktopSidebar ? 'h-9 w-9' : 'h-10 w-10'}`}
               aria-label={archivedView ? tr("Conversas") : tr("Arquivados")}
             >
-              {archivedView ? <ArchiveRestore size={18} /> : <Archive size={18} />}
+              {archivedView ? <ArchiveRestore size={desktopSidebar ? 16 : 18} /> : <Archive size={desktopSidebar ? 16 : 18} />}
             </button>
             <button
               onClick={openDrawer}
-              className="mc-glass-pill mc-bubble pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full shadow-lg"
+              className={`mc-glass-pill mc-bubble pointer-events-auto flex items-center justify-center rounded-full shadow-lg ${desktopSidebar ? 'h-9 w-9' : 'h-10 w-10'}`}
               aria-label={tr("Configurações")}
             >
-              <Settings size={18} />
+              <Settings size={desktopSidebar ? 16 : 18} />
             </button>
             <button
               onClick={handleCreate}
-              className="mc-bubble mc-glass-accent pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full shadow-lg"
+              className={`mc-bubble mc-glass-accent pointer-events-auto flex items-center justify-center rounded-full shadow-lg ${desktopSidebar ? 'h-9 w-9' : 'h-10 w-10'}`}
               aria-label={tr("Novo chat")}
             >
-              <Plus size={19} />
+              <Plus size={desktopSidebar ? 17 : 19} />
             </button>
           </div>
         </div>

@@ -3,7 +3,8 @@ import { tr, useLanguage } from '../i18n.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Check, Trash2, Merge, Camera, RefreshCw } from 'lucide-react';
 import { api } from '../api.js';
-import { Avatar, fileToAvatar } from '../ui.jsx';
+import { Avatar } from '../ui.jsx';
+import AvatarCropModal from './AvatarCropModal.jsx';
 import { Screen, Sheet, SheetButton } from './Sheet.jsx';
 
 const KIND = { main: 'principal', npc: 'coadjuvante', user: 'você' };
@@ -110,6 +111,7 @@ function EditCast({ c, others, onClose, onSave, onDelete, onMerge }) {
   const [active, setActive] = useState(c.active !== false);
   const [avatar, setAvatar] = useState(c.avatar || null);
   const [merging, setMerging] = useState(false);
+  const [cropFile, setCropFile] = useState(null);
   const fileRef = useRef(null);
 
   const patch = () => ({
@@ -140,7 +142,17 @@ function EditCast({ c, others, onClose, onSave, onDelete, onMerge }) {
             <Avatar name={name} avatar={avatar} size={64} round />
             <span className="absolute -bottom-1 -right-1 rounded-full bg-accentPurple p-1"><Camera size={12} /></span>
           </button>
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={async (e) => e.target.files?.[0] && setAvatar(await fileToAvatar(e.target.files[0]))} />
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) setCropFile(f);
+            }}
+          />
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("Nome")} disabled={c.kind === 'user'} className="flex-1 rounded-xl bg-composer px-4 py-3 text-[16px] outline-none disabled:opacity-60" />
         </div>
         <label className="block text-sm">
@@ -169,6 +181,16 @@ function EditCast({ c, others, onClose, onSave, onDelete, onMerge }) {
           </div>
         )}
       </div>
+      <AvatarCropModal
+        file={cropFile}
+        round
+        title={tr("Ajustar foto")}
+        onCancel={() => setCropFile(null)}
+        onConfirm={(dataUrl) => {
+          setAvatar(dataUrl);
+          setCropFile(null);
+        }}
+      />
     </Sheet>
   );
 }

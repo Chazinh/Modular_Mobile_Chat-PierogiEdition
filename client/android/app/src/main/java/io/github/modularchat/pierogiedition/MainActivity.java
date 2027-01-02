@@ -139,6 +139,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppIconPlugin.class);
         registerPlugin(LanguagePlugin.class);
         registerPlugin(LocalHostPlugin.class);
+        registerPlugin(GalleryPlugin.class);
         // Only the separate measurement package can bypass the privacy gate.
         perf = getResources().getBoolean(R.bool.mc_perf) && getPackageName().endsWith(".perf");
         if (!perf) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);

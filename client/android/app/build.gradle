@@ -36,8 +36,8 @@ android {
         applicationId mcBuild['applicationId'] ?: "io.github.modularchat.pierogiedition"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode((mcBuild['versionCode'] ?: '130') as int)
-        versionName mcBuild['versionName'] ?: "5.0.7"
+        versionCode((mcBuild['versionCode'] ?: '132') as int)
+        versionName mcBuild['versionName'] ?: "5.1.1"
         manifestPlaceholders = [mcNetworkSecurityConfig: mcNetworkConfig]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters 'arm64-v8a' }

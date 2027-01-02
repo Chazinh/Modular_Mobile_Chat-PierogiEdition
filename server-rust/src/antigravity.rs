@@ -26,7 +26,12 @@ pub const DEFAULT_ANTIGRAVITY_MODEL: &str = "gemini-helium";
 pub const DEFAULT_ANTIGRAVITY_ROUTE: &str = "antigravity:gemini-helium";
 pub const NEON_ANTIGRAVITY_MODEL: &str = "gemini-4-neon";
 pub const NEON_ANTIGRAVITY_ROUTE: &str = "antigravity:gemini-4-neon";
-pub const ANTIGRAVITY_ROUTES: &[&str] = &[DEFAULT_ANTIGRAVITY_ROUTE, NEON_ANTIGRAVITY_ROUTE];
+pub const HYDROGEN_ANTIGRAVITY_MODEL: &str = "gemini-4-hydrogen";
+pub const HYDROGEN_ANTIGRAVITY_ROUTE: &str = "antigravity:gemini-4-hydrogen";
+pub const ANTIGRAVITY_ROUTES: &[&str] = &[
+    DEFAULT_ANTIGRAVITY_ROUTE,
+    NEON_ANTIGRAVITY_ROUTE,
+];
 
 const ACP_AUTH_URL_PREFIX: &str = "Open the following link to authenticate the ACP server: ";
 const MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
@@ -58,6 +63,9 @@ pub fn is_antigravity_route(route: &str) -> bool {
         || lower == "gemini-4-neon"
         || lower == "gemini-neon"
         || lower == "neon"
+        || lower == "gemini-4-hydrogen"
+        || lower == "gemini-hydrogen"
+        || lower == "hydrogen"
 }
 
 pub fn strip_model_prefix(route: &str) -> String {
@@ -1010,10 +1018,20 @@ pub fn select_antigravity_model(
     }
 
     let wants_neon = req_lower.contains("neon") && !req_lower.contains("orchestrator");
+    let wants_hydrogen = req_lower.contains("hydrogen");
+    let wants_helium = req_lower.contains("helium");
+    let wants_carbon = req_lower.contains("carbon") && !req_lower.contains("orchestrator");
+
     let candidates: &[&str] = if wants_neon {
         &["gemini-4-neon", "gemini-neon", "neon"]
-    } else {
+    } else if wants_hydrogen {
+        &["gemini-4-hydrogen", "gemini-hydrogen", "hydrogen"]
+    } else if wants_carbon {
+        &["gemini-4-carbon", "gemini-carbon", "carbon"]
+    } else if wants_helium {
         &["gemini-helium", "gemini-4-helium", "helium"]
+    } else {
+        &[]
     };
     for candidate in candidates {
         if let Some(found) = values
@@ -1030,10 +1048,35 @@ pub fn select_antigravity_model(
         }) {
             return Some((config_id, found.clone()));
         }
-    } else if let Some(found) = values
-        .iter()
-        .find(|v| v.to_ascii_lowercase().contains("helium"))
-    {
+    } else if wants_hydrogen {
+        if let Some(found) = values
+            .iter()
+            .find(|v| v.to_ascii_lowercase().contains("hydrogen"))
+        {
+            return Some((config_id, found.clone()));
+        }
+    } else if wants_carbon {
+        if let Some(found) = values.iter().find(|v| {
+            let l = v.to_ascii_lowercase();
+            l.contains("carbon") && !l.contains("orchestrator")
+        }) {
+            return Some((config_id, found.clone()));
+        }
+    } else if wants_helium {
+        if let Some(found) = values
+            .iter()
+            .find(|v| v.to_ascii_lowercase().contains("helium"))
+        {
+            return Some((config_id, found.clone()));
+        }
+    } else if let Some(found) = values.iter().find(|v| {
+        let l = v.to_ascii_lowercase();
+        l == req_lower
+            || l.strip_suffix("-low").is_some_and(|b| b == req_lower)
+            || l.strip_suffix("-medium").is_some_and(|b| b == req_lower)
+            || l.strip_suffix("-high").is_some_and(|b| b == req_lower)
+            || l.strip_suffix("-xhigh").is_some_and(|b| b == req_lower)
+    }) {
         return Some((config_id, found.clone()));
     }
     Some((config_id, requested.to_owned()))
@@ -3443,5 +3486,43 @@ Pronto, resolvido.";
         // Removing the marker re-enables saved token / unified session.
         std::fs::remove_file(AntigravityClient::disconnected_marker_at(dir.path())).unwrap();
         assert!(AntigravityClient::has_saved_token_at(dir.path()));
+    }
+
+    #[test]
+    fn select_antigravity_model_resolves_custom_cli_models_without_falling_back_to_helium() {
+        let options = vec![json!({
+            "id": "model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gemini-helium",
+            "options": [
+                {"value": "gemini-helium", "name": "Gemini Helium"},
+                {"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+                {"value": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen"},
+                {"value": "gemini-4-carbon", "name": "Gemini 4 Carbon"},
+                {"value": "claude-opus-5-5", "name": "Claude Opus 5.5"}
+            ]
+        })];
+
+        assert_eq!(
+            select_antigravity_model(&options, "gemini-4-hydrogen"),
+            Some(("model".into(), "gemini-4-hydrogen".into()))
+        );
+        assert_eq!(
+            select_antigravity_model(&options, "gemini-4-neon"),
+            Some(("model".into(), "gemini-4-neon".into()))
+        );
+        assert_eq!(
+            select_antigravity_model(&options, "gemini-4-carbon"),
+            Some(("model".into(), "gemini-4-carbon".into()))
+        );
+        assert_eq!(
+            select_antigravity_model(&options, "claude-opus-5-5"),
+            Some(("model".into(), "claude-opus-5-5".into()))
+        );
+        assert_eq!(
+            select_antigravity_model(&options, "future-custom-cli-model"),
+            Some(("model".into(), "future-custom-cli-model".into()))
+        );
     }
 }

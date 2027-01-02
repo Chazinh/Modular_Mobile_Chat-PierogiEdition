@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>ModularChat 5.0.7 — Server Manager</title>
+<title>ModularChat 5.1.1 — Server Manager</title>
 <style>
   :root {
     --bg-base: #100b10;
@@ -734,6 +734,19 @@
   }
   .chip:hover { color: #fff; border-color: var(--plum-soft); }
   .chip.active { background: rgba(130, 34, 87, 0.45); border-color: var(--plum-soft); color: #fff; }
+  .cli-model-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+  .cli-model-row {
+    display: flex; flex-direction: column; gap: 7px;
+    padding: 9px 11px; border-radius: 12px;
+    border: 1px solid var(--hairline);
+    background: rgba(16, 10, 18, 0.42);
+  }
+  :root[data-theme="light"] .cli-model-row { background: rgba(255, 255, 255, 0.56); }
+  .cli-model-row.added { border-color: rgba(230, 146, 196, 0.36); }
+  .cli-model-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .cli-model-name { font-size: 13px; font-weight: 600; color: var(--text); }
+  .cli-model-id { font-family: "Cascadia Mono", "Consolas", monospace; font-size: 10.5px; color: var(--text-muted); }
+  .cli-model-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 
   .test-box {
     border-radius: 10px;
@@ -945,7 +958,7 @@
       <div class="brand">
         <img id="brand-logo" class="brand-logo" src="/assets/logo.png" alt="ModularChat" />
         <div>
-          <div class="brand-name" data-i18n="app.brand">ModularChat 5.0.7</div>
+          <div class="brand-name" data-i18n="app.brand">ModularChat 5.1.1</div>
           <div class="brand-sub" data-i18n="app.subtitle">Native Rust Server Manager</div>
         </div>
       </div>
@@ -1170,12 +1183,73 @@
               <span class="kv-k" data-i18n="models.ag.authState">Account Status</span>
               <span id="ag-auth" class="kv-v">—</span>
               <span class="kv-k" data-i18n="models.ag.availableModels">Available Routes</span>
-              <span class="kv-v">antigravity:gemini-helium, antigravity:gemini-4-neon</span>
+              <span id="ag-routes" class="kv-v">antigravity:gemini-helium, antigravity:gemini-4-neon</span>
             </div>
             <div class="btn-row" style="flex-wrap:wrap;">
               <button id="btn-ag-login" class="btn btn-primary" data-i18n="models.ag.loginBtn">Connect / Switch Account</button>
               <button id="btn-ag-logout" class="btn" data-i18n="models.ag.logoutBtn">Disconnect (ModularChat only)</button>
               <button id="btn-ag-test" class="btn" data-i18n="models.ag.testBtn">Refresh &amp; Check CLI</button>
+            </div>
+
+            <div class="divider"></div>
+            <div class="card-head">
+              <h3 class="card-title" style="font-size:13px;" data-i18n="models.ag.catalogTitle">CLI Models in App (Compile &amp; Runtime)</h3>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <button id="btn-ag-detect" class="btn btn-sm" type="button" data-i18n="models.ag.detectBtn">Detect CLI Models</button>
+                <button id="btn-ag-models-save" class="btn btn-sm btn-primary" type="button" data-i18n="models.ag.saveModelsBtn">Save Models to App</button>
+              </div>
+            </div>
+            <p class="desc" data-i18n="models.ag.catalogDesc"></p>
+            <div id="ag-cli-models" class="cli-model-list"></div>
+          </div>
+
+          <!-- Card 2.5: Modular Scene Image Generator (1366x768) -->
+          <div class="glass card">
+            <div class="card-head">
+              <h2 class="card-title" data-i18n="models.img.title">Scene Image Generator (1366×768)</h2>
+              <span class="badge ok" data-i18n="models.img.badge">Modular · {IMG}</span>
+            </div>
+            <p class="desc" data-i18n="models.img.desc"></p>
+            <div class="switch-row">
+              <span class="switch-label" data-i18n="models.img.enable">Enable scene image generation</span>
+              <button id="sw-img-enabled" class="mc-switch on" type="button"><span></span></button>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label data-i18n="models.img.provider">Image Generator Backend</label>
+                <select id="img-provider">
+                  <option value="antigravity-cli" data-i18n="models.img.providerAg">Antigravity CLI (Nano Banana 3)</option>
+                  <option value="openai-compatible" data-i18n="models.img.providerOpenAi">OpenAI-Compatible (/v1/images/generations)</option>
+                  <option value="custom-http" data-i18n="models.img.providerCustom">Custom HTTP Endpoint</option>
+                </select>
+              </div>
+              <div class="field">
+                <label data-i18n="models.img.model">Image Model ID</label>
+                <input id="img-model" type="text" value="nano-banana-3" />
+              </div>
+            </div>
+            <div id="img-remote-fields" class="grid-2 hidden">
+              <div class="field">
+                <label data-i18n="models.img.baseUrl">Endpoint URL</label>
+                <input id="img-url" type="text" placeholder="https://api.example.com/v1" />
+              </div>
+              <div class="field">
+                <label data-i18n="models.img.apiKey">API Key (masked)</label>
+                <div class="input-row">
+                  <input id="img-key" type="password" placeholder="Leave blank to keep existing key" />
+                  <button id="btn-img-reveal" class="btn btn-sm" type="button" data-i18n="models.lan.reveal">Show</button>
+                  <button id="btn-img-clear" class="btn btn-sm" type="button" data-i18n="models.lan.clearKey">Clear</button>
+                </div>
+                <span id="img-key-status" class="field-hint"></span>
+              </div>
+            </div>
+            <div class="field">
+              <label data-i18n="models.img.stylePrompt">Optional Style Prompt</label>
+              <input id="img-style" type="text" placeholder="e.g. painterly anime, warm cinematic lighting" />
+              <span class="field-hint" data-i18n="models.img.lockedHint">Server-locked resolution: 1366×768 (16:9) · Prompt trigger: {IMG}</span>
+            </div>
+            <div class="btn-row">
+              <button id="btn-img-save" class="btn btn-primary" type="button" data-i18n="models.img.saveBtn">Save Image Generator</button>
             </div>
           </div>
 
@@ -1476,6 +1550,9 @@
   let termOpen = false;
   let clearProviderKey = false;
   let clearColabKey = false;
+  let clearImgKey = false;
+  let cliModelsDraft = [];
+  let discoveredCliModels = [];
   let hydratedOnce = false;
 
   const $ = (id) => document.getElementById(id);
@@ -1495,11 +1572,14 @@
     $("btn-theme-toggle").title = t("header.themeTooltip");
     $("p-key").placeholder = t("models.lan.apiKeyPlaceholder");
     $("c-key").placeholder = t("models.lan.apiKeyPlaceholder");
+    $("img-key").placeholder = t("models.lan.apiKeyPlaceholder");
+    $("img-style").placeholder = t("models.img.stylePlaceholder");
     $("b-outdir").placeholder = t("overview.buildOutputPlaceholder");
     document.querySelectorAll(".lang-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.lang === lang);
     });
     renderAppearance();
+    renderCliModels();
     if (appState) renderDynamic(appState);
   }
 
@@ -1655,6 +1735,172 @@
     $("c-key-status").textContent = r.hasApiKey
       ? `${t("models.lan.apiKeySaved")}: ${r.apiKeyPreview}`
       : "";
+
+    // Antigravity CLI app models
+    cliModelsDraft = (st.antigravityModels || []).map((m) => ({
+      ...m,
+      efforts: [...(m.efforts || [])],
+    }));
+    renderCliModels();
+
+    // Modular Scene Image Generator
+    const img = st.imageGen || {};
+    setSwitch($("sw-img-enabled"), img.enabled !== false);
+    $("img-provider").value = img.provider || "antigravity-cli";
+    $("img-model").value = img.model || "nano-banana-3";
+    $("img-url").value = img.baseUrl || "";
+    $("img-key").value = "";
+    clearImgKey = false;
+    $("img-key-status").textContent = img.hasApiKey
+      ? `${t("models.lan.apiKeySaved")}: ${img.apiKeyPreview}`
+      : "";
+    $("img-style").value = img.stylePrompt || "";
+    syncImageProviderFields();
+  }
+
+  function syncImageProviderFields() {
+    const prov = $("img-provider").value;
+    $("img-remote-fields").classList.toggle("hidden", prov === "antigravity-cli");
+  }
+
+  const EFFORT_LEVELS = ["low", "medium", "high", "xhigh"];
+
+  function renderCliModels() {
+    const box = $("ag-cli-models");
+    if (!box) return;
+    box.innerHTML = "";
+
+    const byKey = new Map();
+    const order = [];
+    for (const cfg of cliModelsDraft) {
+      const k = (cfg.modelId || cfg.id || "").toLowerCase();
+      if (!k) continue;
+      if (!byKey.has(k)) {
+        order.push(k);
+        byKey.set(k, { cfg, disc: null });
+      } else {
+        byKey.get(k).cfg = cfg;
+      }
+    }
+    for (const disc of discoveredCliModels) {
+      const k = (disc.modelId || "").toLowerCase();
+      if (!k) continue;
+      if (!byKey.has(k)) {
+        order.push(k);
+        byKey.set(k, { cfg: null, disc });
+      } else {
+        byKey.get(k).disc = disc;
+      }
+    }
+
+    for (const k of order) {
+      const { cfg, disc } = byKey.get(k);
+      const added = !!cfg;
+      const label = (cfg && cfg.label) || (disc && disc.label) || k;
+      const modelId = (cfg && cfg.modelId) || (disc && disc.modelId) || k;
+      const routeId = (cfg && cfg.routeId) || (disc && disc.routeId) || `antigravity:${modelId}`;
+      const presetId = (cfg && cfg.id) || (disc && disc.presetId) || modelId;
+      const knownEfforts = disc
+        ? [...disc.availableEfforts]
+        : (cfg && cfg.efforts && cfg.efforts.length > 0 ? EFFORT_LEVELS : []);
+      const supportsThinking = disc ? !!disc.supportsThinking : (knownEfforts.length > 0 || !!(cfg && cfg.thinkingCanDisable));
+
+      const row = document.createElement("div");
+      row.className = "cli-model-row" + (added ? " added" : "");
+
+      const top = document.createElement("div");
+      top.className = "cli-model-top";
+      const left = document.createElement("div");
+      left.innerHTML = `<div class="cli-model-name">${label}</div><div class="cli-model-id">${routeId}</div>`;
+      const right = document.createElement("div");
+      right.style.cssText = "display:flex;align-items:center;gap:6px;";
+      const badge = document.createElement("span");
+      badge.className = "badge " + (added ? "ok" : "");
+      badge.textContent = added ? t("models.ag.inApp") : t("models.ag.fromCli");
+      right.appendChild(badge);
+
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = added ? "btn btn-sm" : "btn btn-sm btn-primary";
+      toggleBtn.textContent = added ? t("models.ag.removeModel") : t("models.ag.addModel");
+      toggleBtn.onclick = () => {
+        if (added) {
+          if (cliModelsDraft.length <= 1) {
+            showToast(t("toast.error"), true);
+            return;
+          }
+          cliModelsDraft = cliModelsDraft.filter((x) => (x.modelId || "").toLowerCase() !== k);
+        } else {
+          const initialEfforts = disc
+            ? disc.availableEfforts.filter((e) => e !== "xhigh")
+            : ["low", "medium"];
+          const finalEfforts = initialEfforts.length > 0 ? initialEfforts : (disc ? [...disc.availableEfforts] : []);
+          cliModelsDraft.push({
+            id: presetId,
+            modelId,
+            routeId,
+            label,
+            efforts: finalEfforts,
+            defaultEffort: finalEfforts[0] || null,
+            thinkingCanDisable: supportsThinking,
+            thinkingDefault: supportsThinking,
+          });
+        }
+        renderCliModels();
+      };
+      right.appendChild(toggleBtn);
+      top.appendChild(left);
+      top.appendChild(right);
+      row.appendChild(top);
+
+      if (added) {
+        const ctrls = document.createElement("div");
+        ctrls.className = "cli-model-controls";
+        if (knownEfforts.length > 0) {
+          for (const eff of knownEfforts) {
+            const on = (cfg.efforts || []).includes(eff);
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "chip" + (on ? " active" : "");
+            chip.textContent = eff;
+            chip.onclick = () => {
+              const cur = new Set(cfg.efforts || []);
+              if (cur.has(eff)) cur.delete(eff);
+              else cur.add(eff);
+              cfg.efforts = EFFORT_LEVELS.filter((e) => cur.has(e));
+              cfg.defaultEffort = cfg.efforts[0] || null;
+              renderCliModels();
+            };
+            ctrls.appendChild(chip);
+          }
+        } else {
+          const noneTag = document.createElement("span");
+          noneTag.className = "cli-model-id";
+          noneTag.textContent = t("models.ag.noEfforts");
+          ctrls.appendChild(noneTag);
+        }
+        if (supportsThinking) {
+          const thinkChip = document.createElement("button");
+          thinkChip.type = "button";
+          thinkChip.className = "chip" + (cfg.thinkingCanDisable ? " active" : "");
+          thinkChip.textContent = `${t("models.ag.deepThinking")}: ${cfg.thinkingCanDisable ? "ON" : "OFF"}`;
+          thinkChip.onclick = () => {
+            cfg.thinkingCanDisable = !cfg.thinkingCanDisable;
+            cfg.thinkingDefault = cfg.thinkingCanDisable;
+            renderCliModels();
+          };
+          ctrls.appendChild(thinkChip);
+        }
+        row.appendChild(ctrls);
+      } else if (knownEfforts.length > 0) {
+        const hint = document.createElement("div");
+        hint.className = "cli-model-id";
+        hint.textContent = `${knownEfforts.join(" · ")}${supportsThinking ? " · " + t("models.ag.deepThinking") : ""}`;
+        row.appendChild(hint);
+      }
+
+      box.appendChild(row);
+    }
   }
 
   function renderDynamic(st) {
@@ -1762,6 +2008,9 @@
     const agCls = ag.authenticated ? "ok" : ag.binaryFound ? "warn" : "err";
     $("ag-bin").textContent = ag.binaryPath || t("models.ag.notFound");
     $("ag-auth").textContent = agStateText;
+    if ($("ag-routes") && Array.isArray(ag.routes)) {
+      $("ag-routes").textContent = ag.routes.join(", ");
+    }
     $("ag-badge").className = "badge " + agCls;
     $("acc-ag-badge").textContent = agStateText;
     $("acc-ag-badge").className = "badge " + agCls;
@@ -2243,6 +2492,84 @@
   $("btn-acc-ag-logout").onclick = doAgLogout;
   $("btn-ag-test").onclick = doAgRefresh;
   $("btn-acc-ag-refresh").onclick = doAgRefresh;
+
+  $("btn-ag-detect").onclick = async () => {
+    const btn = $("btn-ag-detect");
+    btn.disabled = true;
+    btn.textContent = t("models.ag.detectingBtn");
+    try {
+      const res = await api("/api/antigravity/discover-models", "POST");
+      discoveredCliModels = res.discovered || [];
+      if (Array.isArray(res.configured) && cliModelsDraft.length === 0) {
+        cliModelsDraft = res.configured.map((m) => ({ ...m, efforts: [...(m.efforts || [])] }));
+      }
+      renderCliModels();
+      showToast(`${discoveredCliModels.length} models`);
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t("models.ag.detectBtn");
+    }
+  };
+
+  $("btn-ag-models-save").onclick = async () => {
+    try {
+      const res = await api("/api/antigravity/models/save", "POST", { models: cliModelsDraft });
+      if (res.state) {
+        appState = res.state;
+        cliModelsDraft = (appState.antigravityModels || []).map((m) => ({ ...m, efforts: [...(m.efforts || [])] }));
+        renderCliModels();
+        renderDynamic(appState);
+      }
+      showToast(t("models.ag.modelsSaved"));
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  };
+
+  // Modular Scene Image Generator
+  $("img-provider").onchange = () => {
+    const prov = $("img-provider").value;
+    if (prov === "antigravity-cli" && !$("img-model").value.trim()) {
+      $("img-model").value = "nano-banana-3";
+    } else if (prov === "openai-compatible" && $("img-model").value.trim() === "nano-banana-3") {
+      $("img-model").value = "gpt-image-1";
+    }
+    syncImageProviderFields();
+  };
+  $("btn-img-reveal").onclick = () => {
+    const inp = $("img-key");
+    const showing = inp.type === "text";
+    inp.type = showing ? "password" : "text";
+    $("btn-img-reveal").textContent = showing ? t("models.lan.reveal") : t("models.lan.hide");
+  };
+  $("btn-img-clear").onclick = () => {
+    $("img-key").value = "";
+    clearImgKey = true;
+    $("img-key-status").textContent = "";
+  };
+  $("btn-img-save").onclick = async () => {
+    try {
+      const res = await api("/api/image-gen/save", "POST", {
+        enabled: isSwitchOn($("sw-img-enabled")),
+        provider: $("img-provider").value,
+        model: $("img-model").value.trim(),
+        baseUrl: $("img-url").value.trim(),
+        apiKey: $("img-key").value.trim() || null,
+        clearApiKey: clearImgKey,
+        stylePrompt: $("img-style").value.trim(),
+      });
+      clearImgKey = false;
+      $("img-key").value = "";
+      if (appState) appState.imageGen = res.imageGen;
+      $("img-key-status").textContent = res.imageGen.hasApiKey
+        ? `${t("models.lan.apiKeySaved")}: ${res.imageGen.apiKeyPreview}` : "";
+      showToast(t("toast.saved"));
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  };
 
   async function doColab(action) {
     try {

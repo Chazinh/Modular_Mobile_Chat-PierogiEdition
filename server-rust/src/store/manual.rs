@@ -334,6 +334,51 @@ impl Database {
     pub(super) fn devices(&self) -> Result<Value> {
         Ok(json!(self.rows("SELECT id,name,created_at,last_seen_at,revoked_at FROM devices ORDER BY created_at DESC",&[])?))
     }
+    /// Revokes every active paired device except `keep_id` (the currently authenticated device)
+    /// and never touches built-in local Android host entries.
+    pub(super) fn revoke_other_devices(&self, keep_id: Option<&str>) -> Result<Value> {
+        let active = self.rows(
+            "SELECT id,name FROM devices WHERE revoked_at IS NULL",
+            &[],
+        )?;
+        let ts = now();
+        let mut revoked_ids = Vec::new();
+        for row in active {
+            let did = s(&row, "id");
+            let name = s(&row, "name");
+            if keep_id.is_some_and(|k| k == did) {
+                continue;
+            }
+            let lower = name.trim().to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "android local"
+                    | "local android"
+                    | "host android"
+                    | "host local"
+                    | "aparelho android"
+                    | "aparelho android (local)"
+                    | "android host"
+                    | "android device"
+                    | "embedded android"
+                    | "local"
+            ) {
+                continue;
+            }
+            if self.exec(
+                "UPDATE devices SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
+                &[json!(ts), json!(did)],
+            )? > 0
+            {
+                revoked_ids.push(did);
+            }
+        }
+        Ok(json!({
+            "ok": true,
+            "revoked": revoked_ids.len(),
+            "revokedIds": revoked_ids,
+        }))
+    }
     pub(super) fn provider_check(&self, gid: &str, check: &Value) -> Result<Value> {
         let g = self.one("SELECT * FROM generations WHERE id=?", &[json!(gid)])?;
         if g.is_null() {

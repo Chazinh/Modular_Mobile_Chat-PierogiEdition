@@ -2,6 +2,9 @@
 //! Protected by a per-session 256-bit random `X-MC-Token` header and strict loopback/origin validation.
 
 use crate::accounts::{self, AntigravityInfo, ColabCliInfo, LanSelection};
+use crate::cli_models::{
+    self, AppCliModelEntry, ImageGenUpsertInput, ImageGenView,
+};
 use crate::config::{self, LauncherConfig, RuntimePaths};
 use crate::i18n::{self, Lang};
 use crate::logs::LogBuffer;
@@ -150,6 +153,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/antigravity/refresh", post(api_antigravity_refresh))
         .route("/api/antigravity/login", post(api_antigravity_login))
         .route("/api/antigravity/logout", post(api_antigravity_logout))
+        .route("/api/antigravity/discover-models", post(api_antigravity_discover_models))
+        .route("/api/antigravity/models/save", post(api_antigravity_models_save))
+        .route("/api/image-gen/save", post(api_image_gen_save))
         .route("/api/colab/action", post(api_colab_action))
         .with_state(state)
 }
@@ -221,6 +227,8 @@ struct StatePayload {
     providers: ProvidersOverview,
     remote_llm: RemoteLlmView,
     antigravity: AntigravityInfo,
+    antigravity_models: Vec<AppCliModelEntry>,
+    image_gen: ImageGenView,
     colab: ColabCliInfo,
     has_source_tree: bool,
     server_exe: Option<String>,
@@ -266,8 +274,11 @@ async fn build_state_payload(state: &AppState, probe_ag_cli: bool) -> StatePaylo
     let qr_svg = qr_url.as_deref().and_then(accounts::render_qr_svg);
     let providers = providers_io::read_providers_overview(&data_dir);
     let remote_llm = providers_io::read_remote_llm_view(&data_dir);
-    let antigravity =
+    let antigravity_models = cli_models::load_app_cli_models(&data_dir, paths.repo_root.as_deref());
+    let image_gen = cli_models::read_image_gen_view(&data_dir);
+    let mut antigravity =
         accounts::inspect_antigravity(&data_dir, &cfg.antigravity_bin, probe_ag_cli).await;
+    antigravity.routes = antigravity_models.iter().map(|m| m.route_id.clone()).collect();
     let colab = accounts::inspect_colab(paths.colab_script.as_deref());
 
     let default_build_output_dir = paths
@@ -292,6 +303,8 @@ async fn build_state_payload(state: &AppState, probe_ag_cli: bool) -> StatePaylo
         providers,
         remote_llm,
         antigravity,
+        antigravity_models,
+        image_gen,
         colab,
         has_source_tree: paths.repo_root.is_some(),
         server_exe: paths.server_exe.map(|p| p.to_string_lossy().into_owned()),
@@ -580,8 +593,15 @@ async fn api_server_build(headers: HeaderMap, State(state): State<AppState>) -> 
         )
             .into_response();
     };
-    let out_dir = state
-        .current_config()
+    let cfg_now = state.current_config();
+    let data_dir = PathBuf::from(&cfg_now.data_dir);
+    if let Ok(true) = cli_models::sync_repo_presets_from_data_dir(&data_dir, &repo) {
+        state.logs.info(
+            "build",
+            "Synced selected Antigravity CLI models into presets.json & default-presets.js before compiling.",
+        );
+    }
+    let out_dir = cfg_now
         .build_output_dir
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
@@ -826,6 +846,104 @@ async fn api_antigravity_logout(headers: HeaderMap, State(state): State<AppState
             Json(json!({ "ok": true, "antigravity": info })).into_response()
         }
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": err}))).into_response(),
+    }
+}
+
+async fn api_antigravity_discover_models(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let cfg = state.current_config();
+    let paths = state.current_paths();
+    let data_dir = PathBuf::from(&cfg.data_dir);
+    match cli_models::discover_antigravity_models(&cfg.antigravity_bin).await {
+        Ok(discovered) => {
+            state.logs.info(
+                "models",
+                format!(
+                    "Detected {} model family(ies) from Antigravity CLI (`agy models`).",
+                    discovered.len()
+                ),
+            );
+            let configured = cli_models::load_app_cli_models(&data_dir, paths.repo_root.as_deref());
+            Json(json!({
+                "ok": true,
+                "discovered": discovered,
+                "configured": configured
+            }))
+            .into_response()
+        }
+        Err(err) => {
+            state.logs.warn("models", format!("CLI model discovery failed: {err}"));
+            (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveCliModelsReq {
+    models: Vec<AppCliModelEntry>,
+}
+
+async fn api_antigravity_models_save(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<SaveCliModelsReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let cfg = state.current_config();
+    let paths = state.current_paths();
+    let data_dir = PathBuf::from(&cfg.data_dir);
+    match cli_models::save_and_sync_app_cli_models(&data_dir, paths.repo_root.as_deref(), &req.models)
+    {
+        Ok(report) => {
+            state.logs.info(
+                "models",
+                format!(
+                    "Saved {} Antigravity CLI model(s) to antigravity-models.json (source synced={}).",
+                    report.models.len(),
+                    report.synced_source
+                ),
+            );
+            Json(json!({
+                "ok": true,
+                "models": report.models,
+                "syncedSource": report.synced_source,
+                "state": build_state_payload(&state, false).await
+            }))
+            .into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
+async fn api_image_gen_save(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(input): Json<ImageGenUpsertInput>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let data_dir = PathBuf::from(state.current_config().data_dir);
+    match cli_models::save_image_gen_config(&data_dir, &input) {
+        Ok(view) => {
+            state.logs.info(
+                "image",
+                format!(
+                    "Saved image-gen.json (enabled={}, provider={}, model={}, resolution={}).",
+                    view.enabled, view.provider, view.model, view.resolution
+                ),
+            );
+            Json(json!({ "ok": true, "imageGen": view })).into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
     }
 }
 
@@ -1135,7 +1253,7 @@ mod tests {
         assert_eq!(UI_HTML.matches("id=\"ov-qr-box\"").count(), 1);
         assert_eq!(UI_HTML.matches("id=\"qr-zoom-modal\"").count(), 1);
         assert_eq!(UI_HTML.matches("id=\"qr-zoom-box\"").count(), 1);
-        assert!(UI_HTML.contains("ModularChat 5.0.7"));
+        assert!(UI_HTML.contains("ModularChat 5.1.1"));
 
         // Verify widened rail & enlarged QR CSS dimensions (>= 168px sidebar, >= 280px zoom).
         let extract_px = |selector: &str, prop: &str| -> u32 {

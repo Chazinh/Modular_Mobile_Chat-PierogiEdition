@@ -213,6 +213,7 @@ pub struct Manager {
     pub config: Config,
     pub providers: crate::providers::RuntimeProviders,
     pub antigravity: crate::antigravity::AntigravityClient,
+    pub image_gen: Arc<crate::image_gen::ImageGenService>,
     pub events: broadcast::Sender<Value>,
     pub jobs: Arc<Notify>,
     pub locks: Locks,
@@ -248,6 +249,8 @@ impl Manager {
             crate::providers::RuntimeProviders::new(config.providers.clone())
         };
         let antigravity = crate::antigravity::AntigravityClient::new(&config);
+        let image_gen =
+            crate::image_gen::ImageGenService::new(config.data_dir.clone(), client.clone(), config.is_android());
         Self {
             store,
             local,
@@ -255,6 +258,7 @@ impl Manager {
             config,
             providers,
             antigravity,
+            image_gen,
             events,
             jobs,
             locks: Locks::default(),
@@ -407,6 +411,18 @@ impl Manager {
             .store
             .call(Request::GetMeta(req.conv_id.clone()))
             .await?;
+        let mut auto_image = false;
+        if matches!(req.mode, TurnMode::Send | TurnMode::Edit) {
+            let (cleaned, triggered) = crate::image_gen::extract_img_trigger(&req.content);
+            if triggered {
+                auto_image = true;
+                req.content = if cleaned.trim().is_empty() {
+                    "Descreva a cena atual.".to_owned()
+                } else {
+                    cleaned
+                };
+            }
+        }
         let preset_id = req
             .preset_id
             .as_deref()
@@ -462,7 +478,10 @@ impl Manager {
         let mut plan = presets::request(&conv_for_plan, vec![], &validation);
         let requested_route = s(&conv, "routeId");
         let is_antigravity = crate::antigravity::is_antigravity_route(&requested_route)
-            || matches!(s(&conv, "presetId").as_str(), "gemini-helium" | "gemini-neon");
+            || matches!(
+                s(&conv, "presetId").as_str(),
+                "gemini-helium" | "gemini-neon" | "gemini-hydrogen"
+            );
         let backend = if self.config.is_android() && requested_route == "mobile-local" {
             crate::providers::SelectedBackend::Local
         } else if !self.config.is_android() && is_antigravity {
@@ -587,7 +606,7 @@ impl Manager {
         let this = self.clone();
         let task = g.clone();
         tokio::spawn(async move {
-            this.run(task, data, plan, calibration, ctx, permit, backend)
+            this.run(task, data, plan, calibration, ctx, permit, backend, auto_image)
                 .await;
         });
         Ok((g, false))
@@ -601,6 +620,7 @@ impl Manager {
         mut ctx: context::Context,
         _permit: OwnedSemaphorePermit,
         backend: crate::providers::SelectedBackend,
+        auto_image: bool,
     ) {
         let query = s(&data["current"], "userText");
         let persona = data["conv"]["persona"]
@@ -1401,6 +1421,26 @@ impl Manager {
         g.ended.notify_waiters();
         let _=self.events.send(json!({"convId":g.conv,"type":"message","revision":final_event["revision"],"generating":false}));
         self.jobs.notify_one();
+        if auto_image
+            && !self.config.is_android()
+            && final_event["status"].as_str() == Some("complete")
+            && !visible.trim().is_empty()
+        {
+            let img_svc = self.image_gen.clone();
+            let events = self.events.clone();
+            let conv_id = g.conv.clone();
+            let part_id = g.part.clone();
+            let scene_text = visible.clone();
+            let chat_name = s(&conv, "name");
+            tokio::spawn(async move {
+                if let Err(err) = img_svc
+                    .generate_for_message(&conv_id, &part_id, &scene_text, &chat_name, &events)
+                    .await
+                {
+                    warn!(conv = %conv_id, part = %part_id, error = %err.message, "falha ao gerar imagem automática ({{IMG}})");
+                }
+            });
+        }
         let request_log = match &backend {
             crate::providers::SelectedBackend::Cloud { provider, .. } => {
                 provider.request_log.clone()

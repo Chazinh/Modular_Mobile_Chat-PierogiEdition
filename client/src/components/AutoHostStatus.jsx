@@ -24,6 +24,7 @@ export default function AutoHostStatus() {
   const [kind, setKind] = useState(() => config.kind);
   const [health, setHealth] = useState(() => connectionHealth());
   const [error, setError] = useState('');
+  const [pcMessage, setPcMessage] = useState('');
   const [retrying, setRetrying] = useState(false);
   const polling = useRef(null), action = useRef(null);
   useEffect(() => {
@@ -56,17 +57,20 @@ export default function AutoHostStatus() {
   const downloadError = ['chat', 'embed'].some(k => downloadProgress(status?.[k]).phase === 'error');
   const standby = kind === 'pc' && status?.activated === false;
   const resident = status?.chat?.running || status?.embed?.running;
-  return <aside aria-label={tr('Status do AutoHost')} className="mc-col px-3 pb-1 text-[11px] leading-snug"
+  return <aside aria-label={tr('Status do AutoHost')} className="mc-col px-2.5 pb-0.5 text-[11px] leading-tight"
     onPointerDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()}>
-    <div className="max-h-36 overflow-y-auto rounded-2xl border border-white/10 bg-cardDark px-3 py-2">
-      <div className="flex items-center justify-between gap-2 font-semibold">
-        <span>{kind === 'pc' ? tr('Host ativo: PC') : kind === 'local' ? tr('Host ativo: Android') : tr('Verificando host ativo…')}</span>
-        {kind === 'local' && (downloadError || !status?.activated) && <button type="button" disabled={retrying} onClick={retry} className="rounded-full bg-composer px-3 py-1 font-medium disabled:opacity-40">{tr(!status?.activated ? 'Ativar host' : downloadError ? 'Tentar ativar host' : 'Reconectar')}</button>}
+    <div className="max-h-28 overflow-y-auto rounded-xl border border-white/10 bg-cardDark/90 px-2.5 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <span className="font-semibold">{kind === 'pc' ? tr('Host ativo: PC') : kind === 'local' ? tr('Host ativo: Android') : tr('Verificando host ativo…')}</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {kind === 'local' && (downloadError || !status?.activated) && <button type="button" disabled={retrying} onClick={retry} className="rounded-full bg-composer px-2.5 py-1 text-[11px] font-medium disabled:opacity-40">{tr(!status?.activated ? 'Ativar host' : downloadError ? 'Tentar ativar host' : 'Reconectar')}</button>}
+          <PcConnectionButton compact onMessage={setPcMessage} />
+        </div>
       </div>
-      {syncLabel && <p role="status" className={conflict ? 'text-yellow-300' : 'text-textMuted'}>{tr(syncLabel)}</p>}
-      {health?.message && health.message !== syncLabel && <p className="text-yellow-300">{tr(health.message)}</p>}
-      <PcConnectionButton />
-      {standby && <p className="text-textMuted">{tr(resident ? 'Android em standby · descarregando modelos' : 'Android em standby · nenhum modelo residente')}</p>}
+      {syncLabel && <p role="status" className={`mt-0.5 ${conflict ? 'text-yellow-300' : 'text-textMuted'}`}>{tr(syncLabel)}</p>}
+      {health?.message && health.message !== syncLabel && <p className="mt-0.5 line-clamp-2 text-yellow-300">{tr(health.message)}</p>}
+      {pcMessage && <p role="status" className="mt-0.5 break-words text-textMuted">{tr(pcMessage)}</p>}
+      {standby && <p className="mt-0.5 text-textMuted">{tr(resident ? 'Android em standby · descarregando modelos' : 'Android em standby · nenhum modelo residente')}</p>}
       {status && (['downloading', 'verifying'].includes(downloadProgress(status.chat).phase) || ['downloading', 'verifying'].includes(downloadProgress(status.embed).phase)) && (
         <div className="mt-1 space-y-1 text-textMuted">
           {['downloading', 'verifying'].includes(downloadProgress(status.chat).phase) && (

@@ -7,6 +7,42 @@ implemented features.
 
 ## Released
 
+### ModularChat 5.1.1 (Pierogi Edition): Vault & Android Storage De-Bloating, One-Tap Old Pairing Cleanup & Automatic PC Backup Rotation — 2027-01-01
+
+- **Vault & Android Storage Bloat Fix (`server-rust/src/store/{sync.rs,maintenance.rs,mod.rs}`)**:
+  - Fixed `sync_purge` trigger (`DROP TRIGGER IF EXISTS` + recreate) and `purge_conversation_rows_inner` leaving orphaned `sync_checkpoints` behind permanently after deleting/emptying conversations from Trash.
+  - Tightened sync retention budgets to prevent rapid daily growth on Android and PC without touching active chats, memories, or embeddings: `KEEP_CHECKPOINTS_PER_CONV` `32 -> 4` with a `12 MiB` per-peer byte cap (always keeping the newest baseline per active conversation), `KEEP_BATCHES_PER_PEER` `16 -> 4` / `KEEP_BATCH_BYTES_PER_PEER` `64 MiB -> 12 MiB`, and global cleanup of orphaned conversation checkpoints and dead-install `peer_id`s (`KEEP_ACTIVE_SYNC_PEERS = 2`).
+  - Lowered `reclaim_free_space()` (`VACUUM`) thresholds (`4 MiB` / `>= 16.7%` free or `>= 16 MiB` free) and invoked `reclaim_free_space()` immediately after `Request::PurgeTrash` commits so deleting chats and emptying Trash shrinks `modularchat.db.vault` on the spot.
+- **Paired Devices Identification & Bulk Cleanup (`server-rust/src/{api.rs,store/mod.rs,store/manual.rs}`, `client/src/{api.js,components/PairedDevices.jsx,locales/en.json}`)**:
+  - Returned `currentDeviceId` from `GET /api/devices` and added `POST /api/devices/prune` (`Request::RevokeOtherDevices`) to revoke stale historical pairings in one tap while preserving the currently connected device and built-in local Android host entries (with immediate cache + SSE invalidation).
+  - Updated `PairedDevices.jsx` to highlight the active device with a **"This device" / "Este aparelho"** badge and expose a one-tap **"Remove old (N)" / "Remover antigos (N)"** action.
+- **PC Pre-Start Backup Rotation (`launcher-rust/src/server_proc.rs`)**:
+  - Added automatic rotation (`prune_old_start_backups`, keeping the latest `5` `start-*` encrypted snapshots) right after each verified pre-start backup succeeds, preventing multi-gigabyte accumulation in `DATA_DIR/backups` while never touching manual backups.
+- **Version Bump (`5.1.1`, `versionCode=132`)**:
+  - Bumped PC Manager, Windows installer, web client, and Android (`versionCode=132`, `versionName="5.1.1"`) metadata and shortcuts to `5.1.1`.
+
+### ModularChat 5.1.0 (Pierogi Edition): Modular Scene Images (`1366x768`, `{IMG}`), Interactive Avatar Crop, Full-Screen Notepad, CLI Model Discovery & UI/Keyboard Polish — 2027-01-01
+
+- **Modular Scene Image Generation (`server-rust/src/{image_gen.rs,api.rs,generation.rs}`, `client/src/components/{SceneImageModal.jsx,ChatView.jsx}`, `client/android/.../GalleryPlugin.java`, `launcher-rust/src/{cli_models.rs,api.rs,ui/index.html}`)**:
+  - Added a compact scene-image action icon in the assistant message footer (beside Continue / Regenerate) and automatic `{IMG}` (case-insensitive) trigger parsing on sent user prompts.
+  - Images stay indexed in app-local storage (`DATA_DIR/scene-images/`) and only open when clicked; the server locks output resolution to `1366x768` (`16:9` bicubic JPEG normalization) and supports modular backends configured in the PC Server Manager (**Antigravity CLI / Nano Banana 3** by default, **OpenAI-compatible `/v1/images/generations`**, or **Custom HTTP endpoint**, plus an optional visual style prompt).
+  - Added an expanded scene-image viewer modal with multi-image navigation, regenerate action, and **Save to Gallery** (native Android `MediaStore` plugin saving to `Pictures/ModularChat/` and direct download on desktop/web).
+- **PC Server Manager CLI Model Discovery & Gemini Neon `medium` (`launcher-rust/src/{cli_models.rs,api.rs,i18n.rs,ui/index.html}`, `server-rust/src/{presets.json,presets.rs,antigravity.rs}`, `client/src/{default-presets.js,api.js}`)**:
+  - Added `medium` effort to **Gemini Neon** (`efforts: ["low", "medium"]`) alongside **Gemini Helium** (`low`, `medium`, `high`).
+  - Added one-click Antigravity CLI model discovery (`agy models`) in the PC Server Manager's **Models & Providers** tab: detects available CLI models, efforts, and deep-thinking toggles, lets users add/remove models (such as Hydrogen, Carbon, or future CLI models) with one click, persists overrides to `DATA_DIR/antigravity-models.json`, and syncs repository presets automatically before compiling.
+- **Interactive Avatar Crop & Zoom (`client/src/{avatar-crop.js,components/AvatarCropModal.jsx}`, `SettingsDrawer.jsx`, `PersonaManager.jsx`, `CastScreen.jsx`)**:
+  - Added interactive pan/zoom/crop modal (mouse drag + wheel zoom, single-finger drag + two-finger pinch zoom, slider, and reset) across Chat avatar, Persona avatar, and Cast avatar pickers on both Web and Android, exporting crisp `384x384` JPEGs.
+- **Full-Screen Centered Notepad for Personalization & Persona (`client/src/components/{FullscreenNotepadModal.jsx,SettingsDrawer.jsx,PersonaManager.jsx}`)**:
+  - Removed `(.txt)` from the sidebar **Personalization** label and made tapping/clicking the writing field in both **Personalization** and **Persona** expand into a clean full-screen centered notepad (`max-w-[760px]`) with live character count.
+- **UI Polish, Sidebar Overflow & Mobile Keyboard Fixes (`client/src/{components/AutoHostStatus.jsx,components/PcConnectionButton.jsx,components/SettingsDrawer.jsx,components/ChatList.jsx,components/ChatView.jsx,style-settings.js,ui-helpers.js,index.css,glass.css}`)**:
+  - Shrunk the home-screen **Active Host** card into a compact single-row banner and collapsed vault-conflict recovery into a single **Resolve & connect** button instead of two side-by-side buttons.
+  - Cleaned up the chat **Model & effort** screen by removing redundant `"In use:"` badges and explanatory subtitles while preserving the **Deep thinking mode** toggle and effort pills; shortened **History** action labels (`Clear history`, `Duplicate fresh chat`, `Delete chat`) so text never crowds button borders while keeping uniform typography.
+  - Fixed **Style & limits (global)** occasionally showing a blank dash (`—`) after sidebar pulls, settings saves, or history clears by adding a host-scoped display cache with automatic transient abort/stale retry in `style-settings.js`.
+  - Fixed the Desktop Web sidebar header overflowing across the divider at minimum drag width (`DESKTOP_SIDEBAR_MIN = 264`, `overflow: hidden`, compact header pills).
+  - Fixed Android mobile keyboard sometimes requiring a second tap and lagging during expand by calling `flushSync` + synchronous `focus({ preventScroll: true })` inside the tap gesture and replacing layout-reflow `width`/`max-height` transitions with GPU-only `transform`/`opacity` animations.
+- **Version Bump & Fresh PC/Android Runtime (`5.1.0`, `versionCode=131`)**:
+  - Bumped all PC, client, installer, and Android (`versionCode=131`, `versionName="5.1.0"`) metadata, caches, and shortcuts to `5.1.0`.
+
 ### ModularChat 5.0.7 (Pierogi Edition): Factual vs. Spoken Memory Coherence, Witness & Thread Integrity, ACP Delta Hardening & Desktop Web UX — 2026-12-31
 
 - **Occurred Facts vs. Spoken Hypotheses/Bluffs Discipline (`server-rust/src/{extraction-prompt.txt,extraction-schema.json,jobs.rs,context.rs}`)**:

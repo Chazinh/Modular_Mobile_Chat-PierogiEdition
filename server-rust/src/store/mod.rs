@@ -231,6 +231,9 @@ pub enum Request {
     FindDevice(String),
     Devices,
     RevokeDevice(String),
+    RevokeOtherDevices {
+        keep_id: Option<String>,
+    },
     Context(Value),
     Retrieve(Value),
     EnqueueJob(Value),
@@ -536,7 +539,10 @@ impl Store {
                         .extra("code", "STORE_DEADLINE")));
                         continue;
                     }
-                    let is_revoke = matches!(env.request, Request::RevokeDevice(_));
+                    let is_revoke = matches!(
+                        env.request,
+                        Request::RevokeDevice(_) | Request::RevokeOtherDevices { .. }
+                    );
                     let result = db.execute(env.request);
                     if is_revoke && result.is_ok() {
                         worker_revocation_epoch.fetch_add(1, Ordering::Release);
@@ -760,6 +766,7 @@ impl Database {
                 self.mark_dirty(CHECKPOINT_DELAY);
             }
         }
+        let is_purge_trash = matches!(r, Request::PurgeTrash(_));
         let before = self.db.total_changes();
         let sync_replay = if let Request::SyncDelta { value, embedding_model } = &r {
             value["batchId"].as_str().zip(value["peerId"].as_str()).map(|(batch,peer)|
@@ -778,6 +785,11 @@ impl Database {
         {
             let recorded=self.tx(||self.sync_failed_batch(peer,batch,hash,*after,model,error));
             result=recorded;
+        }
+        // Emptying trash or permanently deleting a chat frees pages right away instead of
+        // waiting up to 24 hours for auto_prune while keeping the inflated vault on disk.
+        if is_purge_trash && result.is_ok() && self.db.total_changes() != before {
+            self.reclaim_free_space();
         }
         if self.db.total_changes() != before && self.vault.is_some() {
             self.changing += 1;
@@ -1058,6 +1070,9 @@ impl Database {
                     return Err(Error::new(404, "Dispositivo não encontrado."));
                 }
                 Ok(json!({"ok":true}))
+            }
+            Request::RevokeOtherDevices { keep_id } => {
+                self.revoke_other_devices(keep_id.as_deref())
             }
             Request::Context(p) => self.context_data(&p),
             Request::Retrieve(p) => self.retrieve(&p),
@@ -1468,5 +1483,45 @@ mod tests {
         };
         let store = Store::open_for_config(&config).unwrap();
         assert_eq!(store.timeout, Duration::from_secs(45));
+    }
+
+    #[test]
+    fn v511_purge_trash_immediately_reclaims_vault_size_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(dir.path().to_path_buf(), true).unwrap();
+        let created = db
+            .execute(Request::CreateConversation(json!({
+                "name": "Grande",
+                "routeId": "r",
+                "presetId": "generic"
+            })))
+            .unwrap();
+        let conv_id = crate::s(&created, "id");
+        // Seed ~7.5 MiB of 768-dim embedding blobs (the real largest per-chat table) past RECLAIM_MIN_BYTES.
+        let blob = vec![0x42u8; 768 * 4];
+        db.db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        for i in 0..2500 {
+            db.db
+                .execute(
+                    "INSERT INTO embeddings(owner_type,owner_id,conv_id,model,dim,vec) VALUES('chunk',?,?, 'test-embed', 768, ?)",
+                    rusqlite::params![format!("chunk-{i}"), &conv_id, &blob],
+                )
+                .unwrap();
+        }
+        db.db.execute_batch("COMMIT").unwrap();
+        db.save_now().unwrap();
+
+        let vault_path = dir.path().join("modularchat.db.vault");
+        let size_before = std::fs::metadata(&vault_path).unwrap().len();
+        assert!(size_before > 6 * 1024 * 1024, "vault must grow first: {size_before}");
+
+        db.execute(Request::DeleteConversation(conv_id.clone())).unwrap();
+        db.execute(Request::PurgeTrash(json!({ "type": "conversation", "id": conv_id })))
+            .unwrap();
+        let size_after = std::fs::metadata(&vault_path).unwrap().len();
+        assert!(
+            size_after * 2 < size_before,
+            "PurgeTrash must VACUUM immediately: before={size_before}, after={size_after}"
+        );
     }
 }

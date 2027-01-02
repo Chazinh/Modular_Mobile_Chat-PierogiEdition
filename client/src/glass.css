@@ -426,25 +426,63 @@ button.mc-glass-pill:active::after { opacity: .6; }
   border-radius: 16px;
   background-color: rgb(calc(14 * var(--mc-tr, 1)) calc(9 * var(--mc-tg, 1)) calc(15 * var(--mc-tb, 1)) / .46);
 }
-.mc-composer-shell {
+/* GPU-only composer transition (zero width/max-height reflow so Android IME opens on first tap at 120 Hz) */
+.mc-composer-stage {
+  position: relative;
   width: 100%;
   min-height: 44px;
-  transition: width .24s cubic-bezier(.22, 1.08, .36, 1);
+  pointer-events: none;
 }
-.mc-composer-content {
+.mc-composer-capsule {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  z-index: 2;
+  width: 66px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(-50%, 0, 0) scale(.84);
+  transition: transform .15s cubic-bezier(.22, 1, .36, 1), opacity .11s ease, visibility 0s linear .15s;
+}
+.mc-composer-collapsed .mc-composer-capsule {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(-50%, 0, 0) scale(1);
+  transition: transform .16s cubic-bezier(.22, 1.12, .36, 1), opacity .12s ease, visibility 0s linear 0s;
+}
+.mc-composer-shell.mc-composer-content {
+  width: 100%;
+  min-height: 44px;
   display: flex;
   position: relative;
   align-items: flex-end;
   gap: 6px;
   padding: 4px 8px 4px 16px;
-  max-height: 168px;
   opacity: 1;
-  transition: max-height .24s cubic-bezier(.22, 1, .36, 1), opacity .14s ease;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+  transition: transform .16s cubic-bezier(.22, 1.08, .36, 1), opacity .12s ease, visibility 0s linear 0s;
 }
-.mc-composer-collapsed { width: 66px; }
-.mc-composer-collapsed .mc-composer-content { max-height: 0; padding-block: 0; overflow: hidden; opacity: 0; pointer-events: none; }
-.mc-composer-capsule { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; opacity: 0; visibility: hidden; }
-.mc-composer-collapsed .mc-composer-capsule { opacity: 1; visibility: visible; transition: opacity .16s ease .08s; }
-@media (prefers-reduced-motion: reduce) { .mc-composer-shell, .mc-composer-content, .mc-composer-capsule { transition: none; } }
+.mc-composer-collapsed .mc-composer-shell.mc-composer-content {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform: translate3d(0, 6px, 0) scale(.92, .86);
+  transition: transform .13s cubic-bezier(.4, 0, 1, 1), opacity .10s ease, visibility 0s linear .13s;
+}
+@media (prefers-reduced-motion: reduce) { .mc-composer-shell.mc-composer-content, .mc-composer-capsule { transition: none; } }
 .mc-chat .mc-scroll, .mc-composer-input { scrollbar-width: none; }
 .mc-chat .mc-scroll::-webkit-scrollbar, .mc-composer-input::-webkit-scrollbar { display: none; }

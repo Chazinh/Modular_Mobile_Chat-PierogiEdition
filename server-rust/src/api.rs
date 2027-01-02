@@ -65,6 +65,7 @@ pub struct AppState {
     pub validation: Value,
     pub providers: crate::providers::RuntimeProviders,
     pub antigravity: crate::antigravity::AntigravityClient,
+    pub image_gen: Arc<crate::image_gen::ImageGenService>,
     pub policy: crate::memory_backend::PolicySnapshot,
     mobile_providers: Arc<tokio::sync::Mutex<crate::providers::MobileProviders>>,
     remote_llm: Arc<tokio::sync::Mutex<Option<crate::providers::RemoteLlmConfig>>>,
@@ -159,6 +160,9 @@ impl AppState {
         let validation = bootstrap_validation(&config.data_dir.join("route-validation.json"))
             .await
             .unwrap_or(json!({"routes":{}}));
+        if !config.is_android() {
+            presets::load_antigravity_overrides(&config.data_dir);
+        }
         let mut generation = Manager::new(
             store.clone(),
             local.clone(),
@@ -170,6 +174,7 @@ impl AppState {
         generation.locks = locks.clone();
         generation.providers = providers.clone();
         let antigravity = generation.antigravity.clone();
+        let image_gen = generation.image_gen.clone();
         let mut runner = Runner::new(
             store.clone(),
             local.clone(),
@@ -193,6 +198,7 @@ impl AppState {
             validation,
             providers,
             antigravity,
+            image_gen,
             policy,
             mobile_providers: Arc::new(tokio::sync::Mutex::new(mobile_providers)),
             remote_llm: Arc::new(tokio::sync::Mutex::new(remote_llm)),
@@ -248,9 +254,9 @@ impl AppState {
         .filter(|id| presets::selectable_route(id))
         .collect();
         if has_antigravity {
-            for route in crate::antigravity::ANTIGRAVITY_ROUTES {
-                if !ids.iter().any(|id| id == route) {
-                    ids.push((*route).into());
+            for route in presets::antigravity_routes() {
+                if !ids.iter().any(|id| id == &route) {
+                    ids.push(route);
                 }
             }
         }
@@ -732,7 +738,14 @@ pub fn keepalive_listener(
 
 /// True when `event` revokes the device `me` (the authenticated caller of an open event stream).
 fn revokes(event: Option<&Value>, me: &Value) -> bool {
-    !me.is_null() && event.is_some_and(|e| e["type"] == "devices" && e["revoked"] == *me)
+    !me.is_null()
+        && event.is_some_and(|e| {
+            e["type"] == "devices"
+                && (e["revoked"] == *me
+                    || e["revokedIds"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|id| id == me)))
+        })
 }
 /// Routes served without a credential. `pair/start` hands out the pairing code to this machine only;
 /// on Android every installed app is loopback, so there it would let any app pair and read the chats.
@@ -1156,7 +1169,47 @@ async fn dispatch(
             paired
         }
         ["privacy", "cache-key"] if get => state.store.call(Request::PrivacyKey).await?,
-        ["devices"] if get => json!({"devices":state.store.call(Request::Devices).await?}),
+        ["devices"] if get => {
+            let current_id = device
+                .as_ref()
+                .map(|d| d.0["id"].clone())
+                .unwrap_or(Value::Null);
+            json!({
+                "devices": state.store.call(Request::Devices).await?,
+                "currentDeviceId": current_id,
+            })
+        }
+        ["devices", "prune"] if post => {
+            if state.config.is_android() {
+                return Err(Error::new(
+                    403,
+                    "O host Android embutido não pode ser removido.",
+                )
+                .extra("code", "PROTECTED_LOCAL_HOST"));
+            }
+            let keep_id = device
+                .as_ref()
+                .and_then(|d| d.0["id"].as_str())
+                .map(str::to_owned);
+            let pruned = state
+                .store
+                .call(Request::RevokeOtherDevices {
+                    keep_id: keep_id.clone(),
+                })
+                .await?;
+            state.auth.invalidate_cache();
+            let devices = state.store.call(Request::Devices).await?;
+            let _ = state.events.send(json!({
+                "type": "devices",
+                "revokedIds": pruned["revokedIds"],
+            }));
+            json!({
+                "ok": true,
+                "revoked": pruned["revoked"],
+                "devices": devices,
+                "currentDeviceId": keep_id,
+            })
+        }
         ["devices", id] if delete => {
             if id.eq_ignore_ascii_case("local") {
                 return Err(Error::new(
@@ -1189,9 +1242,13 @@ async fn dispatch(
                 .await?;
             state.auth.invalidate_device(id);
             let devices = state.store.call(Request::Devices).await?;
+            let current_id = device
+                .as_ref()
+                .map(|d| d.0["id"].clone())
+                .unwrap_or(Value::Null);
             // `revoked` ends that device's open event stream (auth only runs when a request starts).
             let _ = state.events.send(json!({"type":"devices","revoked":id}));
-            json!({"ok":true,"devices":devices})
+            json!({"ok":true,"devices":devices,"currentDeviceId":current_id})
         }
         ["presets"] if get => {
             let ids = state.models().await.unwrap_or_default();
@@ -1207,6 +1264,7 @@ async fn dispatch(
             json!({"models":ids,"default":default,"presets":presets::public(&ids,&state.validation),"routes":ids.iter().map(|id|json!({"id":id,"presetId":presets::for_route(id)["id"]})).collect::<Vec<_>>()})
         }
         ["validation"] if get => state.validation.clone(),
+        ["image-gen", "status"] if get => state.image_gen.status_json(),
         ["events"] if get => {
             let me = device.map(|d| d.0["id"].clone()).unwrap_or(Value::Null);
             let stream = tokio_stream::wrappers::BroadcastStream::new(state.events.subscribe())
@@ -1443,6 +1501,48 @@ async fn dispatch(
                     200,
                 ));
             }
+            if let ["images", img_id] = rest
+                && get
+            {
+                let (bytes, mime) = state.image_gen.read_image(&c, img_id)?;
+                let mut resp = (StatusCode::OK, bytes).into_response();
+                if let Ok(ct) = HeaderValue::from_str(&mime) {
+                    resp.headers_mut().insert(axum::http::header::CONTENT_TYPE, ct);
+                }
+                resp.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    HeaderValue::from_static("private, max-age=31536000, immutable"),
+                );
+                return Ok(resp);
+            }
+            if let ["images", img_id] = rest
+                && delete
+            {
+                let removed = state.image_gen.delete_image(&c, img_id)?;
+                return Ok(response(json!({"ok": true, "removed": removed}), 200));
+            }
+            if let ["messages", mid, "image"] = rest
+                && post
+            {
+                let chat = state
+                    .store
+                    .call(Request::GetConversation(c.clone()))
+                    .await?;
+                let msg = chat["history"]
+                    .as_array()
+                    .and_then(|arr| arr.iter().find(|m| m["id"].as_str() == Some(*mid)))
+                    .ok_or_else(|| Error::new(404, "Mensagem não encontrada."))?;
+                let text = s(msg, "content");
+                let chat_name = s(&chat, "name");
+                let (image, images) = state
+                    .image_gen
+                    .generate_for_message(&c, mid, &text, &chat_name, &state.events)
+                    .await?;
+                return Ok(response(
+                    json!({"ok": true, "image": image, "images": images}),
+                    201,
+                ));
+            }
             if let ["operations", op_id] = rest
                 && get
             {
@@ -1497,6 +1597,18 @@ async fn dispatch(
                     } else {
                         Value::Null
                     };
+                    let img_map = state.image_gen.images_for_conv(&c);
+                    if !img_map.is_empty()
+                        && let Some(hist) = chat["history"].as_array_mut()
+                    {
+                        for msg in hist.iter_mut() {
+                            if let Some(mid) = msg["id"].as_str()
+                                && let Some(imgs) = img_map.get(mid)
+                            {
+                                msg["images"] = json!(imgs);
+                            }
+                        }
+                    }
                     chat
                 }
                 [] if put => {
@@ -2229,5 +2341,91 @@ mod tests {
         assert!(TCP_KEEPALIVE_TIME >= Duration::from_secs(45));
         assert!(TCP_KEEPALIVE_INTERVAL >= Duration::from_secs(15));
         assert!(EVENTS_SSE_KEEPALIVE >= Duration::from_secs(45));
+    }
+
+    #[tokio::test]
+    async fn v511_devices_list_returns_current_device_id_and_prune_revokes_only_old_devices() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            data_dir: dir.path().into(),
+            dist: dir.path().join("absent"),
+            address: "127.0.0.1:0".parse().unwrap(),
+            require_pairing: true,
+            providers: None,
+            max_generations: 1,
+            production: false,
+            native_lib_dir: None,
+            review: false,
+        };
+        let state = AppState::new(config).await.unwrap();
+        state.runner.stop();
+
+        let pair = |name: &str| {
+            let state = state.clone();
+            let name = name.to_owned();
+            async move {
+                let code = state.auth.start().await;
+                let res = state
+                    .auth
+                    .pair(
+                        &json!({"code": code["code"], "deviceName": name}),
+                        "192.168.1.30".parse().unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                (
+                    res["token"].as_str().unwrap().to_owned(),
+                    res["deviceId"].as_str().unwrap().to_owned(),
+                )
+            }
+        };
+        let (tok_old1, _id_old1) = pair("Android Nov 2026").await;
+        let (tok_old2, _id_old2) = pair("Android Dez 2026").await;
+        let (tok_cur, id_cur) = pair("Android Atual").await;
+
+        // GET /api/devices returns currentDeviceId matching caller token.
+        let req_list = HttpRequest::builder()
+            .method("GET")
+            .uri("/api/devices")
+            .extension(ConnectInfo("192.168.1.30:40000".parse::<SocketAddr>().unwrap()))
+            .header("authorization", format!("Bearer {tok_cur}"))
+            .body(Body::empty())
+            .unwrap();
+        let res_list = router(state.clone()).oneshot(req_list).await.unwrap();
+        assert_eq!(res_list.status(), 200);
+        let body_list: Value = serde_json::from_slice(
+            &res_list.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(body_list["currentDeviceId"], id_cur);
+        assert_eq!(body_list["devices"].as_array().unwrap().len(), 3);
+
+        // Prime auth cache for old token before pruning.
+        assert!(!state.auth.verify(&tok_old1).await.unwrap().is_null());
+
+        // POST /api/devices/prune revokes only the 2 old devices and preserves current device.
+        let req_prune = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/devices/prune")
+            .extension(ConnectInfo("192.168.1.30:40001".parse::<SocketAddr>().unwrap()))
+            .header("authorization", format!("Bearer {tok_cur}"))
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        let res_prune = router(state.clone()).oneshot(req_prune).await.unwrap();
+        assert_eq!(res_prune.status(), 200);
+        let body_prune: Value = serde_json::from_slice(
+            &res_prune.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(body_prune["revoked"], 2);
+        assert_eq!(body_prune["currentDeviceId"], id_cur);
+
+        // Old tokens are rejected immediately; current token remains valid.
+        assert!(state.auth.verify(&tok_old1).await.unwrap().is_null());
+        assert!(state.auth.verify(&tok_old2).await.unwrap().is_null());
+        assert_eq!(state.auth.verify(&tok_cur).await.unwrap()["id"], id_cur);
+
+        state.shutdown().await;
     }
 }

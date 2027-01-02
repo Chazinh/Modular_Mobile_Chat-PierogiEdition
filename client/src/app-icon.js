@@ -32,7 +32,7 @@ export function getSelectedAppIcon() {
   }
 }
 
-export const ICON_VERSION = '5.0.7';
+export const ICON_VERSION = '5.1.1';
 
 export function faviconHref(icon) {
   const base = icon?.tile || icon?.preview || '/icons/pierogi-dark-tile-192.png';

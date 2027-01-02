@@ -6,25 +6,21 @@ import { api, publicPresets, mergeWithDefaults } from '../api.js';
 import { DEFAULT_PRESETS } from '../default-presets.js';
 import { notifyProviderCatalog } from '../provider-catalog.js';
 import { useLayer } from '../nav.js';
-import { Avatar, fileToAvatar } from '../ui.jsx';
+import { Avatar } from '../ui.jsx';
 import { clampPreferredPairs, createDebouncedSaver } from '../ui-helpers.js';
-import { VerdictDot } from './ChatView.jsx';
+import {
+  hasValidGlobalSettings,
+  loadGlobalSettingsSummary,
+  peekDisplayGlobalSettings,
+  subscribeGlobalSettings,
+} from '../style-settings.js';
+import AvatarCropModal from './AvatarCropModal.jsx';
+import FullscreenNotepadModal from './FullscreenNotepadModal.jsx';
 import StyleForm from './StyleForm.jsx';
 import PersonaManager from './PersonaManager.jsx';
 import { usePanelDrag } from '../gestures.js';
 import { PanelMotion, attachMotion, detachMotion } from '../drawer-motion.js';
 import '../drawer.css';
-
-const VERDICT_TEXT = {
-  forwarded: 'Esforço fixo deste preset, conferido no pedido enviado ao modelo. Cada resposta é conferida de novo.',
-  not_forwarded: 'O provedor recebeu um esforço diferente do preset nesta rota. Não use esta combinação.',
-  unverified: 'Não deu para conferir no registro do provedor; o esforço é enviado, mas sem confirmação.',
-  confirmed: 'Esforço confirmado nesta rota',
-  sent_unconfirmed: 'Esforço enviado, mas a rota não expõe como confirmar. Não é um preset validado.',
-  ignored: 'A rota aceita o parâmetro (HTTP 200), mas os testes reais não mostraram efeito mensurável no raciocínio. O esforço é enviado, porém não confirmado: não é um preset validado.',
-  not_validated: 'Rota ainda não validada (rode scripts/validate-routes.mjs).',
-  error: 'A validação desta rota falhou.',
-};
 
 // The menu items arrive in a staircase (drawer-motion.js): the chain writes transform/opacity on each item every
 // frame. Written on the glass bubbles themselves, every write re-resolved the heavy styles of the bubble AND of its
@@ -58,12 +54,13 @@ export default function SettingsDrawer({ chat, presets, busy, onClose, onSaved, 
   const confirm = useConfirm();
   useLanguage();
   const [page, setPage] = useState(null); // null | model | name | persona | prompt | history | context | style
-  const [gs, setGs] = useState(() => api.peekGlobalSettings()); // global settings (summary on the "Style and limits" row)
+  const [gs, setGs] = useState(() => peekDisplayGlobalSettings()); // global settings (summary on the "Style and limits" row)
   const [temp, setTemp] = useState(chat.temperature ?? 0.8);
   const [pairs, setPairs] = useState(() => chat.settings?.context?.preferredPairs ?? 15);
   const [error, setError] = useState('');
   const [thinkingSaving, setThinkingSaving] = useState(false);
   const [personaOpen, setPersonaOpen] = useState(false);
+  const [cropFile, setCropFile] = useState(null);
   const fileRef = useRef(null);
   const chatRef = useRef(chat);
   chatRef.current = chat;
@@ -117,7 +114,7 @@ export default function SettingsDrawer({ chat, presets, busy, onClose, onSaved, 
     if (motionRef.current) motionRef.current.close();
     else onClose();
   };
-  usePanelDrag(rootRef, motionRef, { axis: 'x', enabled: !personaOpen });
+  usePanelDrag(rootRef, motionRef, { axis: 'x', enabled: !personaOpen && !cropFile });
 
   useLayer(page !== null, () => {
     flushPendingSaves();
@@ -199,19 +196,39 @@ export default function SettingsDrawer({ chat, presets, busy, onClose, onSaved, 
     }
   }
 
-  async function pickAvatar(file) {
-    try {
-      await save({ avatar: await fileToAvatar(file) });
-    } catch (e) {
-      setError(e.message);
-    }
+  async function confirmCroppedAvatar(dataUrl) {
+    const updated = await save({ avatar: dataUrl });
+    if (updated) setCropFile(null);
   }
 
   useEffect(() => {
-    // already known and fresh: no request and no re-render while the panel is still sliding in
-    if (api.peekGlobalSettings()) return;
-    api.globalSettingsCached().then((r) => setGs(r.settings)).catch(() => {});
-  }, []);
+    let alive = true;
+    const unsub = subscribeGlobalSettings((next) => {
+      if (alive && hasValidGlobalSettings(next)) setGs(next);
+    });
+    const syncSummary = () => {
+      const cached = peekDisplayGlobalSettings();
+      if (alive && hasValidGlobalSettings(cached)) setGs(cached);
+      if (api.peekGlobalSettings()) return;
+      loadGlobalSettingsSummary().then((next) => {
+        if (alive && hasValidGlobalSettings(next)) setGs(next);
+      }).catch(() => {});
+    };
+    syncSummary();
+    const onConn = () => syncSummary();
+    const onEvent = (e) => {
+      const type = e.detail?.type;
+      if (type === 'connection' || type === 'global_settings') syncSummary();
+    };
+    window.addEventListener('mc:connection-change', onConn);
+    window.addEventListener('mc:event', onEvent);
+    return () => {
+      alive = false;
+      unsub();
+      window.removeEventListener('mc:connection-change', onConn);
+      window.removeEventListener('mc:event', onEvent);
+    };
+  }, [page]);
 
   const ctxPairs = pairs;
 
@@ -238,7 +255,17 @@ export default function SettingsDrawer({ chat, presets, busy, onClose, onSaved, 
                   <button type="button" onClick={close} aria-label={tr("Fechar")} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-textMuted hover:bg-white/5 hover:text-white">
                     <X size={15} />
                   </button>
-                  <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && pickAvatar(e.target.files[0])} />
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) setCropFile(f);
+                    }}
+                  />
                 </div>
 
                 {/* Bloco 2: Modelo e raciocínio */}
@@ -267,14 +294,14 @@ export default function SettingsDrawer({ chat, presets, busy, onClose, onSaved, 
                 {/* Bloco 3: Narrativa e contexto */}
                 <div className="mc-bubble mc-drawer-group">
                   <GroupRow lead={<UserRound size={16} />} label={tr("Persona")} value={chat.persona || '—'} onClick={() => setPersonaOpen(true)} />
-                  <GroupRow lead={<FileText size={16} />} label={tr("Personalização (.txt)")} value={chat.prompt?.trim() ? tr("definida") : tr("vazia")} onClick={() => setPage('prompt')} />
+                  <GroupRow lead={<FileText size={16} />} label={tr("Personalização")} value={chat.prompt?.trim() ? tr("definida") : tr("vazia")} onClick={() => setPage('prompt')} />
                   <GroupRow lead={<Users size={16} />} label={tr("Elenco")} value={tr("conferir e corrigir")} onClick={onOpenCast} />
                   <GroupRow lead={<Layers size={16} />} label={tr("Contexto")} value={tr("{0} pares (~{1} msgs)", [ctxPairs, ctxPairs * 2])} onClick={() => setPage('context')} />
                 </div>
 
                 {/* Bloco 4: Ajustes e registro */}
                 <div className="mc-bubble mc-drawer-group">
-                  <GroupRow lead={<SlidersHorizontal size={16} />} label={tr("Estilo e limites (global)")} value={gs ? tr('{0}% falas · {1} car.', [gs.dialoguePct, Number(gs.botChars).toLocaleString(currentLanguage())]) : '—'} onClick={() => setPage('style')} />
+                  <GroupRow lead={<SlidersHorizontal size={16} />} label={tr("Estilo e limites (global)")} value={hasValidGlobalSettings(gs) ? tr('{0}% falas · {1} car.', [gs.dialoguePct, Number(gs.botChars).toLocaleString(currentLanguage())]) : '—'} onClick={() => setPage('style')} />
                   <GroupRow lead={<History size={16} />} label={tr("Histórico")} value={tr("{0} msgs", [chat.history?.length || 0])} onClick={() => setPage('history')} />
                   {preset?.sampling === 'temperature' && (
                     <div className="border-t border-borderDark px-3.5 py-3">
@@ -350,8 +377,10 @@ export default function SettingsDrawer({ chat, presets, busy, onClose, onSaved, 
               <p>{tr("Apagar e excluir vão para a lixeira por 30 dias (configurações do app → Lixeira).")}</p>
             </div>
             <div className="mt-[10px] space-y-[10px] px-[10px]">
-              <button disabled={busy} onClick={clearHistory} className="mc-bubble flex w-full items-center justify-center gap-2 rounded-full py-4 font-semibold text-red-400 disabled:opacity-40">
-                <Trash2 size={18} />{tr(" Apagar histórico desta conversa\n              ")}</button>
+              <button disabled={busy} onClick={clearHistory} className="mc-bubble flex w-full items-center justify-center gap-2 rounded-full px-5 py-3.5 text-[14px] font-medium text-red-400 disabled:opacity-40">
+                <Trash2 size={16} className="shrink-0" />
+                <span className="truncate">{tr("Apagar histórico")}</span>
+              </button>
               <button
                 disabled={busy}
                 onClick={async () => {
@@ -364,28 +393,28 @@ export default function SettingsDrawer({ chat, presets, busy, onClose, onSaved, 
                     setError(e.message);
                   }
                 }}
-                className="mc-bubble flex w-full items-center justify-center gap-2 rounded-full py-4 text-sm disabled:opacity-40"
+                className="mc-bubble flex w-full items-center justify-center gap-2 rounded-full px-5 py-3.5 text-[14px] font-medium disabled:opacity-40"
               >
-                <Copy size={16} />{tr(" Duplicar personagem em conversa limpa\n              ")}</button>
-              <button disabled={busy} onClick={deleteChat} className="mc-bubble flex w-full items-center justify-center gap-2 rounded-full py-4 text-sm text-gray-300 disabled:opacity-40">{tr("\n                Excluir chat inteiro\n              ")}</button>
+                <Copy size={16} className="shrink-0" />
+                <span className="truncate">{tr("Duplicar sem histórico")}</span>
+              </button>
+              <button disabled={busy} onClick={deleteChat} className="mc-bubble flex w-full items-center justify-center gap-2 rounded-full px-5 py-3.5 text-[14px] font-medium text-gray-300 disabled:opacity-40">
+                <span className="truncate">{tr("Excluir conversa")}</span>
+              </button>
             </div>
             {error && <p className="mx-4 mt-3 text-sm text-red-400">{tr(error)}</p>}
           </SubPage>
         )}
       </div>
+      <AvatarCropModal
+        file={cropFile}
+        title={tr("Ajustar foto")}
+        onCancel={() => setCropFile(null)}
+        onConfirm={confirmCroppedAvatar}
+      />
     </div>
   );
 }
-
-// How thinking is enabled for each preset (the server's "thinking" field).
-const THINKING_TEXT = {
-  enabled: 'pensamento ativado',
-  adaptive: 'pensamento adaptativo ativado',
-  level: 'pensamento ativado',
-  always: 'pensamento sempre ativo',
-  none: 'sem seleção de pensamento (o provedor usa o mínimo)',
-};
-const thinkingText = (p) => isReasoningModel(p) && p.thinkingCanDisable ? 'pensamento: você pode ligar ou desligar' : isReasoningModel(p) && THINKING_TEXT[p.thinking] ? THINKING_TEXT[p.thinking] : 'sem modo de pensamento';
 
 function ModelPage({ chat, presets, error, onBack, onPick }) {
   useLanguage();
@@ -428,9 +457,6 @@ function ModelPage({ chat, presets, error, onBack, onPick }) {
     setSel({ presetId: p.id, routeId: route.id, effort: p.effortByRoute?.[route.id] ?? p.defaultEffort, thinkingEnabled });
   }
 
-  const routeVal = cur?.routes.find((r) => r.id === sel.routeId)?.validation;
-  const verdict = sel.effort ? routeVal?.efforts?.[sel.effort]?.verdict || routeVal?.control || 'not_validated' : null;
-
   return (
     <SubPage
       title={tr("Modelo e esforço")}
@@ -457,34 +483,32 @@ function ModelPage({ chat, presets, error, onBack, onPick }) {
       ) : null}
     >
       {list.length === 0 && <p className="px-5 text-sm text-textMuted">{tr("Carregando presets do servidor ativo…")}</p>}
-      <p className="mc-bubble mb-[10px] rounded-[22px] px-4 py-2.5 text-xs text-textMuted">{tr("Em uso: ")}{(list.find(p => p.id === chat.presetId) || list.find(p => p.groupRoute && p.groupRoute === chat.routeId) || list.find(p => p.routes?.some(r => r.id === chat.routeId)))?.label || chat.routeId}{tr(". Selecione abaixo e salve para aplicar às próximas respostas.")}</p>
       {error && <p role="alert" className="mx-5 mb-3 text-sm text-red-400">{tr(error)}</p>}
       {list.map((p) => {
         const usable = p.available !== false && p.routes.length > 0;
+        const hasToggle = isReasoningModel(p) && p.thinkingCanDisable === true;
+        const hasEfforts = showEffortSelector(p);
+        const showControls = sel.presetId === p.id && (hasToggle || hasEfforts);
         return (
           <React.Fragment key={p.id}>
             <div className={`mc-bubble mb-[10px] rounded-[22px] ${sel.presetId === p.id ? 'mc-selected' : ''}`}>
               <button disabled={!usable} onClick={() => choosePreset(p)} className="flex w-full items-center justify-between px-4 py-3 text-left disabled:opacity-50">
                 <span>
-                  <span className="block font-medium">{p.label}</span>
-                  <span className="block text-xs text-textMuted">
-                    {usable ? `${p.efforts.length > 1 ? tr("esforço padrão: {0}", [p.defaultEffort]) : p.efforts.length === 1 ? tr("esforço {0}", [p.defaultEffort]) : tr("sem controle de esforço")} · ${tr(thinkingText(p))}${p.thinkingDefault === false ? tr(" (começa desligado)") : ''}` : tr('rota não exposta pelos provedores')}
-                  </span>
+                  <span className="block text-[14px] font-medium">{p.label}</span>
+                  {!usable && <span className="block text-xs text-textMuted">{tr('Indisponível')}</span>}
                 </span>
                 {sel.presetId === p.id && <Check size={18} className="text-accentPurpleLight" />}
               </button>
-              {sel.presetId === p.id && (
-                <div className="border-t border-borderDark px-4 pb-3 pt-2">
-                  {isReasoningModel(p) && p.thinkingCanDisable === true ? (
-                    <button role="switch" aria-label={tr("Modo pensamento profundo")} aria-checked={sel.thinkingEnabled} onClick={() => setSel(s => ({ ...s, thinkingEnabled: !s.thinkingEnabled }))} className={`${showEffortSelector(p) ? 'mb-3 ' : ''}flex w-full items-center justify-between gap-3 rounded-full bg-composer px-3.5 py-2 text-left`}>
+              {showControls && (
+                <div className="border-t border-borderDark px-4 pb-3 pt-2.5">
+                  {hasToggle && (
+                    <button role="switch" aria-label={tr("Modo pensamento profundo")} aria-checked={sel.thinkingEnabled} onClick={() => setSel(s => ({ ...s, thinkingEnabled: !s.thinkingEnabled }))} className={`${showEffortSelector(p) ? 'mb-3 ' : ''}flex w-full items-center justify-between gap-3 rounded-full bg-composer px-3.5 py-2 text-left text-[14px]`}>
                       <span>{tr("Modo pensamento profundo")}</span><Switch on={sel.thinkingEnabled} />
                     </button>
-                  ) : isReasoningModel(p) ? (
-                    <p className={`${showEffortSelector(p) ? 'mb-3 ' : ''}text-xs text-textMuted`}>{p.thinking === 'none' ? tr("Esta rota usa o menor pensamento disponível e não permite desligá-lo.") : tr("Pensamento sempre ativo neste modelo.")}</p>
-                  ) : null}
+                  )}
                   {showEffortSelector(p) && (
                     <>
-                      <p className="mb-1 mt-1 text-xs text-textMuted">{curCanDisable && !sel.thinkingEnabled ? tr("Esforço guardado para quando o pensamento estiver ligado") : tr("Nível de esforço")}</p>
+                      <p className="mb-1.5 text-xs text-textMuted">{tr("Nível de esforço")}</p>
                       <div className="flex flex-wrap gap-2">
                         {p.efforts.map((e) => {
                           const isGroup = p.groupRoute && sel.routeId === p.groupRoute;
@@ -517,12 +541,6 @@ function ModelPage({ chat, presets, error, onBack, onPick }) {
                           );
                         })}
                       </div>
-                      {verdict && (
-                        <p className="mt-2 flex items-start gap-2 text-xs text-textMuted">
-                          <span className="mt-1"><VerdictDot verdict={verdict} /></span>
-                          <span>{tr(VERDICT_TEXT[verdict] || verdict)}</span>
-                        </p>
-                      )}
                     </>
                   )}
                 </div>
@@ -810,7 +828,7 @@ function SamplingInfo({ preset, chat, temp, thinkingOn, onTemp }) {
           <span key={f} className="rounded-full bg-composer px-2.5 py-0.5 text-[11.5px] text-gray-300">{f}</span>
         ))}
       </div>
-      {usesTemp ? (
+      {usesTemp && (
         <div className="mt-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="font-medium">{tr("Temperatura")}</span>
@@ -818,8 +836,6 @@ function SamplingInfo({ preset, chat, temp, thinkingOn, onTemp }) {
           </div>
           <input type="range" min="0" max="2" step="0.05" value={temp} onChange={(e) => onTemp(Number(e.target.value))} className="w-full accent-accentPurple" aria-label={tr("Temperatura")} />
         </div>
-      ) : (
-        <p className="mt-2 text-xs leading-relaxed text-textMuted">{tr("\n          Este preset usa a amostragem padrão da rota; a temperatura anterior\n          ")}{chat.temperature != null ? ` (${Number(chat.temperature).toFixed(2)})` : ''}{tr(" fica guardada, mas não é enviada.\n        ")}</p>
       )}
     </div>
   );
@@ -886,6 +902,7 @@ function PromptPage({ chat, onBack, onSaved, onClosePage }) {
   const [conflict, setConflict] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [notepadOpen, setNotepadOpen] = useState(false);
   const fileRef = useRef(null);
 
   async function submit(force = false) {
@@ -923,18 +940,30 @@ function PromptPage({ chat, onBack, onSaved, onClosePage }) {
         )}
         <textarea
           value={v}
+          readOnly
+          onClick={() => setNotepadOpen(true)}
+          onFocus={() => setNotepadOpen(true)}
           onChange={(e) => setV(e.target.value)}
           placeholder={'Ex.:\nVocê é Mira, estudante da Academia de Magia...\nPersonalidade: ...\nCenário: ...'}
           spellCheck={true}
 
           autoCorrect="on"
           autoCapitalize="sentences"
-          className="h-[50dvh] min-h-[180px] w-full shrink-0 resize-none overflow-y-auto rounded-[20px] bg-composer p-3 text-[16px] leading-relaxed outline-none"
+          className="h-[50dvh] min-h-[180px] w-full shrink-0 cursor-text resize-none overflow-y-auto rounded-[20px] bg-composer p-3 text-[16px] leading-relaxed outline-none"
         />
         <input ref={fileRef} type="file" accept=".txt,text/plain" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setV(await f.text()); e.target.value = ''; }} />
         <button onClick={() => fileRef.current?.click()} className="mt-3 flex items-center justify-center gap-2 rounded-full bg-composer py-3 text-sm text-gray-300">
           <Upload size={16} />{tr(" Importar arquivo .txt\n        ")}</button>
       </div>
+      <FullscreenNotepadModal
+        open={notepadOpen}
+        title={tr("Personalização")}
+        value={v}
+        onChange={setV}
+        placeholder={'Ex.:\nVocê é Mira, estudante da Academia de Magia...\nPersonalidade: ...\nCenário: ...'}
+        maxLength={200000}
+        onDone={() => setNotepadOpen(false)}
+      />
     </SubPage>
   );
 }

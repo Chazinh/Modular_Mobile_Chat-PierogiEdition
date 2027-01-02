@@ -18,6 +18,12 @@ import PersonaManager from './PersonaManager.jsx';
 import HostingPanel from './HostingPanel.jsx';
 import TrashPanel from './TrashPanel.jsx';
 import { loadPcHostMeta } from '../hosting-pairing.js';
+import {
+  hasValidGlobalSettings,
+  loadGlobalSettingsSummary,
+  peekDisplayGlobalSettings,
+  subscribeGlobalSettings,
+} from '../style-settings.js';
 import { StairList, GroupRow, Row, SubPage, Switch } from './SettingsDrawer.jsx';
 import '../drawer.css';
 
@@ -28,7 +34,7 @@ export default function HomeDrawer({ fontSize, onFontSize, onClose, onCreate, on
   const confirm = useConfirm();
   const language = useLanguage();
   const [page, setPage] = useState(null); // null | style | reading | eye | lang | icon | pairing | backup | trash | models
-  const [gs, setGs] = useState(() => api.peekGlobalSettings());
+  const [gs, setGs] = useState(() => peekDisplayGlobalSettings());
   const [eye, setEye] = useState(loadEyeCare);
   const [appIcon, setAppIcon] = useState(getSelectedAppIcon);
   const [iconMsg, setIconMsg] = useState('');
@@ -73,10 +79,36 @@ export default function HomeDrawer({ fontSize, onFontSize, onClose, onCreate, on
 
   useEffect(() => {
     initAppIcon().then(setAppIcon).catch(() => {});
-    if (!api.peekGlobalSettings()) {
-      api.globalSettingsCached().then((r) => setGs(r.settings)).catch(() => {});
-    }
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const unsub = subscribeGlobalSettings((next) => {
+      if (alive && hasValidGlobalSettings(next)) setGs(next);
+    });
+    const syncSummary = () => {
+      const cached = peekDisplayGlobalSettings();
+      if (alive && hasValidGlobalSettings(cached)) setGs(cached);
+      if (api.peekGlobalSettings()) return;
+      loadGlobalSettingsSummary().then((next) => {
+        if (alive && hasValidGlobalSettings(next)) setGs(next);
+      }).catch(() => {});
+    };
+    syncSummary();
+    const onConn = () => syncSummary();
+    const onEvent = (e) => {
+      const type = e.detail?.type;
+      if (type === 'connection' || type === 'global_settings') syncSummary();
+    };
+    window.addEventListener('mc:connection-change', onConn);
+    window.addEventListener('mc:event', onEvent);
+    return () => {
+      alive = false;
+      unsub();
+      window.removeEventListener('mc:connection-change', onConn);
+      window.removeEventListener('mc:event', onEvent);
+    };
+  }, [page]);
 
   async function handleCreate() {
     if (!await confirm(tr("Deseja criar uma nova conversa?"))) return;
@@ -152,7 +184,7 @@ export default function HomeDrawer({ fontSize, onFontSize, onClose, onCreate, on
                 <GroupRow
                   lead={<SlidersHorizontal size={16} />}
                   label={tr("Estilo e limites (global)")}
-                  value={gs ? tr('{0}% falas · {1} car.', [gs.dialoguePct, Number(gs.botChars).toLocaleString(currentLanguage())]) : '—'}
+                  value={hasValidGlobalSettings(gs) ? tr('{0}% falas · {1} car.', [gs.dialoguePct, Number(gs.botChars).toLocaleString(currentLanguage())]) : '—'}
                   onClick={() => setPage('style')}
                 />
                 <GroupRow

@@ -310,6 +310,16 @@ impl ServerManager {
                 m.last_error = Some(err_msg.clone());
                 return Err(err_msg);
             }
+            let backups_dir = data_dir.join("backups");
+            let pruned = prune_old_start_backups(&backups_dir, KEEP_START_BACKUPS);
+            if pruned > 0 {
+                self.logs.info(
+                    "server",
+                    format!(
+                        "Rotated {pruned} old pre-start vault backup(s) (keeping latest {KEEP_START_BACKUPS})."
+                    ),
+                );
+            }
             Some(backup)
         } else {
             None
@@ -998,7 +1008,7 @@ pub fn copy_build_outputs(
         }
     }
     let dist_windows = repo_root.join("dist-windows");
-    for exe_name in ["ModularChat.exe", "ModularChat-5.0.7-Setup.exe"] {
+    for exe_name in ["ModularChat.exe", "ModularChat-5.1.1-Setup.exe"] {
         let src = dist_windows.join(exe_name);
         if src.is_file() {
             let target = output_dir.join(exe_name);
@@ -1011,6 +1021,42 @@ pub fn copy_build_outputs(
         }
     }
     Ok(copied)
+}
+
+const KEEP_START_BACKUPS: usize = 5;
+
+/// Rotates automatic `start-*` encrypted vault backups inside `DATA_DIR/backups`,
+/// always preserving the newest `keep` snapshots and NEVER touching manual or non-`start-*` files.
+pub fn prune_old_start_backups(backups_dir: &Path, keep: usize) -> usize {
+    let Ok(entries) = std::fs::read_dir(backups_dir) else {
+        return 0;
+    };
+    let mut start_dirs: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let name = e.file_name().to_str()?.to_owned();
+            if !name.starts_with("start-") || !path.join("modularchat.db.vault").is_file() {
+                return None;
+            }
+            Some((name, path))
+        })
+        .collect();
+    if start_dirs.len() <= keep {
+        return 0;
+    }
+    // `start-YYYYMMDD-HHMMSS-<rand>` sorts chronologically descending by directory name.
+    start_dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut removed = 0;
+    for (_, old_dir) in start_dirs.into_iter().skip(keep) {
+        if std::fs::remove_dir_all(&old_dir).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -1101,7 +1147,7 @@ mod tests {
         std::fs::write(dist.join("assets").join("app.js"), b"console.log(1)").unwrap();
         std::fs::write(dist.join(".env"), b"SHOULD_NOT_COPY").unwrap();
         std::fs::write(dist_win.join("ModularChat.exe"), b"LAUNCHER_BIN").unwrap();
-        std::fs::write(dist_win.join("ModularChat-5.0.7-Setup.exe"), b"SETUP_BIN").unwrap();
+        std::fs::write(dist_win.join("ModularChat-5.1.1-Setup.exe"), b"SETUP_BIN").unwrap();
 
         // Pre-seed a personal file inside the chosen output folder.
         let personal = out.join("modularchat.db.vault");
@@ -1112,7 +1158,7 @@ mod tests {
         assert_eq!(std::fs::read(out.join("modularchat-server.exe")).unwrap(), b"SERVER_BIN");
         assert_eq!(std::fs::read(out.join("client-dist").join("index.html")).unwrap(), b"<html>ok</html>");
         assert_eq!(std::fs::read(out.join("ModularChat.exe")).unwrap(), b"LAUNCHER_BIN");
-        assert_eq!(std::fs::read(out.join("ModularChat-5.0.7-Setup.exe")).unwrap(), b"SETUP_BIN");
+        assert_eq!(std::fs::read(out.join("ModularChat-5.1.1-Setup.exe")).unwrap(), b"SETUP_BIN");
         assert!(!out.join("client-dist").join(".env").exists());
         assert_eq!(std::fs::read(&personal).unwrap(), b"PERSONAL_VAULT_KEEP");
     }
@@ -1175,5 +1221,36 @@ mod tests {
             err.to_ascii_lowercase().contains("start the server first"),
             "unexpected stopped error: {err}"
         );
+    }
+
+    #[test]
+    fn prune_old_start_backups_keeps_newest_and_preserves_manual_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+
+        // Create 8 automatic start-* snapshots plus 1 manual backup dir and 1 loose file.
+        for day in 1..=8 {
+            let sub = backups.join(format!("start-2026120{day}-120000-abcd1234"));
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join("modularchat.db.vault"), b"VAULT").unwrap();
+            std::fs::write(sub.join("modularchat.db.key"), b"KEY").unwrap();
+        }
+        let manual = backups.join("manual-important-backup");
+        std::fs::create_dir_all(&manual).unwrap();
+        std::fs::write(manual.join("modularchat.db.vault"), b"KEEP_MANUAL").unwrap();
+        std::fs::write(backups.join("manual-file.db.vault"), b"KEEP_FILE").unwrap();
+
+        let removed = prune_old_start_backups(&backups, 5);
+        assert_eq!(removed, 3);
+        for day in 1..=3 {
+            assert!(!backups.join(format!("start-2026120{day}-120000-abcd1234")).exists());
+        }
+        for day in 4..=8 {
+            assert!(backups.join(format!("start-2026120{day}-120000-abcd1234")).is_dir());
+        }
+        // Manual backups MUST remain 100% untouched.
+        assert_eq!(std::fs::read(manual.join("modularchat.db.vault")).unwrap(), b"KEEP_MANUAL");
+        assert_eq!(std::fs::read(backups.join("manual-file.db.vault")).unwrap(), b"KEEP_FILE");
     }
 }

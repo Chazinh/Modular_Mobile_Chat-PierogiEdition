@@ -4,7 +4,9 @@ use serde_json::{Value, json};
 /// Retention of the automatic pruning of operational records.
 const LOG_RETENTION_DAYS: i64 = 14;
 /// Free space below which `reclaim_free_space` does not bother rebuilding the database.
-const RECLAIM_MIN_BYTES: i64 = 32 * 1024 * 1024;
+const RECLAIM_MIN_BYTES: i64 = 4 * 1024 * 1024;
+/// Free space at or above this threshold always triggers `VACUUM`, regardless of total DB size.
+const RECLAIM_ALWAYS_BYTES: i64 = 16 * 1024 * 1024;
 /// What the UI reads from a response's `usage` (token counters and their method, finish reason, size/style verdict,
 /// provider check). The full diagnostic (style before/candidate, the repair call's usage and error, the provider
 /// request shape) lives only in `generations.usage_json`. Idempotent: a summary summarizes to itself.
@@ -206,7 +208,8 @@ impl Database {
                 .unwrap_or(0)
         };
         let (free, pages, size) = (count("freelist_count"), count("page_count"), count("page_size"));
-        if free * size < RECLAIM_MIN_BYTES || free * 4 < pages {
+        let free_bytes = free * size;
+        if free_bytes < RECLAIM_MIN_BYTES || (free * 6 < pages && free_bytes < RECLAIM_ALWAYS_BYTES) {
             return false;
         }
         self.db.execute_batch("VACUUM").is_ok()
@@ -490,6 +493,7 @@ impl Database {
             "memory_replacements",
             "text_chunks",
             "narrative_snapshots",
+            "sync_checkpoints",
         ] {
             self.exec(&format!("DELETE FROM {table} WHERE conv_id=?"), &[json!(c)])?;
         }

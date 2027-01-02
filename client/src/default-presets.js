@@ -16,6 +16,7 @@ const HIDDEN_PRESETS = new Set([
 export const narrativeRouteVisible = (route) => {
   const s = String(route || '').trim();
   if (!s) return true;
+  if (s.toLowerCase().startsWith('antigravity:')) return true;
   if (/(?:minimax|nemotron|muse|gpt-6\.2-sol|gpt-sol-6\.2|deepseek|claude-opus|claude-sonnet|gemini-4-argon|gemini-4-hydrogen|glm-5|kimi-k3|step-5-preview)/i.test(s)) {
     return false;
   }
@@ -24,11 +25,17 @@ export const narrativeRouteVisible = (route) => {
   return true;
 };
 
-export const narrativePresetVisible = (preset) => !HIDDEN_PRESETS.has(preset.id)
-  && narrativeRouteVisible(preset.family) && narrativeRouteVisible(preset.groupRoute);
+export const narrativePresetVisible = (preset) => {
+  if (String(preset?.groupRoute || '').trim().toLowerCase().startsWith('antigravity:')) {
+    return true;
+  }
+  return !HIDDEN_PRESETS.has(preset.id)
+    && narrativeRouteVisible(preset.family) && narrativeRouteVisible(preset.groupRoute);
+};
 
 export const DEFAULT_PRESETS = {
   presets: [
+    // __MC_ANTIGRAVITY_PRESETS_START__
     {
       id: "gemini-helium",
       groupRoute: "antigravity:gemini-helium",
@@ -55,12 +62,13 @@ export const DEFAULT_PRESETS = {
       family: "gemini",
       preferredRoutes: ["antigravity:gemini-4-neon"],
       routes: [{ id: "antigravity:gemini-4-neon" }],
-      efforts: ["low"],
+      efforts: ["low", "medium"],
       defaultEffort: "low",
       thinking: "level",
       sampling: "default",
       available: true
     },
+    // __MC_ANTIGRAVITY_PRESETS_END__
     {
       id: "gemma-4",
       groupRoute: "colab:gemma-4-31b",

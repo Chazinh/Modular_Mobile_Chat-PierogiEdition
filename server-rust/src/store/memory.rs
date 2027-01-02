@@ -1264,8 +1264,8 @@ fn find_superseded_memory(
     best.map(|(_, id)| id)
 }
 
-/// Maps a short first-name key (e.g. "anna" or "victor") to the unique canonical full-name
-/// key present in `present` (e.g. "anna nowak" or "victor guilherme") to avoid split keys.
+/// Maps a short first-name key (e.g. "anna" or "alex") to the unique canonical full-name
+/// key present in `present` (e.g. "anna nowak" or "alex silva") to avoid split keys.
 fn resolve_present_key(key: &str, present: &HashSet<String>) -> String {
     if present.contains(key) || key.len() < 2 {
         return key.to_owned();

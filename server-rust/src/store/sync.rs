@@ -15,12 +15,16 @@ const REMOVED_TABLES: &[&str] = &["interactions", "parts", "versions", "memories
 const MANIFEST_PAGE: usize = 128;
 const MAX_KNOWN: usize = 256;
 /// Retained replay answers per peer: a retry only ever repeats one of the latest batches.
-const KEEP_BATCHES_PER_PEER: i64 = 16;
-/// Replay answers kept per peer are also bounded by size: 16 answers of up to MAX_BYTES each would hold
-/// 512 MiB of the in-memory database. The newest answer is always kept.
-const KEEP_BATCH_BYTES_PER_PEER: i64 = 64 * 1024 * 1024;
-/// Retained merge bases per (peer, conversation); at most this many hashes are offered back to the client.
-const KEEP_CHECKPOINTS_PER_CONV: i64 = 32;
+const KEEP_BATCHES_PER_PEER: i64 = 4;
+/// Replay answers kept per peer are also bounded by size (the newest answer is always kept).
+const KEEP_BATCH_BYTES_PER_PEER: i64 = 12 * 1024 * 1024;
+/// Retained merge bases per (peer, conversation); 4 recent baselines cover 3-way merge recovery
+/// without accumulating tens of megabytes of row-hash snapshots.
+const KEEP_CHECKPOINTS_PER_CONV: i64 = 4;
+/// Per-peer byte ceiling for `sync_checkpoints` (always keeping the newest baseline per conversation).
+const KEEP_CHECKPOINT_BYTES_PER_PEER: i64 = 12 * 1024 * 1024;
+/// Maximum distinct historical `peer_id`s retained during global sync pruning (old reinstalls drop out).
+const KEEP_ACTIVE_SYNC_PEERS: i64 = 2;
 const MAX_TEXT: usize = 4 * 1024 * 1024;
 const TABLES: &[(&str, &[&str])] = &[
     ("character_revisions", &["conv_id", "rev"]),
@@ -391,12 +395,14 @@ impl Database {
             CREATE TABLE IF NOT EXISTS sync_retained(
                 table_name TEXT NOT NULL,row_key TEXT NOT NULL,conv_id TEXT NOT NULL,row_json TEXT NOT NULL,
                 PRIMARY KEY(table_name,row_key));
-            CREATE TRIGGER IF NOT EXISTS sync_purge AFTER DELETE ON conversations BEGIN
+            DROP TRIGGER IF EXISTS sync_purge;
+            CREATE TRIGGER sync_purge AFTER DELETE ON conversations BEGIN
                 INSERT OR IGNORE INTO sync_tombstones VALUES(
                     OLD.id,coalesce(OLD.deleted_at,OLD.updated_at),coalesce(OLD.deleted_batch,OLD.id));
                 DELETE FROM sync_retained WHERE conv_id=OLD.id;
                 DELETE FROM sync_character_authority WHERE conv_id=OLD.id;
                 DELETE FROM sync_removed WHERE conv_id=OLD.id;
+                DELETE FROM sync_checkpoints WHERE conv_id=OLD.id;
                 INSERT OR IGNORE INTO sync_dirty VALUES(OLD.id);
             END;
         ")?;
@@ -831,23 +837,57 @@ impl Database {
     /// Each row is a whole sync response (up to `MAX_BYTES`) and the database lives entirely in memory, so
     /// unbounded retention eventually exhausts SQLite's in-memory size limit ("database or disk is full").
     pub(super) fn trim_sync_batches(&self, peer: Option<&str>) -> Result<usize> {
-        self.exec(
+        let mut deleted = 0;
+        if peer.is_none() {
+            deleted += self.exec(
+                "DELETE FROM sync_batches WHERE peer_id NOT IN ( \
+                 SELECT peer_id FROM (SELECT peer_id, max(rowid) AS last_r FROM sync_batches GROUP BY peer_id ORDER BY last_r DESC LIMIT ?1))",
+                &[json!(KEEP_ACTIVE_SYNC_PEERS)],
+            )?;
+        }
+        deleted += self.exec(
             "DELETE FROM sync_batches WHERE rowid IN (SELECT r FROM (SELECT rowid AS r, \
              row_number() OVER w AS n, sum(length(response_json)) OVER w AS total FROM sync_batches \
              WHERE ?1 IS NULL OR peer_id=?1 WINDOW w AS (PARTITION BY peer_id ORDER BY rowid DESC)) \
              WHERE n>?2 OR (n>1 AND total>?3))",
             &[json!(peer), json!(KEEP_BATCHES_PER_PEER), json!(KEEP_BATCH_BYTES_PER_PEER)],
-        )
+        )?;
+        Ok(deleted)
     }
-    /// Keeps only the newest `KEEP_CHECKPOINTS_PER_CONV` merge bases per (peer, conversation); `peer`/`conv` narrow
-    /// the work to one pair. Older bases are no longer offered to clients, so they could never be pushed against.
+    /// Keeps only the newest `KEEP_CHECKPOINTS_PER_CONV` merge bases per (peer, conversation) within
+    /// `KEEP_CHECKPOINT_BYTES_PER_PEER` per peer (always keeping the newest baseline per active conversation).
+    /// Global trim (`peer == None && conv == None`) also drops checkpoints for purged/non-existent conversations
+    /// and ancient inactive `peer_id`s from previous reinstalls.
     pub(super) fn trim_sync_checkpoints(&self, peer: Option<&str>, conv: Option<&str>) -> Result<usize> {
-        self.exec(
+        let mut deleted = 0;
+        if peer.is_none() && conv.is_none() {
+            deleted += self.exec(
+                "DELETE FROM sync_checkpoints WHERE conv_id NOT IN (SELECT id FROM conversations)",
+                &[],
+            )?;
+            deleted += self.exec(
+                "DELETE FROM sync_checkpoints WHERE peer_id NOT IN ( \
+                 SELECT peer_id FROM (SELECT peer_id, max(rowid) AS last_r FROM sync_checkpoints GROUP BY peer_id ORDER BY last_r DESC LIMIT ?1))",
+                &[json!(KEEP_ACTIVE_SYNC_PEERS)],
+            )?;
+        }
+        deleted += self.exec(
             "DELETE FROM sync_checkpoints WHERE rowid IN (SELECT r FROM (SELECT rowid AS r, \
              row_number() OVER (PARTITION BY peer_id,conv_id ORDER BY rowid DESC) AS n FROM sync_checkpoints \
              WHERE (?1 IS NULL OR peer_id=?1) AND (?3 IS NULL OR conv_id=?3)) WHERE n>?2)",
             &[json!(peer), json!(KEEP_CHECKPOINTS_PER_CONV), json!(conv)],
-        )
+        )?;
+        if conv.is_none() {
+            deleted += self.exec(
+                "DELETE FROM sync_checkpoints WHERE rowid IN (SELECT r FROM (SELECT rowid AS r, \
+                 row_number() OVER (PARTITION BY peer_id,conv_id ORDER BY rowid DESC) AS conv_n, \
+                 sum(length(snapshot_json)) OVER (PARTITION BY peer_id ORDER BY rowid DESC) AS peer_total \
+                 FROM sync_checkpoints WHERE ?1 IS NULL OR peer_id=?1) \
+                 WHERE conv_n>1 AND peer_total>?2)",
+                &[json!(peer), json!(KEEP_CHECKPOINT_BYTES_PER_PEER)],
+            )?;
+        }
+        Ok(deleted)
     }
     pub(super) fn sync_character_source(&self, c: &str) -> Result<Value> {
         let row = self.one("SELECT text FROM character_revisions WHERE conv_id=? AND EXISTS(SELECT 1 FROM sync_character_authority WHERE conv_id=?) ORDER BY rev DESC LIMIT 1",
@@ -3065,11 +3105,13 @@ mod tests {
     #[test]
     fn sync_replay_answers_and_checkpoints_stay_bounded_per_peer() {
         let (_dir, db) = scratch_db();
+        let c1 = s(&db.create(&json!({"routeId":"r","presetId":"generic","name":"c1"})).unwrap(), "id");
+        let c2 = s(&db.create(&json!({"routeId":"r","presetId":"generic","name":"c2"})).unwrap(), "id");
         for i in 0..40 {
             for peer in ["phone", "tablet"] {
                 db.db.execute("INSERT INTO sync_batches VALUES(?,?,?,?)", rusqlite::params![peer, format!("b{i}"), "h", "{}"]).unwrap();
-                db.db.execute("INSERT INTO sync_checkpoints VALUES(?,?,?,?)", rusqlite::params![peer, "c1", format!("h{i}"), "{}"]).unwrap();
-                db.db.execute("INSERT INTO sync_checkpoints VALUES(?,?,?,?)", rusqlite::params![peer, "c2", format!("h{i}"), "{}"]).unwrap();
+                db.db.execute("INSERT INTO sync_checkpoints VALUES(?,?,?,?)", rusqlite::params![peer, &c1, format!("h{i}"), "{}"]).unwrap();
+                db.db.execute("INSERT INTO sync_checkpoints VALUES(?,?,?,?)", rusqlite::params![peer, &c2, format!("h{i}"), "{}"]).unwrap();
             }
         }
         // Targeted trim touches only the given peer / conversation.
@@ -3079,9 +3121,9 @@ mod tests {
         // The newest ones survive.
         assert_eq!(count(&db, "SELECT count(*) FROM sync_batches WHERE peer_id='phone' AND batch_id='b39'"), 1);
         assert_eq!(count(&db, "SELECT count(*) FROM sync_batches WHERE peer_id='phone' AND batch_id='b0'"), 0);
-        db.trim_sync_checkpoints(Some("phone"), Some("c1")).unwrap();
-        assert_eq!(count(&db, "SELECT count(*) FROM sync_checkpoints WHERE peer_id='phone' AND conv_id='c1'"), KEEP_CHECKPOINTS_PER_CONV);
-        assert_eq!(count(&db, "SELECT count(*) FROM sync_checkpoints WHERE peer_id='phone' AND conv_id='c2'"), 40);
+        db.trim_sync_checkpoints(Some("phone"), Some(&c1)).unwrap();
+        assert_eq!(count(&db, &format!("SELECT count(*) FROM sync_checkpoints WHERE peer_id='phone' AND conv_id='{c1}'")), KEEP_CHECKPOINTS_PER_CONV);
+        assert_eq!(count(&db, &format!("SELECT count(*) FROM sync_checkpoints WHERE peer_id='phone' AND conv_id='{c2}'")), 40);
         // Global trim (legacy bloat) bounds everything.
         db.trim_sync_batches(None).unwrap();
         db.trim_sync_checkpoints(None, None).unwrap();
@@ -3090,14 +3132,13 @@ mod tests {
         assert_eq!(count(&db, "SELECT count(*) FROM sync_checkpoints WHERE hash='h39'"), 4);
     }
 
-    /// With 32 MiB answers, keeping 16 per peer could hold 512 MiB of the in-memory database: replay answers are
-    /// also bounded by total size per peer, always keeping the newest one.
+    /// Replay answers are bounded by total size per peer, always keeping the newest one.
     #[test]
     fn sync_replay_answers_are_bounded_by_bytes_per_peer() {
         let (_dir, db) = scratch_db();
-        // hex(zeroblob(n)) is 2n characters: four 30 MiB answers for one peer, one small answer for another.
+        // hex(zeroblob(n)) is 2n characters: four 5 MiB answers for one peer (budget 12 MiB -> keeps 2).
         for i in 0..4 {
-            db.db.execute("INSERT INTO sync_batches VALUES('phone',?,'h',hex(zeroblob(15728640)))", [format!("b{i}")]).unwrap();
+            db.db.execute("INSERT INTO sync_batches VALUES('phone',?,'h',hex(zeroblob(2621440)))", [format!("b{i}")]).unwrap();
         }
         db.db.execute("INSERT INTO sync_batches VALUES('tablet','t0','h','{}')", []).unwrap();
         db.trim_sync_batches(None).unwrap();
@@ -3106,9 +3147,44 @@ mod tests {
         assert_eq!(count(&db, "SELECT count(*) FROM sync_batches WHERE peer_id='tablet'"), 1);
         // A single answer larger than the budget is still kept (it is the replay of the last batch).
         db.db.execute("DELETE FROM sync_batches", []).unwrap();
-        db.db.execute("INSERT INTO sync_batches VALUES('phone','big','h',hex(zeroblob(40000000)))", []).unwrap();
+        db.db.execute("INSERT INTO sync_batches VALUES('phone','big','h',hex(zeroblob(10000000)))", []).unwrap();
         db.trim_sync_batches(Some("phone")).unwrap();
         assert_eq!(count(&db, "SELECT count(*) FROM sync_batches"), 1);
+    }
+
+    /// Regression v5.1.1: purging a conversation must delete its sync_checkpoints, global trim must drop
+    /// orphan checkpoints and stale peer_ids, and per-peer checkpoint bytes stay bounded.
+    #[test]
+    fn v511_purge_deletes_checkpoints_and_global_trim_drops_orphans_and_dead_peers() {
+        let (_dir, db) = scratch_db();
+        let active = s(&db.create(&json!({"routeId":"r","presetId":"generic","name":"ativo"})).unwrap(), "id");
+        let doomed = s(&db.create(&json!({"routeId":"r","presetId":"generic","name":"apagar"})).unwrap(), "id");
+
+        // Dead peer from an old reinstall, plus two recent peers; plus an orphan conv checkpoint.
+        db.db.execute("INSERT INTO sync_batches VALUES('dead-peer','old','h',hex(zeroblob(200000)))", []).unwrap();
+        db.db.execute("INSERT INTO sync_checkpoints VALUES('dead-peer',?,'h0',hex(zeroblob(200000)))", [&active]).unwrap();
+        db.db.execute("INSERT INTO sync_checkpoints VALUES('peer-a','ghost-conv','hg',hex(zeroblob(200000)))", []).unwrap();
+        db.db.execute("INSERT INTO sync_checkpoints VALUES('peer-a',?,'hd',hex(zeroblob(200000)))", [&doomed]).unwrap();
+        for i in 0..4 {
+            db.db.execute("INSERT INTO sync_batches VALUES('peer-a',?,'h','{}')", [format!("a{i}")]).unwrap();
+            db.db.execute("INSERT INTO sync_batches VALUES('peer-b',?,'h','{}')", [format!("b{i}")]).unwrap();
+            // Four 5 MiB checkpoints on peer-a for active conv -> byte cap (12 MiB) keeps only newest 2.
+            db.db.execute("INSERT INTO sync_checkpoints VALUES('peer-a',?,?,hex(zeroblob(2621440)))", rusqlite::params![&active, format!("ha{i}")]).unwrap();
+            db.db.execute("INSERT INTO sync_checkpoints VALUES('peer-b',?,?,'{}')", rusqlite::params![&active, format!("hb{i}")]).unwrap();
+        }
+
+        // Moving doomed to trash + purging permanently must wipe its checkpoints immediately via trigger & purge.
+        db.delete_conv(&doomed).unwrap();
+        db.purge_trash(&json!({"type": "conversation", "id": doomed})).unwrap();
+        assert_eq!(count(&db, &format!("SELECT count(*) FROM sync_checkpoints WHERE conv_id='{doomed}'")), 0);
+
+        // Global prune drops ghost-conv orphan, dead-peer, and enforces per-peer byte cap.
+        db.prune_logs(&json!({"days": 14})).unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM sync_checkpoints WHERE conv_id='ghost-conv'"), 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM sync_checkpoints WHERE peer_id='dead-peer'"), 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM sync_batches WHERE peer_id='dead-peer'"), 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM sync_checkpoints WHERE peer_id='peer-a'"), 2);
+        assert_eq!(count(&db, "SELECT count(*) FROM sync_checkpoints WHERE peer_id='peer-a' AND hash='ha3'"), 1);
     }
 
     /// Regression: the trash promised 30 days, but the server never called purge_expired, so deleted

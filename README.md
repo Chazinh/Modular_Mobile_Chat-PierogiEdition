@@ -4,7 +4,7 @@
   <img width="160" alt="ModularChat Plum Pierogi Light Icon" src="docs/assets/icon-pierogi-light.png" />
 </p>
 
-<h1 align="center">ModularChat 5.0 — Pierogi Edition</h1>
+<h1 align="center">ModularChat 5.1 — Pierogi Edition</h1>
 
 <p align="center">
   <strong>Self-hosted character chat with encrypted local memory, Smoked Plum acrylic UI for mobile and desktop, a native Rust PC Server Manager, and one-tap QR Wi-Fi pairing.</strong>
@@ -19,21 +19,25 @@
 </p>
 
 <p align="center">
-  <img width="100%" alt="ModularChat 5.0 Hero Showcase" src="docs/assets/showcase-v5.png" />
+  <img width="100%" alt="ModularChat 5.1.1 Hero Showcase" src="docs/assets/showcase-v5.png" />
 </p>
 
 > Your **PC runs the server** and keeps every conversation and memory encrypted at rest; your **Android app or desktop browser** connects over LAN (or private HTTPS) to read, write, branch, and curate stories. Long-term memory runs **locally** through GGUF models (or an optional API), while replies work with **any model exposed via OpenAI-compatible APIs, proxies, or routers** (e.g., 9Router, OpenRouter, Ollama, LM Studio, vLLM), **CLI-backed providers** (such as Antigravity CLI), or **local / remote GPU endpoints** (including `llama.cpp` and Google Colab gateways).
 
-Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.0.7 release notes live in [RELEASENOTES.md](RELEASENOTES.md).
+Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.1.1 release notes live in [RELEASENOTES.md](RELEASENOTES.md).
 
 ---
 
-## What's New in 5.0
+## What's New in 5.1
+
+- **Modular Scene Image Generation (`1366x768`, `{IMG}` Trigger & Gallery Save)**: Tap the scene-image icon in any assistant message footer — or include `{IMG}` in your prompt — to generate a `1366x768` (`16:9`) illustration stored inside the app's data folder and indexed per message (hidden until tapped). Defaults to **Antigravity CLI (Nano Banana 3)** and can be switched in the PC Server Manager to any **OpenAI-compatible `/v1/images/generations`** or **Custom HTTP** backend, with one-tap **Save to Gallery** on Android (`Pictures/ModularChat/`) and Web.
+- **PC Manager CLI Model Discovery & Gemini Neon `medium`**: Detect every model available in `agy models` directly inside **Models & Providers**, configure supported effort levels and deep-thinking toggles, add/remove models with one click, and sync presets automatically before compiling. **Gemini Neon** now supports both `low` and `medium` efforts out of the box.
+- **Interactive Avatar Crop, Full-Screen Notepad & Polished Mobile/Desktop UX**: Drag/pinch/wheel avatar cropping across Chat, Persona, and Cast pickers; full-screen centered notepad editor when tapping text areas in **Personalization** and **Persona**; compact **Active Host** card with single-button conflict resolution; cleaner **Model & effort** and **History** screens; zero-blank **Style & limits (global)** summary; overflow-proof resizable desktop sidebar (`>= 264 px`); and instant first-tap GPU-accelerated mobile keyboard expansion.
 
 - **Sync 5.0 Stability & Auth Cache**: Active PC writes reuse the validated session without stalling behind health probes or full-vault syncs (`3500 ms` active timeout, 3-miss hysteresis, `25 s` heartbeat). Idle PC links skip 60 s full syncs via `syncDirty` tracking (5-minute safety ceiling). A 300 s in-memory auth cache eliminates SQLite contention while staying immediately revocable via a monotonic `revocation_epoch`, and read-only `SyncStatus` polls no longer trigger full-vault fsyncs.
 - **Plum Wine Smoked Acrylic Redesign**: Unified plum-obsidian gradient across every screen, smoked-plum acrylic cards and floating islands with subtle plum-pearl iridescent rims, balanced editorial assistant cards with version footer dividers, Plum Wine user bubbles, a compact composer, and a 5-group staircase side drawer that suspends blur while sliding for 90/120 Hz smoothness.
 - **Responsive Desktop 2-Column Workspace**: Browser viewports `>= 960 px` automatically switch to a persistent `316 px` sidebar chat list, docked acrylic header, empty-state hero, and Enter-to-send / Shift+Enter newline composer.
-- **Native Rust PC Server Manager & Windows `.exe` Installer**: Lightweight standalone `ModularChat.exe` and `ModularChat-5.0.7-Setup.exe` built with `tao` + `wry` Edge WebView2 (`windows_subsystem = "windows"`, **no Electron**, no stray console windows). Supports **English, Brazilian Portuguese, and Traditional Chinese** with Windows locale auto-detection, **Light & Dark themes** (with matching Windows titlebar), a **Dark / Light Pierogi icon switcher**, an auto-opening **live Terminal (`>_`) console drawer**, and strict personal-data preservation.
+- **Native Rust PC Server Manager & Windows `.exe` Installer**: Lightweight standalone `ModularChat.exe` and `ModularChat-5.1.1-Setup.exe` built with `tao` + `wry` Edge WebView2 (`windows_subsystem = "windows"`, **no Electron**, no stray console windows). Supports **English, Brazilian Portuguese, and Traditional Chinese** with Windows locale auto-detection, **Light & Dark themes** (with matching Windows titlebar), a **Dark / Light Pierogi icon switcher**, an auto-opening **live Terminal (`>_`) console drawer**, and strict personal-data preservation.
 - **One-Tap QR Code Wi-Fi Pairing & Protected Local Host**: The PC Server Manager selects your **single primary active LAN IPv4** (filtering out virtual adapters such as WSL, Hyper-V, VirtualBox, VMware, Docker, and Tailscale) and renders a scannable SVG QR code containing the URL, PC hostname, MAC address, and 6-digit pairing code. The built-in `"Android local"` fallback host is hidden from removable lists and protected against deletion on both client and server (`403 PROTECTED_LOCAL_HOST`).
 - **Fast, Reliable Trash**: Set-based bulk `DELETE`s with batched FTS5 sweeps replace slow per-message loops while preserving sync tombstones. The new shared `TrashPanel` features clear **Restore** and **Delete permanently** buttons, spinners, busy locks, visible error/status banners, and instant main-list refresh.
 - **32k Long-Conversation Memory, Chronological Ordering & Multi-Version Switcher**: Turn-indexed (`[T#]`) stratified timeline selection keeps early anchors, recalled middle episodes, and recent turns in strict chronological order across 150–200+ turn chats, with Map-Reduce episode consolidation (`>= 8` turns), fuzzy superseding preserving kinship/pinned facts, expanded retrieval quota (`8 -> 14`, +6 private), a `32,000`-token default sweet spot (`soft = 27,200`, `target = 23,664`), focused ceiling-hit editorial repair, and an inline `< X/Y >` switcher over unbounded regenerated response versions.
@@ -61,14 +65,14 @@ Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.0.7 releas
 
 <p align="center">
   <strong>Desktop 2-Column Workspace (&ge; 960 px)</strong><br />
-  <img width="92%" alt="ModularChat 5.0 Desktop 2-column browser workspace" src="docs/assets/desktop-chat.png" />
+  <img width="92%" alt="ModularChat 5.1.1 Desktop 2-column browser workspace" src="docs/assets/desktop-chat.png" />
 </p>
 
 ### Live Animations (Bubble Top Bar &amp; Staircase Drawer)
 
 <p align="center">
-  <img width="300" alt="ModularChat 5.0 animations: iridescent bubble top bar expanding into 4 floating islands and 5-group staircase drawer" src="docs/assets/animations-v5.gif" /><br />
-  <sub>Real v5.0 motion driven straight by compositor transforms: tapping the top pill swells an iridescent bubble that pops into 4 floating islands, followed by the 5-group smoked-plum staircase drawer opening top-to-bottom and collapsing bottom-to-top.</sub>
+  <img width="300" alt="ModularChat 5.1.1 animations: iridescent bubble top bar expanding into 4 floating islands and 5-group staircase drawer" src="docs/assets/animations-v5.gif" /><br />
+  <sub>Real v5.1 motion driven straight by compositor transforms: pulling down reveals the stealth green-dot pill, tapping swells an iridescent bubble that pops into 4 floating islands, followed by the 5-group smoked-plum staircase drawer opening top-to-bottom and collapsing bottom-to-top.</sub>
 </p>
 
 ### Native Rust PC Server Manager &amp; Windows Installer
@@ -79,16 +83,16 @@ Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.0.7 releas
     <th align="center">Models &amp; Providers Config</th>
   </tr>
   <tr>
-    <td align="center"><img width="440" alt="ModularChat 5.0 PC Server Manager overview and QR pairing" src="docs/assets/pc-manager-server.png" /></td>
-    <td align="center"><img width="440" alt="ModularChat 5.0 PC Server Manager models and providers" src="docs/assets/pc-manager-models.png" /></td>
+    <td align="center"><img width="440" alt="ModularChat 5.1.1 PC Server Manager overview and QR pairing" src="docs/assets/pc-manager-server.png" /></td>
+    <td align="center"><img width="440" alt="ModularChat 5.1.1 PC Server Manager models, CLI discovery, and scene image generator" src="docs/assets/pc-manager-models.png" /></td>
   </tr>
   <tr>
     <th align="center">Top-Left Live Terminal Console</th>
     <th align="center">Windows `.exe` Installer</th>
   </tr>
   <tr>
-    <td align="center"><img width="440" alt="ModularChat 5.0 PC Server Manager with top-left terminal drawer open" src="docs/assets/pc-manager-terminal.png" /></td>
-    <td align="center"><img width="440" alt="ModularChat 5.0 native Rust Windows installer" src="docs/assets/pc-installer.png" /></td>
+    <td align="center"><img width="440" alt="ModularChat 5.1.1 PC Server Manager with top-left terminal drawer open" src="docs/assets/pc-manager-terminal.png" /></td>
+    <td align="center"><img width="440" alt="ModularChat 5.1.1 native Rust Windows installer" src="docs/assets/pc-installer.png" /></td>
   </tr>
 </table>
 
@@ -98,13 +102,13 @@ Release history lives in [CHANGELOG.md](CHANGELOG.md) and the full v5.0.7 releas
 
 ### 1. Windows PC (Recommended — Installer `.exe`)
 
-1. Download **`ModularChat-5.0.7-Setup.exe`** from the GitHub Release page (or grab standalone **`ModularChat.exe`** if you manage binaries manually).
-2. Run **`ModularChat-5.0.7-Setup.exe`**:
+1. Download **`ModularChat-5.1.1-Setup.exe`** from the GitHub Release page (or grab standalone **`ModularChat.exe`** if you manage binaries manually).
+2. Run **`ModularChat-5.1.1-Setup.exe`**:
    - The installer auto-detects your Windows language (**English**, **Português (Brasil)**, or **繁體中文**).
    - Choose your **Installation Directory** (default: `%LOCALAPPDATA%\ModularChat`) and your **Data Directory** (default: `%LOCALAPPDATA%\ModularChat\data` or `$env:MODULARCHAT_DATA`).
    - Temporary payload extraction happens strictly inside `%TEMP%\ModularChat-Setup-<pid>-<rand>\` and is automatically deleted on exit or error.
    - **Personal data safety**: Existing encrypted vaults (`*.vault`), key files (`*.key`), `providers.json`, `remote-llm.json`, `.env`, `core-prompt.txt`, and `backups/` are **never overwritten or deleted** during install, upgrade, or uninstall.
-3. Launch **ModularChat 5.0.7** from the Start Menu or Desktop shortcut.
+3. Launch **ModularChat 5.1.1** from the Start Menu or Desktop shortcut.
 4. Click **Start Server** in the PC Server Manager:
    - Your **PC URL** (`http://127.0.0.1:3000`), single primary **Mobile LAN URL**, **PC Name**, **MAC Address**, **6-digit pairing code**, and scannable **QR code** appear immediately.
    - Secondary/virtual network adapters stay tucked under **Secondary adapters** so there is zero guesswork when connecting your phone.
@@ -140,8 +144,8 @@ Open the **Models &amp; Providers** tab inside `ModularChat.exe`:
 
 ### 3. Android App &amp; One-Tap Wi-Fi QR Pairing
 
-1. Install the signed **`ModularChat-5.0.7-android.apk`** on your Android phone (upgrading over an older build? Use `adb install -r ModularChat-5.0.7-android.apk` — **never uninstall** if you want to keep existing encrypted local data).
-2. On the PC, start the server in **ModularChat 5.0.7 Server Manager** so the **QR Code** is visible.
+1. Install the signed **`ModularChat-5.1.1-android.apk`** on your Android phone (upgrading over an older build? Use `adb install -r ModularChat-5.1.1-android.apk` — **never uninstall** if you want to keep existing encrypted local data).
+2. On the PC, start the server in **ModularChat 5.1.1 Server Manager** so the **QR Code** is visible.
 3. On Android, open **ModularChat** and tap **Scan QR Code** (on the setup screen or under **Settings → Hosting &amp; Pairing**):
    - Point your rear camera at the QR code (you can also scan a saved screenshot or paste the URL/JSON payload).
    - The QR payload encodes:
@@ -173,13 +177,13 @@ Open the **Models &amp; Providers** tab inside `ModularChat.exe`:
 git clone https://github.com/Chazinh/Modular_Mobile_Chat-PierogiEdition.git
 cd Modular_Mobile_Chat-PierogiEdition
 
-# Build web client (client/dist), server-rust, ModularChat.exe, and ModularChat-5.0.7-Setup.exe
+# Build web client (client/dist), server-rust, ModularChat.exe, and ModularChat-5.1.1-Setup.exe
 powershell -ExecutionPolicy Bypass -File scripts/build-windows-release.ps1
 ```
 
 Outputs land in `dist-windows/`:
 - `dist-windows/ModularChat.exe` — Native Rust PC Server Manager
-- `dist-windows/ModularChat-5.0.7-Setup.exe` — Self-contained Windows installer bundling the PC Manager, Rust server, and web UI
+- `dist-windows/ModularChat-5.1.1-Setup.exe` — Self-contained Windows installer bundling the PC Manager, Rust server, and web UI
 
 For headless / script startup (with encrypted pre-start snapshot backup and automatic MSVC toolset fallback):
 
@@ -233,7 +237,7 @@ ModularChat works with any OpenAI-compatible, CLI, or local/remote model you con
 | Preset ID | Display Label | Route / Backend | Efforts | Deep Thinking Toggle | Default Context |
 | --- | --- | --- | --- | --- | --- |
 | `gemini-helium` | Gemini Helium | `antigravity:gemini-helium` | `low`, `medium`, `high` | Yes | 1M (budgeted to 32k) |
-| `gemini-neon` | Gemini Neon | `antigravity:gemini-4-neon` | `low` | Yes | 1M (budgeted to 32k) |
+| `gemini-neon` | Gemini Neon | `antigravity:gemini-4-neon` | `low`, `medium` | Yes | 1M (budgeted to 32k) |
 | `gemma-4` | Gemma 4 31B (Colab) | `colab:gemma-4-31b` | — | No | 16k |
 | `mobile-local` | Nemotron 3.5 Bolt E4B | Embedded Android local | — | No | 4k |
 | `mobile-api` | Mobile-configured API | OpenAI-compatible on Android | `low`, `medium`, `high` | Yes | 8k |
@@ -262,8 +266,8 @@ client/            React 19 + Vite + Tailwind web app, packaged for Android via 
 server-rust/       Axum + SQLite backend: HTTP/SSE, presets, providers, 32k context engine, memory jobs, AES-256-GCM vault
   src/store/       Single-owner SQLite thread, schema, migrations, bulk trash, sync tombstones, export
 launcher-rust/     Native Rust PC Server Manager (`ModularChat.exe`, `tao` + `wry` WebView2, EN / PT-BR / ZH-TW)
-installer-rust/    Native Rust Windows Installer (`ModularChat-5.0.7-Setup.exe`, RAII `%TEMP%` staging)
-docs/assets/       v5.0 icons, showcase banner, mobile/desktop screenshots, PC Manager screenshots & animations GIF
+installer-rust/    Native Rust Windows Installer (`ModularChat-5.1.1-Setup.exe`, RAII `%TEMP%` staging)
+docs/assets/       v5.1.1 icons, showcase banner, mobile/desktop screenshots, PC Manager screenshots & animations GIF
 scripts/           Windows/Android release builders, route validator, model downloader, Caddy/DuckDNS helpers, UI checks
 ```
 
