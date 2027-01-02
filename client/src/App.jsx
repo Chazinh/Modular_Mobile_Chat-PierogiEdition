@@ -70,6 +70,7 @@ export default function App() {
   // Home status dot: 'checking' until the first answer, then 'online'/'offline'; a manual check returns to 'checking'.
   const [status, setStatus] = useState('checking');
   const [openId, setOpenId] = useState(null);
+  const [chatTransitioning, setChatTransitioning] = useState(false);
   const [openSettings, setOpenSettings] = useState(false);
   const [createdChat, setCreatedChat] = useState(null);
   const creatingRef = useRef(false);
@@ -200,7 +201,7 @@ export default function App() {
     };
   }, [isDesktop, openId]);
 
-  useLayer(!!openId, () => setOpenId(null));
+  useLayer(!!openId, () => { setChatTransitioning(false); setOpenId(null); });
   useLayer(globalOpen, () => setGlobalOpen(false));
   useLayer(manualServerSetup, () => {
     setManualServerSetup(false);
@@ -485,11 +486,21 @@ export default function App() {
 
   const openChat = useEvent((id, origin) => {
     if (isDesktop) {
+      setChatTransitioning(false);
       setOpenSettings(false);
       setOpenId(id);
       return;
     }
-    transitionTo(() => { setOpenSettings(false); setOpenId(id); }, '.mc-chat', origin);
+    transitionTo(
+      () => {
+        setChatTransitioning(true);
+        setOpenSettings(false);
+        setOpenId(id);
+      },
+      '.mc-chat',
+      origin,
+      () => setChatTransitioning(false),
+    );
   });
   const toggleArchived = useEvent((event) => {
     if (switchingRef.current) return;
@@ -653,7 +664,7 @@ export default function App() {
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-                <img src="/icons/pierogi-dark-tile-192.png?v=5.1.1" alt="" className="mb-4 h-16 w-16 rounded-2xl opacity-90 shadow-xl" />
+                <img src="/icons/pierogi-dark-tile-192.png?v=5.1.2" alt="" className="mb-4 h-16 w-16 rounded-2xl opacity-90 shadow-xl" />
                 <h2 className="text-lg font-semibold text-white">{tr("ModularChat")}</h2>
                 <p className="mt-1 max-w-xs text-sm text-textMuted">
                   {tr("Selecione uma conversa na barra lateral ou inicie um novo chat.")}
@@ -672,7 +683,7 @@ export default function App() {
         </div>
       ) : (
         <>
-          <div className={openId ? 'hidden' : 'flex h-full flex-col'}>
+          <div className={openId && !chatTransitioning ? 'hidden' : 'flex h-full flex-col'}>
             {isNative() && kind !== 'pc' && (status === 'offline' || hostStartup.phase === 'error') && (
               <div role="alert" className="px-4 py-3 text-sm text-amber-200">
                 <p>{error || hostStartup.message || tr('O host Android não está disponível. Os dados foram preservados.')}</p>

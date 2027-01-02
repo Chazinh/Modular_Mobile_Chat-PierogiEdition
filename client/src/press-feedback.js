@@ -1,18 +1,48 @@
 import { flushSync } from 'react-dom';
-import { TopBarMotion, TOP_BAR_POP_END, TOP_BAR_OPEN_SPRING, topBarPopProgress } from './top-bar-motion.js';
+import { TopBarMotion, TOP_BAR_POP_END, topBarPopProgress } from './top-bar-motion.js';
 import { springStep } from './drawer-motion.js';
 
 let current = null;
 let revision = 0;
+let activeTransition = false;
+let idlePromise = null;
+let resolveIdle = null;
+
+// Snappy, near-critically-damped spring (~280 ms) tuned for 60/90/120 Hz mobile chat expansion.
+export const CHAT_OPEN_SPRING = { k: 460, c: 40 };
 
 const boxCurve = [0];
 let boxState = { x: 0, v: 0 };
-for (let i = 0; i < 120; i++) {
-  boxState = springStep(boxState, 1, 1 / 60, TOP_BAR_OPEN_SPRING.k, TOP_BAR_OPEN_SPRING.c);
+for (let i = 0; i < 60; i++) {
+  boxState = springStep(boxState, 1, 1 / 60, CHAT_OPEN_SPRING.k, CHAT_OPEN_SPRING.c);
   boxCurve.push(boxState.x);
-  if (Math.abs(boxState.x - 1) < .002 && Math.abs(boxState.v) < .02) break;
+  if (Math.abs(boxState.x - 1) < .004 && Math.abs(boxState.v) < .05) break;
 }
 boxCurve[boxCurve.length - 1] = 1;
+
+export function isTransitionActive() {
+  return activeTransition;
+}
+
+export function whenTransitionIdle() {
+  return activeTransition && idlePromise ? idlePromise : Promise.resolve();
+}
+
+function beginTransitionIdleGate() {
+  if (!activeTransition) {
+    activeTransition = true;
+    idlePromise = new Promise((resolve) => { resolveIdle = resolve; });
+  }
+}
+
+function endTransitionIdleGate() {
+  if (!activeTransition) return;
+  activeTransition = false;
+  const done = resolveIdle;
+  resolveIdle = null;
+  idlePromise = null;
+  done?.();
+}
 
 function soapElements(origin) {
   const make = (className, faceClass) => {
@@ -25,30 +55,49 @@ function soapElements(origin) {
   return { bubble: make('mc-bar-bubble', 'mc-glass-pill mc-bar-bubble-face absolute inset-0'), ring: make('mc-bar-ring', 'mc-bar-ring-face') };
 }
 
-export function computeExpandFrames(rect, viewport, radius = 20, tint = { r: 1, g: 1, b: 1 }) {
+function normalizeStartRect(rect, viewport) {
   const width = Math.max(1, viewport?.width || 360);
   const height = Math.max(1, viewport?.height || 800);
   const r = rect && rect.width > 0 && rect.height > 0
     ? rect
     : { left: Math.max(0, width * 0.04), top: Math.min(height * 0.25, 120), width: Math.max(68, width * 0.92), height: 76 };
-  const safeRadius = Number.isFinite(radius) && radius >= 0 ? radius : 20;
-  const ch = (base, k) => Math.round(Math.min(255, Math.max(0, base * (tint?.[k] ?? 1))));
-  const rimRgb = `${ch(230, 'r')}, ${ch(146, 'g')}, ${ch(196, 'b')}`;
-  const glowRgb = `${ch(244, 'r')}, ${ch(182, 'g')}, ${ch(224, 'b')}`;
+  return { width, height, r };
+}
+
+// Pure GPU-compositor keyframes (ONLY transform + opacity). Never animate borderRadius or
+// boxShadow on the full-screen .mc-chat layer: Blink demotes them to main-thread CPU repaints.
+export function computeExpandFrames(rect, viewport) {
+  const { width, height, r } = normalizeStartRect(rect, viewport);
   return boxCurve.map((rawP) => {
-    const p = Math.max(0, rawP);
+    const p = Math.max(0, Math.min(1.02, rawP));
+    const clampedP = Math.min(1, p);
     const sx = Math.max(0.05, r.width / width + (1 - r.width / width) * p);
     const sy = Math.max(0.05, r.height / height + (1 - r.height / height) * p);
-    const pop = topBarPopProgress(p);
-    const rim = Math.min(1, p * 2) * (1 - pop);
-    const corner = safeRadius * (1 - pop);
-    // Keep horizontal scale grounded to avoid side-edge flicker; resolve RGB once instead of calc(var(--mc-*)) per frame.
-    const tx = r.left * (1 - Math.min(1, p));
-    const ty = r.top * (1 - Math.min(1, p));
+    const tx = r.left * (1 - clampedP);
+    const ty = r.top * (1 - clampedP);
+    const opacity = Math.min(1, 0.88 + clampedP * 0.6);
     return {
       transform: `translate3d(${tx.toFixed(2)}px,${ty.toFixed(2)}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`,
-      borderRadius: `${(corner / sx).toFixed(2)}px / ${(corner / sy).toFixed(2)}px`,
-      boxShadow: `inset 0 0 0 ${(1 + pop).toFixed(2)}px rgba(${rimRgb}, ${(rim * 0.44).toFixed(3)}), inset 0 0 ${(6 + pop * 8).toFixed(2)}px rgba(${glowRgb}, ${(rim * 0.22).toFixed(3)})`,
+      opacity: Number(opacity.toFixed(3)),
+    };
+  });
+}
+
+// Lightweight compositor-only keyframes for the transient plum-pearl rim overlay (rasterized once).
+export function computeRimFrames(rect, viewport) {
+  const { width, height, r } = normalizeStartRect(rect, viewport);
+  return boxCurve.map((rawP) => {
+    const p = Math.max(0, Math.min(1.02, rawP));
+    const clampedP = Math.min(1, p);
+    const sx = Math.max(0.05, r.width / width + (1 - r.width / width) * p);
+    const sy = Math.max(0.05, r.height / height + (1 - r.height / height) * p);
+    const tx = r.left * (1 - clampedP);
+    const ty = r.top * (1 - clampedP);
+    const pop = topBarPopProgress(clampedP);
+    const rimOpacity = Math.min(1, clampedP * 2.4) * (1 - pop);
+    return {
+      transform: `translate3d(${tx.toFixed(2)}px,${ty.toFixed(2)}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`,
+      opacity: Number(rimOpacity.toFixed(3)),
     };
   });
 }
@@ -66,59 +115,104 @@ function readEyeCareTint() {
   }
 }
 
-function expandChatBox(update, rect, source, token) {
+function createRimOverlay(radius, tint) {
+  if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return null;
+  const safeRadius = Number.isFinite(radius) && radius >= 0 ? radius : 20;
+  const ch = (base, k) => Math.round(Math.min(255, Math.max(0, base * (tint?.[k] ?? 1))));
+  const rimRgb = `${ch(230, 'r')}, ${ch(146, 'g')}, ${ch(196, 'b')}`;
+  const glowRgb = `${ch(244, 'r')}, ${ch(182, 'g')}, ${ch(224, 'b')}`;
+  const el = document.createElement('span');
+  el.setAttribute('aria-hidden', 'true');
+  Object.assign(el.style, {
+    position: 'fixed',
+    inset: '0',
+    zIndex: '36',
+    pointerEvents: 'none',
+    transformOrigin: '0 0',
+    borderRadius: `${safeRadius}px`,
+    border: `1.5px solid rgba(${rimRgb}, 0.46)`,
+    boxShadow: `inset 0 0 10px rgba(${glowRgb}, 0.22)`,
+    willChange: 'transform, opacity',
+    contain: 'strict',
+  });
+  document.body.append(el);
+  return el;
+}
+
+function expandChatBox(update, rect, source, token, onDone) {
   const width = window.innerWidth, height = window.innerHeight;
   const radius = source?.radius ?? (source && typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(source).borderTopLeftRadius) || 20 : 20);
   const tint = readEyeCareTint();
+  beginTransitionIdleGate();
   try {
     flushSync(update);
   } catch {
     update();
   }
   const page = document.querySelector('.mc-chat');
-  if (!page || typeof page.animate !== 'function') return;
+  if (!page || typeof page.animate !== 'function') {
+    endTransitionIdleGate();
+    onDone?.();
+    return;
+  }
   const old = {
     transform: page.style.transform,
     transformOrigin: page.style.transformOrigin,
+    opacity: page.style.opacity,
     overflow: page.style.overflow,
-    borderRadius: page.style.borderRadius,
-    boxShadow: page.style.boxShadow,
+    contain: page.style.contain,
     willChange: page.style.willChange,
   };
-  const frames = computeExpandFrames(rect, { width, height }, radius, tint);
+  const frames = computeExpandFrames(rect, { width, height });
+  const rimFrames = computeRimFrames(rect, { width, height });
+  const rimEl = createRimOverlay(radius, tint);
+
   page.style.transformOrigin = '0 0';
   page.style.overflow = 'hidden';
-  page.style.willChange = 'transform, border-radius';
+  page.style.contain = 'layout style paint';
+  page.style.willChange = 'transform, opacity';
   page.style.transform = frames[0].transform;
-  page.style.borderRadius = frames[0].borderRadius;
-  page.style.boxShadow = frames[0].boxShadow;
-  const duration = (boxCurve.length - 1) * 1000 / 60;
-  const reveal = Math.max(0, boxCurve.findIndex(p => p >= TOP_BAR_POP_END)) * 1000 / 60;
+  page.style.opacity = String(frames[0].opacity);
+  if (rimEl) {
+    rimEl.style.transform = rimFrames[0].transform;
+    rimEl.style.opacity = String(rimFrames[0].opacity);
+  }
+
+  const duration = Math.round((boxCurve.length - 1) * 1000 / 60);
+  const reveal = Math.round(Math.max(0, boxCurve.findIndex(p => p >= TOP_BAR_POP_END)) * 1000 / 60);
   let cleaned = false;
   let fallbackTimer = 0;
   let animation = null;
+  let rimAnim = null;
   let content = [];
   const clean = () => {
     if (cleaned) return;
     cleaned = true;
     clearTimeout(fallbackTimer);
+    rimEl?.remove?.();
     Object.assign(page.style, old);
     page.querySelector('.mc-scroll')?.dispatchEvent(new Event('scroll'));
     if (current?.token === token) current = null;
+    endTransitionIdleGate();
+    onDone?.();
   };
   try {
-    animation = page.animate(frames, { duration, easing: 'linear' });
+    animation = page.animate(frames, { duration, easing: 'linear', fill: 'both' });
+    if (rimEl && typeof rimEl.animate === 'function') {
+      rimAnim = rimEl.animate(rimFrames, { duration, easing: 'linear', fill: 'both' });
+    }
     const children = [...page.querySelectorAll(':scope > .mc-scroll, .mc-composer-shell')];
-    content = children.map(el => el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: reveal, duration: Math.max(1, duration - reveal), fill: 'backwards', easing: 'ease-out' }));
+    content = children.map(el => el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: reveal, duration: Math.max(90, duration - reveal + 40), fill: 'backwards', easing: 'ease-out' }));
   } catch {
     clean();
     return;
   }
-  fallbackTimer = setTimeout(clean, Math.ceil(duration) + 180);
+  fallbackTimer = setTimeout(clean, duration + 140);
   current = {
     token,
     cancel: () => {
       animation?.cancel();
+      rimAnim?.cancel();
       content.forEach(a => a.cancel());
       clean();
     },
@@ -128,12 +222,16 @@ function expandChatBox(update, rect, source, token) {
 
 // The same bubble, pop ring and release springs used by the chat's top bar.
 // The original button is the handle; no icon/image is cloned.
-export function transitionTo(update, selector, source) {
+export function transitionTo(update, selector, source, onDone) {
   const token = ++revision;
   current?.cancel();
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { update(); return; }
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    update();
+    onDone?.();
+    return;
+  }
   const rect = source?.getBoundingClientRect?.();
-  if (selector === '.mc-chat') { expandChatBox(update, rect, source, token); return; }
+  if (selector === '.mc-chat') { expandChatBox(update, rect, source, token, onDone); return; }
   const origin = { x: rect ? rect.left + rect.width / 2 : window.innerWidth / 2, y: rect ? rect.top + rect.height / 2 : 48 };
   const handle = source?.style ? source : { style: {}, getBoundingClientRect: () => ({ left: origin.x, top: origin.y, width: 0, height: 0 }) };
   const old = { transform: handle.style.transform, opacity: handle.style.opacity, transition: handle.style.transition };
@@ -146,6 +244,7 @@ export function transitionTo(update, selector, source) {
     Object.assign(handle.style, old);
     for (const el of groups) { el.style.transform = ''; el.style.opacity = ''; }
     if (current?.token === token) current = null;
+    onDone?.();
   };
   const collect = () => {
     const page = [...document.querySelectorAll(selector)].at(-1);

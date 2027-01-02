@@ -964,5 +964,10 @@
   "Este aparelho": "This device",
   "Remover antigos ({0})": "Remove old ({0})",
   "{0} pareamento(s) antigo(s) removido(s).": "{0} old pairing(s) removed.",
-  "Nenhum pareamento antigo para remover.": "No old pairings to remove."
+  "Nenhum pareamento antigo para remover.": "No old pairings to remove.",
+  "Excluir imagem": "Delete image",
+  "Excluir esta imagem?": "Delete this image?",
+  "Imagem excluída.": "Image deleted.",
+  "Não foi possível excluir a imagem.": "Could not delete image.",
+  "Excluindo…": "Deleting…"
 }

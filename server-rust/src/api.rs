@@ -160,6 +160,7 @@ impl AppState {
         let validation = bootstrap_validation(&config.data_dir.join("route-validation.json"))
             .await
             .unwrap_or(json!({"routes":{}}));
+        crate::context::set_core_prompt_data_dir(config.data_dir.clone());
         if !config.is_android() {
             presets::load_antigravity_overrides(&config.data_dir);
         }
@@ -1518,8 +1519,20 @@ async fn dispatch(
             if let ["images", img_id] = rest
                 && delete
             {
-                let removed = state.image_gen.delete_image(&c, img_id)?;
-                return Ok(response(json!({"ok": true, "removed": removed}), 200));
+                if let Some((message_id, remaining)) = state.image_gen.delete_image(&c, img_id)? {
+                    let _ = state.events.send(json!({
+                        "type": "message_image",
+                        "convId": c,
+                        "messageId": message_id,
+                        "removedId": img_id,
+                        "images": remaining,
+                    }));
+                    return Ok(response(
+                        json!({"ok": true, "removed": true, "messageId": message_id, "images": remaining}),
+                        200,
+                    ));
+                }
+                return Ok(response(json!({"ok": true, "removed": false}), 200));
             }
             if let ["messages", mid, "image"] = rest
                 && post

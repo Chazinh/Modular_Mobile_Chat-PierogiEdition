@@ -26,6 +26,7 @@ import AvatarViewerModal from './AvatarViewerModal.jsx';
 import SceneImageModal from './SceneImageModal.jsx';
 import RenameModal from './RenameModal.jsx';
 import { resetPull } from '../drawer-motion.js';
+import { isTransitionActive, whenTransitionIdle } from '../press-feedback.js';
 import PcConnectionButton from './PcConnectionButton.jsx';
 
 const STATUS_NOTE = {
@@ -92,6 +93,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   const [viewerAvatar, setViewerAvatar] = useState(null);
   const [sceneImageMsgId, setSceneImageMsgId] = useState(null);
   const [generatingImages, setGeneratingImages] = useState(() => new Set());
+  const [freshImages, setFreshImages] = useState(() => ({})); // { [msgId]: pulseSeq }
   const [renameOpen, setRenameOpen] = useState(false);
 
   const chatRef = useRef(null);
@@ -113,10 +115,15 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   const transientRetryRef = useRef(false);
   const recoveringRef = useRef(false);
   const cacheSaveTimer = useRef(null);
+  const mountedRef = useRef(true);
   const versionSwitchingRef = useRef(false);
   const branchSwitchingRef = useRef(false);
   chatRef.current = chat;
   streamRef.current = stream;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   useEffect(() => setModelOnline(null), [chat?.routeId, chat?.effort]);
 
   const busy = !!stream;
@@ -140,6 +147,9 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
       const c = await api.getChat(chatId, pending?.originKind ? { origin: { server: pending.originServer, kind: pending.originKind } } : undefined);
       // Partial snapshots persisted for recovery are not finished messages.
       c.history = c.history.filter(m => m.status !== 'generating');
+      // Avoid committing a heavy message-list render mid-open-transition while the GPU scales .mc-chat.
+      if (isTransitionActive()) await whenTransitionIdle();
+      if (!mountedRef.current) return null;
       const base = chatRef.current;
       const merged = mergeChat(base, c);
       if (openedRef.current && merged.historyChanged) setNewContent(true);
@@ -149,7 +159,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
       setOffline(false);
       return c;
     } catch (e) {
-      if (e.code === 'STALE_CONNECTION') return null;
+      if (e.code === 'STALE_CONNECTION' || !mountedRef.current) return null;
       if (!e.status && chatRef.current && config.kind === 'pc' && !manual && !transientRetryRef.current) {
         transientRetryRef.current = true;
         clearTimeout(silentRetryTimer.current);
@@ -173,7 +183,11 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
 
   useEffect(() => {
     let alive = true;
-    api.cachedChat(chatId).then((c) => alive && c && !chatRef.current && setChat({ ...c, history: c.history.filter(m => m.status !== 'generating') }));
+    api.cachedChat(chatId).then(async (c) => {
+      if (!alive || !c || chatRef.current) return;
+      if (isTransitionActive()) await whenTransitionIdle();
+      if (alive && !chatRef.current) setChat({ ...c, history: c.history.filter(m => m.status !== 'generating') });
+    });
     const pending = api.getPending(chatId);
     load(pending).then((c) => {
       if (!alive || !c || busyRef.current) return;
@@ -191,8 +205,23 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
 
-  useEffect(() => watchProviderCatalog({ window, snapshot: connectionSnapshot,
-    getCached: api.cachedPresets, getPresets: api.presets, onPresets: setPresets }), []);
+  useEffect(() => {
+    let alive = true;
+    let stop = null;
+    const start = () => {
+      if (!alive) return;
+      stop = watchProviderCatalog({
+        window,
+        snapshot: connectionSnapshot,
+        getCached: api.cachedPresets,
+        getPresets: api.presets,
+        onPresets: setPresets,
+      });
+    };
+    if (isTransitionActive()) whenTransitionIdle().then(start);
+    else start();
+    return () => { alive = false; stop?.(); };
+  }, []);
 
   // Debounce writes of the encrypted cache (WebCrypto + IndexedDB) to avoid
   // repeated CPU/I/O cycles on every quick state change.
@@ -244,8 +273,18 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
               history: cur.history.map((x) => (x.id === ev.messageId ? { ...x, images: ev.images } : x)),
             };
           });
+          if (!ev.removedId && ev.images.length > 0) {
+            setFreshImages((prev) => ({ ...prev, [ev.messageId]: (prev[ev.messageId] || 0) + 1 }));
+            flash(tr('Imagem da cena pronta.'));
+          } else if (ev.images.length === 0) {
+            setFreshImages((prev) => {
+              if (!prev[ev.messageId]) return prev;
+              const next = { ...prev };
+              delete next[ev.messageId];
+              return next;
+            });
+          }
         }
-        flash(tr('Imagem da cena pronta.'));
         return;
       }
       if ((ev.convId !== chatId && ev.type !== 'connection') || busyRef.current) return;
@@ -284,7 +323,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
   const history = chat?.history || [];
   const visibleHistory = stream?.mode === 'regenerate' && stream?.partId
     ? history.filter(m => m.id !== stream.partId) : history;
-  const [renderedCount, setRenderedCount] = useState(40);
+  const [renderedCount, setRenderedCount] = useState(16);
   const prevLenRef = useRef(visibleHistory.length);
   useEffect(() => {
     if (visibleHistory.length > prevLenRef.current) {
@@ -292,6 +331,20 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
     }
     prevLenRef.current = visibleHistory.length;
   }, [visibleHistory.length]);
+  useEffect(() => {
+    if (renderedCount >= 40 || visibleHistory.length <= renderedCount) return undefined;
+    let alive = true;
+    let timer = 0;
+    const widen = () => {
+      if (!alive) return;
+      timer = setTimeout(() => {
+        if (alive) setRenderedCount((c) => Math.max(c, 40));
+      }, 140);
+    };
+    if (isTransitionActive()) whenTransitionIdle().then(widen);
+    else widen();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [renderedCount, visibleHistory.length]);
   const hasMore = visibleHistory.length > renderedCount;
   const displayedHistory = hasMore ? visibleHistory.slice(visibleHistory.length - renderedCount) : visibleHistory;
   useReadingGesture(scrollRef, !desktopMode && !drawer && !editMsg && !menuMsg);
@@ -809,7 +862,13 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
 
   const loadCast = useCallback(() => api.cast(chatId).then((r) => setCast((prev) => (sameJson(prev, r.cast) ? prev : r.cast))).catch(() => {}), [chatId]);
   useEffect(() => {
-    loadCast();
+    if (!isTransitionActive()) {
+      loadCast();
+      return undefined;
+    }
+    let alive = true;
+    whenTransitionIdle().then(() => { if (alive) loadCast(); });
+    return () => { alive = false; };
   }, [loadCast, chat?.characterRev]);
   useEffect(() => {
     const on = (e) => e.detail.convId === chatId && ['cast', 'memory', 'character'].includes(e.detail.type) && loadCast();
@@ -852,6 +911,9 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
             history: cur.history.map((x) => (x.id === msg.id ? { ...x, images: res.images } : x)),
           };
         });
+        if (res.images.length > 0) {
+          setFreshImages((prev) => ({ ...prev, [msg.id]: (prev[msg.id] || 0) + 1 }));
+        }
         flash(tr('Imagem da cena pronta.'));
       }
     } catch (err) {
@@ -866,12 +928,42 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
     }
   });
   const onOpenSceneImage = useEvent((msg) => {
-    if (msg?.id) setSceneImageMsgId(msg.id);
+    if (!msg?.id) return;
+    setFreshImages((prev) => {
+      if (!prev[msg.id]) return prev;
+      const next = { ...prev };
+      delete next[msg.id];
+      return next;
+    });
+    setSceneImageMsgId(msg.id);
+  });
+  const onDeleteSceneImage = useEvent(async (msg, imageId) => {
+    if (!msg?.id || !imageId) return;
+    const res = await api.deleteMessageImage(chatId, imageId);
+    const remaining = Array.isArray(res?.images)
+      ? res.images
+      : (Array.isArray(msg.images) ? msg.images.filter((img) => img.id !== imageId) : []);
+    setChat((cur) => {
+      if (!cur?.history) return cur;
+      return {
+        ...cur,
+        history: cur.history.map((x) => (x.id === msg.id ? { ...x, images: remaining } : x)),
+      };
+    });
+    if (remaining.length === 0) {
+      setSceneImageMsgId(null);
+      setFreshImages((prev) => {
+        if (!prev[msg.id]) return prev;
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
+    }
   });
   const activeSceneImageMsg = sceneImageMsgId ? history.find((m) => m.id === sceneImageMsgId) : null;
 
   return (
-    <div {...(desktopMode ? {} : drawerGesture)} className={desktopMode ? 'mc-chat mc-desktop-chat flex flex-col' : 'mc-chat fixed inset-0 z-30 flex flex-col bg-bgDark'}>
+    <div {...(desktopMode ? {} : drawerGesture)} className={desktopMode ? 'mc-chat mc-desktop-chat flex flex-col' : 'mc-chat fixed inset-0 z-[35] flex flex-col bg-bgDark'}>
       {desktopMode ? (
         <header className="mc-desktop-header">
           <div className="mc-col flex items-center justify-between gap-3">
@@ -1060,7 +1152,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
               <WifiOff size={14} />{tr("Sem conexão com o servidor ativo (PC ou aparelho). Você pode ler e escrever rascunhos; o envio precisa de um host disponível.")}<button className="ml-auto underline" onClick={() => resume({ manual: true })}>{tr("Tentar de novo")}</button>
             </div>
           )}
-          {history.length === 0 && !busy && (
+          {chat && history.length === 0 && !busy && (
             <p className="pt-16 text-center text-sm text-textMuted">{tr("\n              Comece a conversa. Personalize o personagem em ")}<b>{tr("⋯ → Personalização")}</b>.
             </p>
           )}
@@ -1086,6 +1178,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
                 busy={(isLast || hasVersions) && busy}
                 offline={offline}
                 imageGenerating={generatingImages.has(m.id)}
+                imageFreshSeq={freshImages[m.id] || 0}
                 onLongPress={openMenu}
                 onVersions={onVersions}
                 onVersionStep={onVersionStep}
@@ -1234,6 +1327,7 @@ export default function ChatView({ hostStatus, chatId, initialChat = null, openS
           images={activeSceneImageMsg.images || []}
           generating={generatingImages.has(activeSceneImageMsg.id)}
           onGenerate={() => onGenerateSceneImage(activeSceneImageMsg)}
+          onDelete={(imageId) => onDeleteSceneImage(activeSceneImageMsg, imageId)}
           onClose={() => setSceneImageMsgId(null)}
           onNotice={flash}
         />
@@ -1289,7 +1383,7 @@ const UserBubble = memo(function UserBubble({ m, busy, offline, onLongPress, onB
   );
 });
 
-const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, imageGenerating = false, onContinue, onRegenerate, onLongPress, onVersions, onVersionStep, onGenerateImage, onOpenImage }) {
+const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, imageGenerating = false, imageFreshSeq = 0, onContinue, onRegenerate, onLongPress, onVersions, onVersionStep, onGenerateImage, onOpenImage }) {
   useLanguage();
   const press = useLongPress(() => onLongPress(m));
   const note = m.status === 'length' ? null : STATUS_NOTE[m.status];
@@ -1354,7 +1448,7 @@ const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, im
                   disabled={imageGenerating || (!hasImage && offline)}
                   aria-busy={imageGenerating || undefined}
                   onClick={() => (hasImage ? onOpenImage?.(m) : onGenerateImage?.(m))}
-                  className={`mc-chat-action ${hasImage ? 'text-accentPurpleLight' : ''}`}
+                  className={`mc-chat-action mc-chat-action-image ${hasImage ? 'text-accentPurpleLight' : ''}`}
                   aria-label={imageGenerating ? tr("Gerando imagem…") : hasImage ? tr("Abrir imagem da cena") : tr("Gerar imagem desta cena")}
                   title={imageGenerating ? tr("Gerando imagem…") : hasImage ? tr("Abrir imagem da cena") : tr("Gerar imagem desta cena")}
                 >
@@ -1364,6 +1458,19 @@ const AssistantCard = memo(function AssistantCard({ m, isLast, busy, offline, im
                     <ImageIcon size={14} aria-hidden="true" />
                   ) : (
                     <ImagePlus size={14} aria-hidden="true" />
+                  )}
+                  {hasImage && (
+                    <span
+                      className={`mc-img-count-badge ${imageFreshSeq > 0 ? 'mc-img-count-fresh' : ''}`}
+                      aria-hidden="true"
+                    >
+                      {images.length}
+                    </span>
+                  )}
+                  {imageFreshSeq > 0 && hasImage && (
+                    <span key={imageFreshSeq} className="mc-img-plus-one" aria-hidden="true">
+                      +1
+                    </span>
                   )}
                 </button>
               )}

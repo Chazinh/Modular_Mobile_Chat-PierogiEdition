@@ -109,7 +109,63 @@ video::-webkit-media-controls-start-playback-button {
 .mc-chat-action:enabled:active { background: transparent; }
 /* Tap feedback: shrinks and gains a soft plum ring */
 .mc-chat-action { transition: transform .12s ease, box-shadow .12s ease, color .12s ease, background-color .12s ease; }
+.mc-chat-action-image:not(:last-child) { margin-right: 14px; }
 .mc-chat-action:enabled:active { transform: scale(.88); box-shadow: inset 0 0 0 1.5px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1))); border-radius: 8px; }
+/* Scene image micro-badge (attached count) & one-shot +1 float feedback (GPU transform+opacity only) */
+.mc-img-count-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  color: var(--mc-onaccent, #fff);
+  background: rgb(calc(130 * var(--mc-tr, 1)) calc(34 * var(--mc-tg, 1)) calc(87 * var(--mc-tb, 1)));
+  border: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(214 * var(--mc-tg, 1)) calc(240 * var(--mc-tb, 1)) / .45);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .55);
+}
+.mc-img-count-badge.mc-img-count-fresh {
+  background: rgb(calc(198 * var(--mc-tr, 1)) calc(62 * var(--mc-tg, 1)) calc(136 * var(--mc-tb, 1)));
+  box-shadow: 0 0 8px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1)) / .75);
+  animation: mc-badge-pop .36s cubic-bezier(.22, 1.35, .36, 1) both;
+}
+.mc-img-plus-one {
+  position: absolute;
+  top: -12px;
+  right: -6px;
+  padding: 1px 4px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  pointer-events: none;
+  color: var(--mc-onaccent, #fff);
+  background: rgb(calc(198 * var(--mc-tr, 1)) calc(62 * var(--mc-tg, 1)) calc(136 * var(--mc-tb, 1)));
+  border: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(220 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .6);
+  box-shadow: 0 2px 10px rgb(calc(198 * var(--mc-tr, 1)) calc(62 * var(--mc-tg, 1)) calc(136 * var(--mc-tb, 1)) / .6);
+  animation: mc-plus-one-rise 1.45s cubic-bezier(.2, .9, .3, 1) forwards;
+}
+@keyframes mc-badge-pop {
+  0% { transform: scale(.45); opacity: 0; }
+  65% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes mc-plus-one-rise {
+  0% { transform: translate3d(0, 6px, 0) scale(.75); opacity: 0; }
+  18% { transform: translate3d(0, -2px, 0) scale(1.06); opacity: 1; }
+  72% { transform: translate3d(0, -8px, 0) scale(1); opacity: 1; }
+  100% { transform: translate3d(0, -15px, 0) scale(.92); opacity: 0; }
+}
 /* Stopping: the button stays "pressed" (ring and accent color) until the reply really stops. */
 .mc-chat-action.mc-stopping:disabled { opacity: 1; transform: scale(.9); color: rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1))); box-shadow: inset 0 0 0 1.5px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1))); border-radius: 8px; }
 .mc-chat-action:disabled { opacity: 0.35; }
@@ -376,5 +432,5 @@ button:focus-visible { outline: 2px solid rgb(calc(230 * var(--mc-tr, 1)) calc(1
 }
 @media (prefers-reduced-motion: reduce) {
   button { transition: none; }
-  .sheet-anim, .mc-drawer-panel, .mc-scrim, .mc-sheet-overlay { animation-duration: .01ms !important; }
+  .sheet-anim, .mc-drawer-panel, .mc-scrim, .mc-sheet-overlay, .mc-img-count-badge.mc-img-count-fresh, .mc-img-plus-one { animation-duration: .01ms !important; }
 }

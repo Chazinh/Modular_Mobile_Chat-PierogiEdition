@@ -2,6 +2,48 @@
 use crate::{Result, n, presets::Plan, rules, s, style_policy};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+
+const DEFAULT_CORE_PROMPT: &str = include_str!("core-prompt.example.txt");
+
+static CORE_PROMPT_DATA_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// Registers the active `DATA_DIR` so optional personal `DATA_DIR/core-prompt.txt`
+/// overrides are loaded at runtime without ever being compiled into release binaries.
+pub fn set_core_prompt_data_dir(dir: PathBuf) {
+    if let Ok(mut guard) = CORE_PROMPT_DATA_DIR.write() {
+        *guard = Some(dir);
+    }
+}
+
+fn core_prompt_template_from_dir(dir: Option<&Path>) -> String {
+    if let Some(d) = dir
+        && let Ok(raw) = std::fs::read_to_string(d.join("core-prompt.txt"))
+    {
+        let clean = raw.trim_start_matches('\u{feff}').trim();
+        if !clean.is_empty() {
+            return clean.to_owned();
+        }
+    }
+    DEFAULT_CORE_PROMPT.to_owned()
+}
+
+pub fn load_core_prompt_template() -> String {
+    if let Some(env_path) = std::env::var_os("MC_CORE_PROMPT_FILE") {
+        let p = PathBuf::from(env_path);
+        if let Ok(raw) = std::fs::read_to_string(&p) {
+            let clean = raw.trim_start_matches('\u{feff}').trim();
+            if !clean.is_empty() {
+                return clean.to_owned();
+            }
+        }
+    }
+    if let Ok(guard) = CORE_PROMPT_DATA_DIR.read() {
+        return core_prompt_template_from_dir(guard.as_deref());
+    }
+    DEFAULT_CORE_PROMPT.to_owned()
+}
 
 pub const CONTINUE: &str = "Continue a cena exatamente de onde parou, no mesmo formato, sem repetir o que já foi escrito e sem agir por mim.";
 pub const MAX_INLINE_UNPROCESSED: usize = 2;
@@ -557,7 +599,7 @@ pub fn assemble(
     } else {
         "SEGUIMENTO NARRATIVO E CRIATIVIDADE: Equilibre fidelidade à continuidade da narrativa com criatividade espontânea nas reações e desdobramentos da cena."
     };
-    let core = include_str!("core-prompt.txt")
+    let core = load_core_prompt_template()
         .replace("{{persona}}", persona)
         .replace("{{PERSONA}}", &persona.to_uppercase())
         .replace(
@@ -1756,4 +1798,36 @@ pub fn resolve_char_replacement(conv: &Value, data: &Value) -> String {
         }
     }
     "o personagem".to_owned()
+}
+
+#[cfg(test)]
+mod core_prompt_tests {
+    use super::*;
+
+    #[test]
+    fn runtime_core_prompt_overrides_embedded_example_without_compiling_personal_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // Without DATA_DIR/core-prompt.txt, falls back to compiled generic example.
+        let fallback = core_prompt_template_from_dir(Some(dir.path()));
+        assert_eq!(fallback, DEFAULT_CORE_PROMPT);
+        assert!(fallback.contains("[REGRAS DA CENA]"));
+        assert!(fallback.contains("Fato ocorrido vs. apenas dito"));
+
+        // With DATA_DIR/core-prompt.txt, loads user override live at runtime.
+        std::fs::write(
+            dir.path().join("core-prompt.txt"),
+            "\u{feff}[CUSTOM RUNTIME CORE]\nPersona={{persona}}\n",
+        )
+        .unwrap();
+        let loaded = core_prompt_template_from_dir(Some(dir.path()));
+        assert_eq!(loaded, "[CUSTOM RUNTIME CORE]\nPersona={{persona}}");
+
+        // Blank override safely falls back to generic example.
+        std::fs::write(dir.path().join("core-prompt.txt"), "   \n  ").unwrap();
+        assert_eq!(core_prompt_template_from_dir(Some(dir.path())), DEFAULT_CORE_PROMPT);
+
+        // Source code never embeds personal core-prompt.txt at compile time.
+        let ctx_src = include_str!("context.rs");
+        assert!(!ctx_src.contains("include_str!(\"core-prompt.txt\")"));
+    }
 }

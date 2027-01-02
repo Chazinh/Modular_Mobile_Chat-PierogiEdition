@@ -7,6 +7,22 @@ implemented features.
 
 ## Released
 
+### ModularChat 5.1.2 (Pierogi Edition): 120 Hz GPU Chat-Open Animation, Scene Image `+1` Feedback Badge, Anti-Misclick Spacing & Modern Icon Viewer with Delete — 2027-01-01
+
+- **120 Hz GPU-Composited Chat Open Animation (`client/src/{press-feedback.js,App.jsx,components/ChatView.jsx}`)**:
+  - Replaced main-thread `borderRadius` and `boxShadow` per-frame repaints in `computeExpandFrames()` / `expandChatBox()` with pure GPU-compositor `transform` + `opacity` keyframes (`CHAT_OPEN_SPRING = { k: 460, c: 40 }`, ~`280 ms`) paired with a single-raster GPU rim overlay (`computeRimFrames()`), eliminating the ~3 FPS chat-open stutter on Android WebView.
+  - Preserved `ChatList` visibly underneath `.mc-chat` (`z-[35]`) during `chatTransitioning` instead of tearing down its layout tree on frame 0, then hid it cleanly once the animation lands.
+  - Kept `cachedChat()` and `getChat()` running concurrently during the expansion while gating heavy React commits (`setChat`, `loadCast`, `watchProviderCatalog`) via `whenTransitionIdle()`, starting initial render with a compact `16`-message slice (widening to `40` after idle) and preventing the empty-chat prompt from flashing before data loads.
+- **Scene Image Visual Feedback, Anti-Misclick Spacing & Modern Viewer with Delete (`server-rust/src/{image_gen.rs,api.rs}`, `client/src/{components/ChatView.jsx,components/SceneImageModal.jsx,index.css,locales/en.json}`)**:
+  - Added a GPU-animated `+1` arrival badge (`mc-img-plus-one`) above the message scene-image icon whenever a new image finishes generating (button click or `{IMG}` trigger), plus a persistent micro count badge (`mc-img-count-badge`: `1`, `2`, `3`…) showing attached images ready to open.
+  - Separated the scene-image action icon from Continue / Regenerate (`mc-chat-action-image:not(:last-child)` with `margin-right: 14px`) to prevent thumb misclicks on mobile.
+  - Redesigned `SceneImageModal` controls into modern circular smoked-plum acrylic icon buttons: **Delete (`Trash2`, with confirmation + cache eviction + live SSE `message_image` removal broadcast)** on the left, and **Regenerate (`RefreshCw`, auto-advancing to the newly generated image)** + **Save to Gallery (`Download` / `Check`)** on the right.
+- **Runtime `DATA_DIR/core-prompt.txt` Loading & Core Prompt Optimization (`server-rust/src/{context.rs,api.rs,core-prompt.example.txt}`)**:
+  - Replaced compile-time `include_str!("core-prompt.txt")` with the generic `core-prompt.example.txt` template plus runtime loading of `DATA_DIR/core-prompt.txt` (or `MC_CORE_PROMPT_FILE`), ensuring personal prompt overrides are never baked into public `.exe` or `.apk` release binaries and can be edited live without recompiling.
+  - Deduplicated 7 redundant rule repetitions inside `core-prompt.example.txt` (5× anti-recap, 2× factual-vs-spoken, 3× voice/natural dialogue, 2× metagaming, 2× UTF-16 size limit), trimming prompt overhead by **~41%** (`7.28 KB -> 4.3 KB`, saving ~750 tokens per turn) while preserving every behavioral and factual-continuity rule.
+- **Version Bump (`5.1.2`, `versionCode=133`)**:
+  - Bumped PC Manager, Windows installer, web client, and Android (`versionCode=133`, `versionName="5.1.2"`) metadata and shortcuts to `5.1.2`.
+
 ### ModularChat 5.1.1 (Pierogi Edition): Vault & Android Storage De-Bloating, One-Tap Old Pairing Cleanup & Automatic PC Backup Rotation — 2027-01-01
 
 - **Vault & Android Storage Bloat Fix (`server-rust/src/store/{sync.rs,maintenance.rs,mod.rs}`)**:

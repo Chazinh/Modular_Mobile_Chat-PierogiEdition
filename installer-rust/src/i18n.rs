@@ -98,99 +98,99 @@ pub fn all_dictionaries() -> BTreeMap<&'static str, BTreeMap<&'static str, &'sta
 
 fn dict_en() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("window.title", "ModularChat 5.1.1 — Setup"),
-        ("brand.title", "ModularChat 5.1.1"),
+        ("window.title", "ModularChat 5.1.2 — Setup"),
+        ("brand.title", "ModularChat 5.1.2"),
         ("brand.subtitle", "Native Rust Windows Installer"),
         ("step.1", "1. Locations"),
         ("step.2", "2. Installing"),
         ("step.3", "3. Ready"),
-        ("welcome.heading", "Install ModularChat 5.1.1"),
+        ("welcome.heading", "Install ModularChat 5.1.2"),
         ("welcome.desc", "Installs the native Rust PC Server Manager, encrypted Rust server, and web UI bundle. Temporary staging files are extracted in %TEMP% and deleted automatically."),
         ("field.installDir", "Installation Directory"),
         ("field.dataDir", "Data Directory (Encrypted Vault & Settings)"),
         ("field.browse", "Browse..."),
-        ("opt.startMenu", "Create Start Menu shortcut (ModularChat 5.1.1)"),
+        ("opt.startMenu", "Create Start Menu shortcut (ModularChat 5.1.2)"),
         ("opt.desktop", "Create Desktop shortcut"),
         ("safety.notice", "Personal Data Protection: Existing encrypted vaults, keys, providers.json, remote-llm.json, .env, and backups are NEVER overwritten or deleted during install or uninstall."),
-        ("btn.install", "Install ModularChat 5.1.1"),
+        ("btn.install", "Install ModularChat 5.1.2"),
         ("btn.cancel", "Cancel"),
         ("btn.finish", "Finish"),
-        ("progress.heading", "Installing ModularChat 5.1.1..."),
+        ("progress.heading", "Installing ModularChat 5.1.2..."),
         ("progress.staging", "Extracting payload into temporary staging folder (%TEMP%)..."),
         ("progress.copying", "Copying ModularChat binaries and web UI files..."),
         ("progress.shortcuts", "Registering shortcuts and safe uninstaller..."),
         ("progress.cleanup", "Cleaning temporary staging files..."),
         ("done.heading", "Installation Complete"),
-        ("done.desc", "ModularChat 5.1.1 has been installed cleanly. Temporary staging files were removed and your personal data directory is safe."),
+        ("done.desc", "ModularChat 5.1.2 has been installed cleanly. Temporary staging files were removed and your personal data directory is safe."),
         ("done.installPath", "Installed to"),
         ("done.dataPath", "Data directory"),
-        ("done.launch", "Launch ModularChat 5.1.1 Server Manager now"),
+        ("done.launch", "Launch ModularChat 5.1.2 Server Manager now"),
         ("err.prefix", "Installation failed"),
     ])
 }
 
 fn dict_pt_br() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("window.title", "ModularChat 5.1.1 — Instalador"),
-        ("brand.title", "ModularChat 5.1.1"),
+        ("window.title", "ModularChat 5.1.2 — Instalador"),
+        ("brand.title", "ModularChat 5.1.2"),
         ("brand.subtitle", "Instalador Nativo em Rust para Windows"),
         ("step.1", "1. Pastas"),
         ("step.2", "2. Instalando"),
         ("step.3", "3. Concluído"),
-        ("welcome.heading", "Instalar ModularChat 5.1.1"),
+        ("welcome.heading", "Instalar ModularChat 5.1.2"),
         ("welcome.desc", "Instala o Gerenciador de Servidor nativo em Rust, o servidor criptografado e a interface web. Arquivos temporários são extraídos em %TEMP% e removidos automaticamente."),
         ("field.installDir", "Pasta de Instalação"),
         ("field.dataDir", "Pasta de Dados (Cofre Criptografado e Configurações)"),
         ("field.browse", "Procurar..."),
-        ("opt.startMenu", "Criar atalho no Menu Iniciar (ModularChat 5.1.1)"),
+        ("opt.startMenu", "Criar atalho no Menu Iniciar (ModularChat 5.1.2)"),
         ("opt.desktop", "Criar atalho na Área de Trabalho"),
         ("safety.notice", "Proteção de Dados Pessoais: cofres criptografados, chaves, providers.json, remote-llm.json, .env e backups existentes NUNCA são sobrescritos ou apagados na instalação ou desinstalação."),
-        ("btn.install", "Instalar ModularChat 5.1.1"),
+        ("btn.install", "Instalar ModularChat 5.1.2"),
         ("btn.cancel", "Cancelar"),
         ("btn.finish", "Concluir"),
-        ("progress.heading", "Instalando ModularChat 5.1.1..."),
+        ("progress.heading", "Instalando ModularChat 5.1.2..."),
         ("progress.staging", "Extraindo pacote na pasta temporária (%TEMP%)..."),
         ("progress.copying", "Copiando binários do ModularChat e interface web..."),
         ("progress.shortcuts", "Registrando atalhos e desinstalador seguro..."),
         ("progress.cleanup", "Limpando arquivos temporários..."),
         ("done.heading", "Instalação Concluída"),
-        ("done.desc", "O ModularChat 5.1.1 foi instalado com sucesso. A pasta temporária foi limpa e seus dados pessoais estão protegidos."),
+        ("done.desc", "O ModularChat 5.1.2 foi instalado com sucesso. A pasta temporária foi limpa e seus dados pessoais estão protegidos."),
         ("done.installPath", "Instalado em"),
         ("done.dataPath", "Pasta de dados"),
-        ("done.launch", "Abrir o Gerenciador do ModularChat 5.1.1 agora"),
+        ("done.launch", "Abrir o Gerenciador do ModularChat 5.1.2 agora"),
         ("err.prefix", "Falha na instalação"),
     ])
 }
 
 fn dict_zh_tw() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
-        ("window.title", "ModularChat 5.1.1 — 安裝程式"),
-        ("brand.title", "ModularChat 5.1.1"),
+        ("window.title", "ModularChat 5.1.2 — 安裝程式"),
+        ("brand.title", "ModularChat 5.1.2"),
         ("brand.subtitle", "原生 Rust Windows 安裝程式"),
         ("step.1", "1. 安裝位置"),
         ("step.2", "2. 安裝中"),
         ("step.3", "3. 完成"),
-        ("welcome.heading", "安裝 ModularChat 5.1.1"),
+        ("welcome.heading", "安裝 ModularChat 5.1.2"),
         ("welcome.desc", "安裝原生 Rust 伺服器管理器、加密伺服器與網頁介面套件。暫存檔案僅解壓縮於 %TEMP% 並於完成後自動清除。"),
         ("field.installDir", "安裝目錄"),
         ("field.dataDir", "資料目錄（加密保險庫與設定）"),
         ("field.browse", "瀏覽..."),
-        ("opt.startMenu", "建立開始功能表捷徑（ModularChat 5.1.1）"),
+        ("opt.startMenu", "建立開始功能表捷徑（ModularChat 5.1.2）"),
         ("opt.desktop", "建立桌面捷徑"),
         ("safety.notice", "個人資料保護：既有的加密保險庫、金鑰、providers.json、remote-llm.json、.env 與備份在安裝或解除安裝時絕不會被覆寫或刪除。"),
-        ("btn.install", "安裝 ModularChat 5.1.1"),
+        ("btn.install", "安裝 ModularChat 5.1.2"),
         ("btn.cancel", "取消"),
         ("btn.finish", "完成"),
-        ("progress.heading", "正在安裝 ModularChat 5.1.1..."),
+        ("progress.heading", "正在安裝 ModularChat 5.1.2..."),
         ("progress.staging", "正在解壓縮安裝套件至暫存目錄 (%TEMP%)..."),
         ("progress.copying", "正在複製 ModularChat 執行檔與網頁介面..."),
         ("progress.shortcuts", "正在建立捷徑與安全解除安裝程式..."),
         ("progress.cleanup", "正在清除暫存檔案..."),
         ("done.heading", "安裝完成"),
-        ("done.desc", "ModularChat 5.1.1 已順利安裝。所有暫存檔案已清除，您的個人資料目錄完整保留。"),
+        ("done.desc", "ModularChat 5.1.2 已順利安裝。所有暫存檔案已清除，您的個人資料目錄完整保留。"),
         ("done.installPath", "安裝位置"),
         ("done.dataPath", "資料目錄"),
-        ("done.launch", "立即啟動 ModularChat 5.1.1 伺服器管理器"),
+        ("done.launch", "立即啟動 ModularChat 5.1.2 伺服器管理器"),
         ("err.prefix", "安裝失敗"),
     ])
 }
@@ -230,8 +230,8 @@ mod tests {
             for (k, v) in dict {
                 assert!(!v.trim().is_empty(), "empty key `{k}`");
             }
-            assert!(dict["window.title"].contains("5.1.1"));
-            assert!(dict["brand.title"].contains("5.1.1"));
+            assert!(dict["window.title"].contains("5.1.2"));
+            assert!(dict["brand.title"].contains("5.1.2"));
         }
     }
 }

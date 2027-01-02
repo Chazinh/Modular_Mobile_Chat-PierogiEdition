@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Download, ImagePlus, Loader2, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Download, Loader2, RefreshCw, Trash2, X } from 'lucide-react';
 import { api, isNative } from '../api.js';
 import { tr, useLanguage } from '../i18n.js';
 import { useLayer } from '../nav.js';
+import { useConfirm } from './ConfirmProvider.jsx';
 import '../drawer.css';
 
 // Small in-memory ObjectURL cache so reopening an indexed scene image is instant.
@@ -18,6 +19,12 @@ function cacheImageEntry(key, entry) {
     IMAGE_URL_CACHE.delete(oldestKey);
   }
   IMAGE_URL_CACHE.set(key, entry);
+}
+
+function evictCachedImage(key) {
+  const existing = IMAGE_URL_CACHE.get(key);
+  if (existing?.url) URL.revokeObjectURL(existing.url);
+  IMAGE_URL_CACHE.delete(key);
 }
 
 function blobToBase64(blob) {
@@ -56,8 +63,9 @@ export async function saveBlobToGallery(blob, mime = 'image/jpeg', filename = 'M
   return { gallery: false, filename: finalName };
 }
 
-export default function SceneImageModal({ chatId, chatName, images = [], generating = false, onGenerate, onClose, onNotice }) {
+export default function SceneImageModal({ chatId, chatName, images = [], generating = false, onGenerate, onDelete, onClose, onNotice }) {
   useLanguage();
+  const confirm = useConfirm();
   const open = Array.isArray(images) && images.length > 0;
   useLayer(open, onClose);
 
@@ -65,12 +73,26 @@ export default function SceneImageModal({ chatId, chatName, images = [], generat
   const [entry, setEntry] = useState(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [savedOk, setSavedOk] = useState(false);
   const [error, setError] = useState('');
+  const prevLenRef = useRef(images.length);
+  const savedTimerRef = useRef(0);
 
   useEffect(() => {
-    if (!open) return;
-    setIndex((prev) => Math.min(Math.max(0, prev), images.length - 1));
+    if (!open) {
+      prevLenRef.current = images.length;
+      return;
+    }
+    if (images.length > prevLenRef.current) {
+      setIndex(images.length - 1);
+    } else {
+      setIndex((prev) => Math.min(Math.max(0, prev), images.length - 1));
+    }
+    prevLenRef.current = images.length;
   }, [open, images.length]);
+
+  useEffect(() => () => clearTimeout(savedTimerRef.current), []);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -127,11 +149,30 @@ export default function SceneImageModal({ chatId, chatName, images = [], generat
       const safeTitle = String(chatName || 'cena').replace(/[^\w-]+/g, '_').slice(0, 32) || 'cena';
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const res = await saveBlobToGallery(entry.blob, entry.mime, `ModularChat_${safeTitle}_${stamp}.jpg`);
+      setSavedOk(true);
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => setSavedOk(false), 1600);
       onNotice?.(res.gallery ? tr('Imagem salva na galeria.') : tr('Imagem salva.'));
     } catch (err) {
       setError(err?.message || tr('Não foi possível salvar na galeria.'));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDeleteImage() {
+    if (!onDelete || !current?.id || deleting) return;
+    if (!await confirm(tr('Excluir esta imagem?'))) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await onDelete(current.id);
+      evictCachedImage(`${chatId}:${current.id}`);
+      onNotice?.(tr('Imagem excluída.'));
+    } catch (err) {
+      setError(err?.message || tr('Não foi possível excluir a imagem.'));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -206,28 +247,55 @@ export default function SceneImageModal({ chatId, chatName, images = [], generat
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          {onGenerate ? (
+        <div className="flex items-center justify-between gap-2.5 pt-0.5">
+          {onDelete ? (
             <button
               type="button"
-              disabled={generating}
-              onClick={onGenerate}
-              className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-[13.5px] font-medium text-white hover:bg-white/15 disabled:opacity-45"
+              disabled={deleting || generating}
+              onClick={handleDeleteImage}
+              aria-label={deleting ? tr('Excluindo…') : tr('Excluir imagem')}
+              title={deleting ? tr('Excluindo…') : tr('Excluir imagem')}
+              className="mc-glass-pill inline-flex h-11 w-11 items-center justify-center rounded-full text-red-300 shadow-lg hover:bg-red-500/15 hover:text-red-200 active:scale-90 disabled:opacity-45"
             >
-              {generating ? <Loader2 size={15} className="animate-spin" /> : <ImagePlus size={15} />}
-              <span>{generating ? tr('Gerando imagem…') : tr('Nova imagem')}</span>
+              {deleting ? (
+                <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Trash2 size={18} aria-hidden="true" />
+              )}
             </button>
           ) : <span />}
 
-          <button
-            type="button"
-            disabled={!entry?.blob || saving}
-            onClick={handleSaveToGallery}
-            className="mc-bubble mc-glass-accent inline-flex items-center gap-2 rounded-full px-4 py-2 text-[13.5px] font-semibold text-white disabled:opacity-45"
-          >
-            <Download size={15} />
-            <span>{saving ? tr('Salvando…') : tr('Salvar na galeria')}</span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            {onGenerate && (
+              <button
+                type="button"
+                disabled={generating || deleting}
+                onClick={onGenerate}
+                aria-label={generating ? tr('Gerando imagem…') : tr('Nova imagem')}
+                title={generating ? tr('Gerando imagem…') : tr('Nova imagem')}
+                className="mc-glass-pill inline-flex h-11 w-11 items-center justify-center rounded-full text-white shadow-lg hover:bg-white/10 active:scale-90 disabled:opacity-45"
+              >
+                <RefreshCw size={18} className={generating ? 'animate-spin text-accentPurpleLight' : ''} aria-hidden="true" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={!entry?.blob || saving || deleting}
+              onClick={handleSaveToGallery}
+              aria-label={saving ? tr('Salvando…') : tr('Salvar na galeria')}
+              title={saving ? tr('Salvando…') : tr('Salvar na galeria')}
+              className="mc-bubble mc-glass-accent inline-flex h-11 w-11 items-center justify-center rounded-full text-white shadow-lg active:scale-90 disabled:opacity-45"
+            >
+              {saving ? (
+                <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+              ) : savedOk ? (
+                <Check size={18} aria-hidden="true" />
+              ) : (
+                <Download size={18} aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </div>
       </div>
     </div>

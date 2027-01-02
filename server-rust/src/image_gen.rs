@@ -407,9 +407,13 @@ impl ImageGenService {
         Ok((bytes, meta.mime))
     }
 
-    pub fn delete_image(&self, conv_id: &str, image_id: &str) -> Result<bool> {
+    pub fn delete_image(
+        &self,
+        conv_id: &str,
+        image_id: &str,
+    ) -> Result<Option<(String, Vec<SceneImageMeta>)>> {
         let id = checked_image_id(image_id)?;
-        let removed_file = {
+        let (removed_file, message_id, remaining) = {
             let _guard = self.index_lock.lock().unwrap_or_else(|e| e.into_inner());
             let mut idx = self.read_index_unlocked();
             let pos = idx
@@ -417,17 +421,22 @@ impl ImageGenService {
                 .iter()
                 .position(|i| i.id == id && i.conv_id == conv_id);
             let Some(pos) = pos else {
-                return Ok(false);
+                return Ok(None);
             };
             let meta = idx.images.remove(pos);
             self.write_index_unlocked(&idx)?;
-            meta.filename
+            let remaining: Vec<SceneImageMeta> = idx
+                .images
+                .into_iter()
+                .filter(|i| i.conv_id == conv_id && i.message_id == meta.message_id)
+                .collect();
+            (meta.filename, meta.message_id, remaining)
         };
         let path = self.images_dir().join(removed_file);
         if path.is_file() {
             let _ = std::fs::remove_file(path);
         }
-        Ok(true)
+        Ok(Some((message_id, remaining)))
     }
 
     /// Generates, normalizes to exact 1366x768, persists into `DATA_DIR/scene-images/`,
@@ -903,20 +912,39 @@ mod tests {
             created_at: crate::now(),
             filename: "img-1.jpg".into(),
         };
+        let meta2 = SceneImageMeta {
+            id: "img-2".into(),
+            conv_id: "conv-a".into(),
+            message_id: "msg-1".into(),
+            width: SCENE_IMAGE_WIDTH,
+            height: SCENE_IMAGE_HEIGHT,
+            mime: "image/jpeg".into(),
+            provider: "antigravity-cli".into(),
+            created_at: crate::now(),
+            filename: "img-2.jpg".into(),
+        };
         atomic_write(&svc.images_dir().join("img-1.jpg"), b"jpeg-bytes").unwrap();
+        atomic_write(&svc.images_dir().join("img-2.jpg"), b"jpeg-bytes-2").unwrap();
         {
             let _g = svc.index_lock.lock().unwrap();
             svc.write_index_unlocked(&SceneImageIndex {
-                images: vec![meta.clone()],
+                images: vec![meta.clone(), meta2.clone()],
             })
             .unwrap();
         }
         let listed = svc.images_for_conv("conv-a");
-        assert_eq!(listed.get("msg-1").unwrap().len(), 1);
+        assert_eq!(listed.get("msg-1").unwrap().len(), 2);
         let (bytes, mime) = svc.read_image("conv-a", "img-1").unwrap();
         assert_eq!(bytes, b"jpeg-bytes");
         assert_eq!(mime, "image/jpeg");
-        assert!(svc.delete_image("conv-a", "img-1").unwrap());
+        let deleted = svc.delete_image("conv-a", "img-1").unwrap().unwrap();
+        assert_eq!(deleted.0, "msg-1");
+        assert_eq!(deleted.1.len(), 1);
+        assert_eq!(deleted.1[0].id, "img-2");
         assert!(svc.read_image("conv-a", "img-1").is_err());
+        assert!(svc.read_image("conv-a", "img-2").is_ok());
+        let deleted2 = svc.delete_image("conv-a", "img-2").unwrap().unwrap();
+        assert!(deleted2.1.is_empty());
+        assert!(svc.delete_image("conv-a", "img-2").unwrap().is_none());
     }
 }
