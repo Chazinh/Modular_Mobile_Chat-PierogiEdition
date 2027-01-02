@@ -5,21 +5,26 @@ implemented features.
 
 ## Unreleased
 
-- **Fix Confirmation Sheet Layering Over Modals & Assistant Footer Alignment (`client/src/{components/ConfirmProvider.jsx,components/Sheet.jsx,components/ChatView.jsx,drawer.css,index.css}`)**:
+## Released
+
+### ModularChat 5.1.3 (Pierogi Edition): Notepad Caret Fix, Single-Instance PC Manager, Live Core Prompt Editor, Multi-Resolution Pierogi ICOs & Natural `*asterisk*` Reactions — 2027-01-02
+
+- **Full-Screen Notepad Caret & Scroll Stability (`client/src/components/FullscreenNotepadModal.jsx`)**:
+  - Fixed a bug in **Personalization** and **Persona** full-screen notepad where typing on an upper line snapped the caret and scrolled to the bottom of the text on every keystroke, caused by an inline `onDone` callback inside `useEffect(..., [open, onDone])` re-running `setSelectionRange(len, len)` after each controlled `value` update. Stored `onDone` in a ref (`onDoneRef`) and gated initial focus strictly on `[open]` without resetting selection.
+- **Fix Confirmation Sheet Layering Over Modals, Assistant Footer Alignment & Mobile Keyboard Capsule (`client/src/{components/ConfirmProvider.jsx,components/Sheet.jsx,components/ChatView.jsx,drawer.css,index.css,glass.css}`)**:
   - Raised `ConfirmProvider` bottom sheets via `overlayClassName="mc-confirm-overlay"` (`z-index: 110`) so delete/action confirmation dialogs always render interactively above `z-[90]`/`z-[95]` portal modals such as `SceneImageModal`, and elevated `ChatView` toast notices to `z-[105]`.
   - Vertically centered assistant footer actions (`padding-top: 7px` / `padding-bottom: 7px`) and added a subtle vertical hairline divider (`.mc-chat-action-divider`) centered between the scene-image button and Continue / Regenerate actions.
   - Fixed the mobile collapsed keyboard capsule (`.mc-composer-capsule`) floating `44–168 px` above the bottom edge over the last message footer because `.mc-glass-pill:not(.fixed):not(.absolute):not(.sticky)` overrode `position: absolute` with `position: relative`; added `absolute`, centered with `left: 0; right: 0; margin-inline: auto;` (also avoiding horizontal tap-jump on `:active`), and hid the collapsed character counter.
-- **PC Server Manager: Core Prompt Editor & Cleaner Server Settings (`launcher-rust/src/{api.rs,i18n.rs,ui/index.html}`)**:
+- **PC Server Manager: Core Prompt Editor, Single-Instance Restore & Multi-Resolution Pierogi Icons (`launcher-rust/src/{main.rs,api.rs,i18n.rs,ui/index.html}`, `server-rust/src/api.rs`, `client/src/{app-icon.js,App.jsx}`, `assets/pierogi-{dark,light,}.ico`)**:
   - Added a live **Core Prompt (`DATA_DIR/core-prompt.txt`)** editor card inside **Server Settings** with status badge (`Built-in default` vs. `Custom`), Explorer path link, character counter, **Save Core Prompt** (atomic write applied immediately on the next reply without restarting the server), and **Restore Default** (`POST /api/core-prompt/{save,reset}`).
   - Removed the redundant **Appearance & App Icon** card from **Server Settings** and moved the **Pierogi Dark / Light** desktop icon toggle to the top-right header right beside the theme toggle (`#btn-icon-toggle`), keeping Server Settings strictly focused on server configuration across EN / PT-BR / ZH-TW.
-- **Character Reactions & Movements Strictly in `*asterisks*` with Natural Voice Variety (`server-rust/src/{context.rs,style-examples.json,core-prompt.example.txt}`)**:
-  - Replaced the legacy `"Indicação de tom é opcional, entre parênteses, no fim da fala."` instruction and `(Tom divertido)` style example with explicit rules requiring all reactions, expressions, vocal nuances, and movements in `*asterisks*` — never in `()`, `[]`, or `{}` — and explicitly discouraging repetitive `"tom ..."` tags (`"tom divertido"`, `"tom bravo"`, `"em tom sério"`) in favor of natural varied phrasing (`*voz embargada*`, `*voz animada*`, `*solta um riso curto*`).
-- **PC Server Manager: Single-Instance Window Restore, Crisp Multi-Resolution Pierogi ICOs & Taskbar/Web Icon Sync (`launcher-rust/src/{main.rs,api.rs}`, `server-rust/src/api.rs`, `client/src/{app-icon.js,App.jsx}`, `assets/pierogi-{dark,light,}.ico`)**:
   - Enforced single-instance execution in `ModularChat.exe` via a local named mutex and process-verified window lookup: relaunching from the Desktop or Start Menu shortcut restores and focuses the already-open manager window instead of spawning a duplicate instance.
   - Replaced the cropped single-frame `192×192` Light Pierogi shortcut ICO with proper 7-resolution (`16..256 px`) Windows ICOs generated from the padded `512×512` Dark and Light masters, and applied both `set_window_icon` and `set_taskbar_icon` from the padded `512×512` PNGs.
   - Extended Dark/Light icon switching to refresh pinned Windows Taskbar shortcuts (`User Pinned\TaskBar`) alongside Desktop/Start Menu shortcuts (with per-shortcut `SHCNE_UPDATEITEM` + `SHCNE_ASSOCCHANGED` notifications), persist `DATA_DIR/app-icon.txt`, serve dynamic `GET /favicon.ico` + `"appIcon"` in `GET /api/health`, and live-sync the desktop Web browser favicon and empty-state icon (`client/src/app-icon.js`).
-
-## Released
+- **Character Reactions & Movements Strictly in `*asterisks*` with Natural Voice Variety (`server-rust/src/{context.rs,style-examples.json,core-prompt.example.txt}`)**:
+  - Replaced the legacy `"Indicação de tom é opcional, entre parênteses, no fim da fala."` instruction and `(Tom divertido)` style example with explicit rules requiring all reactions, expressions, vocal nuances, and movements in `*asterisks*` — never in `()`, `[]`, or `{}` — and explicitly discouraging repetitive `"tom ..."` tags (`"tom divertido"`, `"tom bravo"`, `"em tom sério"`) in favor of natural varied phrasing (`*voz embargada*`, `*voz animada*`, `*solta um riso curto*`).
+- **Version Bump (`5.1.3`, `versionCode=134`)**:
+  - Bumped PC Manager, Windows installer, web client, and Android (`versionCode=134`, `versionName="5.1.3"`) metadata, shortcuts, and installers to `5.1.3`.
 
 ### ModularChat 5.1.2 (Pierogi Edition): 120 Hz GPU Chat-Open Animation, Scene Image `+1` Feedback Badge, Anti-Misclick Spacing & Modern Icon Viewer with Delete — 2027-01-01
 

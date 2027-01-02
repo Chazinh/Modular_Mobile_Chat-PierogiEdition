@@ -9,23 +9,21 @@ export default function FullscreenNotepadModal({ open, title, value, onChange, p
   useLanguage();
   useLayer(!!open, onDone);
   const textRef = useRef(null);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
 
   useEffect(() => {
     if (!open) return undefined;
     const t = textRef.current;
     if (t) {
       t.focus({ preventScroll: true });
-      try {
-        const len = t.value.length;
-        t.setSelectionRange(len, len);
-      } catch { /* ignore */ }
     }
     const onKey = (e) => {
-      if (e.key === 'Escape') onDone?.();
+      if (e.key === 'Escape') onDoneRef.current?.();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onDone]);
+  }, [open]);
 
   if (!open) return null;
 

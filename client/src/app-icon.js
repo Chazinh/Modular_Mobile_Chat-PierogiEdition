@@ -53,7 +53,7 @@ export function useAppIcon() {
   return known(id);
 }
 
-export const ICON_VERSION = '5.1.2';
+export const ICON_VERSION = '5.1.3';
 
 export function faviconHref(icon) {
   const base = icon?.tile || icon?.preview || '/icons/pierogi-dark-tile-192.png';

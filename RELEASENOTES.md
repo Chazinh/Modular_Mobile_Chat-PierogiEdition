@@ -1,33 +1,32 @@
-# ModularChat 5.1.2 — Pierogi Edition
+# ModularChat 5.1.3 — Pierogi Edition
 
-ModularChat 5.1.2 (Pierogi Edition) eliminates mobile chat-open frame drops with a pure 120 Hz GPU-compositor transition, upgrades scene-image feedback and controls with a `+1` completion pulse, micro attachment counter, anti-misclick spacing, and modern icon-only viewer actions including image deletion, and moves custom `core-prompt.txt` overrides strictly to runtime (`DATA_DIR/core-prompt.txt`) while optimizing the default core prompt by ~41%.
+ModularChat 5.1.3 (Pierogi Edition) fixes the full-screen notepad cursor-jump bug in Personalization & Persona, enforces single-instance window restore in the PC Server Manager with crisp 7-resolution Dark/Light Pierogi icons synchronized across Desktop, Start Menu, Taskbar, and Web UI, adds a live Core Prompt editor to PC Server Settings, fixes mobile modal/keyboard layering, and refines narrative rules for natural `*asterisk*` character reactions without repetitive `"tom ..."` tags.
 
 #### Fixes & Improvements
 
-- **120 Hz GPU-Composited Chat-Open Transition (`client/src/{press-feedback.js,App.jsx,components/ChatView.jsx}`)**
-  - Replaced main-thread `borderRadius` and `boxShadow` per-frame repaints in `expandChatBox()` / `computeExpandFrames()` with pure GPU-compositor `transform` + `opacity` keyframes (`CHAT_OPEN_SPRING = { k: 460, c: 40 }`, ~`280 ms`) plus a single-raster GPU rim overlay (`computeRimFrames()`).
-  - Kept `ChatList` visibly painted underneath `.mc-chat` (`z-[35]`) during `chatTransitioning` instead of tearing down its layout tree on frame 0, hiding it cleanly once the animation settles.
-  - Kept `cachedChat()` and `getChat()` running concurrently during the expansion while gating heavy React commits (`setChat`, `loadCast`, `watchProviderCatalog`) via `whenTransitionIdle()`, starting with a compact `16`-message initial slice (widening to `40` after idle) and preventing the empty-chat prompt from flashing before messages load.
-
-- **Scene Image Feedback, Anti-Misclick Spacing & Modern Viewer with Delete (`server-rust/src/{image_gen.rs,api.rs}`, `client/src/{components/ChatView.jsx,components/SceneImageModal.jsx,index.css,locales/en.json}`)**
-  - Added a GPU-animated `+1` pulse (`mc-img-plus-one`) above the message scene-image icon whenever a new image finishes generating (button click or `{IMG}` trigger), plus a persistent micro count badge (`mc-img-count-badge`: `1`, `2`, `3`…) showing attached images ready to open.
-  - Added `14 px` separation (`mc-chat-action-image:not(:last-child)`) between the scene-image icon and Continue / Regenerate to prevent accidental thumb misclicks.
-  - Redesigned `SceneImageModal` actions into circular smoked-plum acrylic icon buttons: **Delete (`Trash2`, with confirmation, ObjectURL cache eviction, and live SSE `message_image` removal sync)** on the left, and **Regenerate (`RefreshCw`, auto-advancing to the newly generated image)** + **Save to Gallery (`Download` / `Check`)** on the right.
-
-- **Runtime `DATA_DIR/core-prompt.txt` Loading & Core Prompt Optimization (`server-rust/src/{context.rs,api.rs,core-prompt.example.txt}`)**
-  - Replaced compile-time `include_str!("core-prompt.txt")` with the generic `core-prompt.example.txt` template plus live runtime loading of `DATA_DIR/core-prompt.txt` (or `MC_CORE_PROMPT_FILE`), ensuring personal prompt overrides are never embedded into public `.exe` or `.apk` release binaries.
-  - Deduplicated 7 redundant rule repetitions inside `core-prompt.example.txt`, cutting system-prompt overhead by **~41%** (`7.28 KB -> 4.30 KB`, saving ~750 tokens per turn) while preserving every narrative, continuity, and factual-vs-spoken discipline rule.
+- **Full-Screen Notepad Caret & Scroll Stability (`client/src/components/FullscreenNotepadModal.jsx`)**
+  - Fixed editing on upper lines in **Personalization** and **Persona** snapping the caret and scrolling to the bottom on every keystroke (caused by an inline `onDone` callback inside `useEffect(..., [open, onDone])` re-running `setSelectionRange(len, len)` on every controlled update).
+- **PC Server Manager: Single-Instance Restore, Live Core Prompt Editor & Crisp Multi-Resolution Pierogi Icons (`launcher-rust/src/{main.rs,api.rs,i18n.rs,ui/index.html}`, `server-rust/src/api.rs`, `client/src/{app-icon.js,App.jsx}`, `assets/pierogi-{dark,light,}.ico`)**
+  - Enforced single-instance execution in `ModularChat.exe` via local named mutex and process-verified window lookup: relaunching from Desktop/Start Menu restores and focuses the already-open window instead of opening duplicates.
+  - Replaced the cropped `192×192` Light shortcut icon with proper 7-resolution (`16..256 px`) Windows ICOs built from the padded `512×512` Dark/Light masters, and applied both `set_window_icon` and `set_taskbar_icon`.
+  - Synchronized Dark/Light Pierogi icon switching across Desktop, Start Menu, pinned Taskbar shortcuts (`User Pinned\TaskBar`), `DATA_DIR/app-icon.txt`, dynamic `GET /favicon.ico`, `GET /api/health` (`"appIcon"`), and live Desktop Web UI (`client/src/app-icon.js`).
+  - Added a live **Core Prompt (`DATA_DIR/core-prompt.txt`)** editor in **Server Settings** (atomic save + restore default, applied immediately on the next reply without restarting the server) and moved the Dark/Light Pierogi icon toggle to the top-right bar next to the theme switch.
+- **Natural `*asterisk*` Character Reactions & Voice Variety (`server-rust/src/{context.rs,style-examples.json,core-prompt.example.txt}`)**
+  - Replaced legacy parenthetical tone instructions (`(Tom divertido)`) with explicit rules requiring all reactions, expressions, vocal nuances, and movements in `*asterisks*` — never in `()`, `[]`, or `{}` — and discouraging repetitive `"tom ..."` phrasing in favor of varied natural descriptions (`*voz embargada*`, `*voz animada*`, `*solta um riso curto*`).
+- **Mobile UI Layering, Footer Polish & Keyboard Capsule Anchor (`client/src/{components/ConfirmProvider.jsx,components/Sheet.jsx,components/ChatView.jsx,drawer.css,index.css,glass.css}`)**
+  - Raised confirmation sheets (`mc-confirm-overlay`, `z-index: 110`) and ChatView toasts (`z-[105]`) above `z-[95]` modals such as `SceneImageModal`.
+  - Vertically centered assistant footer actions (`7px`/`7px` padding) with a subtle vertical divider between the scene-image action and Continue/Regenerate.
+  - Anchored the collapsed mobile keyboard capsule cleanly at `bottom: 0` without sideways jump on tap.
 
 #### Verification Summary
 
-- JavaScript unit & anti-regression suites (including `regression-chat-open-smoothness.test.js`, `press-feedback.test.js`, `regression-v502-client-ux.test.js`, `regression-v510-ui-crop-composer-images.test.js`, `regression-v511-storage-and-devices.test.js`, `mobile-sync.test.js`, `identity-hygiene.test.js`, `autohost-ui.test.js`, `i18n.test.js`): **100% passed**.
-- Rust test suites: `server-rust` **132/132 lib tests passed** + `adversarial_m4_probes` passed, `launcher-rust` **27/27 passed**, `installer-rust` **5/5 passed**.
-- Android JVM unit tests (`:app:testReleaseUnitTest`), ARM64 `libmodularchat_server.so` (NDK `28.2.13676358`), and APK v2 signature verification (`apksigner`): **100% passed**.
-- Local PC upgrade (`%LOCALAPPDATA%\ModularChat`): silent installer verified (`version: 5.1.2`), `--smoke-test` `exit=0`, Desktop shortcut `ModularChat 5.1.2.lnk` verified, personal vault untouched.
-- Android APK (`arm64-v8a`, `versionCode=133`, signed): installed via `adb install -r` on `RXCY503028R` (`SM_A566E`), cold launch verified, `0` crashes in `logcat`.
+- JavaScript regression & i18n suites (`regression-chat-open-smoothness`, `regression-v510-ui-crop-composer-images`, `regression-v502-client-ux`, `press-feedback`, `i18n`): **24/24 passed**.
+- Rust test suites: `server-rust` **131/131 lib tests passed**, `launcher-rust` **28/28 passed**, `installer-rust` **5/5 passed**.
+- Android signed ARM64 APK (`versionCode=134`, `versionName=5.1.3`, NDK `28.2.13676358`, 16 KiB ELF LOAD alignment): built, signature/ELF/DEX/web-asset parity verified, and installed in-place via `adb install -r` on `RXCY503028R` preserving existing data.
+- Local PC installation (`%LOCALAPPDATA%\ModularChat`): updated to `5.1.3`, `--smoke-test` verified (`ok: true`), shortcuts refreshed, personal vault untouched.
 
 #### Artifacts
 
-- Windows Installer: `ModularChat-5.1.2-Setup.exe` (`SHA256: 3C174A92D8C98B16CF4BC865CAC6F8B3EE68FA45877F5111E3731C436ED03D9F`, 11.66 MB)
-- Windows Standalone PC Server Manager: `ModularChat.exe` (`SHA256: 05E9EB007A2B557D74D92AB0F59AEA7521C75AE58E3332C3310B388203901B76`, 5.20 MB)
-- Android APK (`arm64-v8a`, `versionCode=133`, signed): `ModularChat-5.1.2-android.apk` (`SHA256: 3C1E0BF2C214B2254F988D9AF25B76ADD87A6063B34E4AE12E64A880E207E077`, 14.58 MB, `15286347` bytes)
+- Windows Installer: `ModularChat-5.1.3-Setup.exe` (`SHA256: 2A155D9A7183DF0467FD5A8B994D4724D737CD6A550B87638BEF264BD4E32999`, 12.43 MB)
+- Windows Standalone PC Server Manager: `ModularChat.exe` (`SHA256: FA43C3D12C97B1758DAC67C8C7CF82BE7F656BCA3A6BA9B5633D1FA98B3D171A`, 5.77 MB)
+- Android APK (`arm64-v8a`, `versionCode=134`, signed): `ModularChat-5.1.3-android.apk` (`SHA256: 7C104E1583DF7900DA69A7A24F7B05842F7FED72D81AD99D3FDB7EF24A299168`, 14.72 MB, `15438711` bytes)
