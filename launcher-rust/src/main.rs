@@ -58,7 +58,7 @@ fn parse_args() -> CliArgs {
 }
 
 fn decode_window_icon(variant: &str) -> Option<Icon> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(api::logo_png_for(variant)));
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(api::window_icon_png_for(variant)));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()?];
@@ -98,6 +98,150 @@ fn apply_titlebar_theme(window: &tao::window::Window, dark_mode: bool) {
 #[cfg(not(windows))]
 fn apply_titlebar_theme(_window: &tao::window::Window, _dark_mode: bool) {}
 
+#[cfg(windows)]
+struct SingleInstanceGuard(*mut core::ffi::c_void);
+
+#[cfg(windows)]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn apply_window_and_taskbar_icon(window: &tao::window::Window, variant: &str) {
+    use tao::platform::windows::WindowExtWindows;
+    if let Some(icon) = decode_window_icon(variant) {
+        window.set_window_icon(Some(icon));
+    }
+    if let Some(icon) = decode_window_icon(variant) {
+        window.set_taskbar_icon(Some(icon));
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_window_and_taskbar_icon(window: &tao::window::Window, variant: &str) {
+    if let Some(icon) = decode_window_icon(variant) {
+        window.set_window_icon(Some(icon));
+    }
+}
+
+#[cfg(windows)]
+fn is_modularchat_process(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) };
+    unsafe { CloseHandle(handle) };
+    if ok == 0 || len == 0 {
+        return false;
+    }
+    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    std::path::Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("ModularChat.exe"))
+}
+
+#[cfg(windows)]
+fn focus_existing_modularchat_window() {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOW,
+        SetForegroundWindow, ShowWindow,
+    };
+
+    struct SearchCtx {
+        self_pid: u32,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+        let ctx = unsafe { &mut *(lparam as *mut SearchCtx) };
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+        if pid == 0 || pid == ctx.self_pid {
+            return 1;
+        }
+        let visible = unsafe { IsWindowVisible(hwnd) != 0 || IsIconic(hwnd) != 0 };
+        if !visible {
+            return 1;
+        }
+        let mut buf = [0u16; 256];
+        let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if len <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&buf[..len as usize]);
+        if title.starts_with("ModularChat") && is_modularchat_process(pid) {
+            ctx.found = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    let mut ctx = SearchCtx {
+        self_pid: unsafe { GetCurrentProcessId() },
+        found: std::ptr::null_mut(),
+    };
+    unsafe {
+        EnumWindows(Some(enum_proc), (&mut ctx as *mut SearchCtx) as LPARAM);
+        if !ctx.found.is_null() {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            if IsIconic(ctx.found) != 0 {
+                ShowWindow(ctx.found, SW_RESTORE);
+            } else {
+                ShowWindow(ctx.found, SW_SHOW);
+            }
+            let _ = BringWindowToTop(ctx.found);
+            let _ = SetForegroundWindow(ctx.found);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn acquire_single_instance_or_focus() -> Option<SingleInstanceGuard> {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = "Local\\ModularChatServerManagerSingleInstance\0"
+        .encode_utf16()
+        .collect();
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if handle.is_null() {
+        return Some(SingleInstanceGuard(std::ptr::null_mut()));
+    }
+    let last_err = unsafe { GetLastError() };
+    if last_err == ERROR_ALREADY_EXISTS {
+        unsafe { CloseHandle(handle) };
+        focus_existing_modularchat_window();
+        return None;
+    }
+    Some(SingleInstanceGuard(handle))
+}
+
+#[cfg(not(windows))]
+struct SingleInstanceGuard;
+
+#[cfg(not(windows))]
+fn acquire_single_instance_or_focus() -> Option<SingleInstanceGuard> {
+    Some(SingleInstanceGuard)
+}
+
 fn generate_session_token() -> String {
     use rand::Rng;
     let mut bytes = [0u8; 32];
@@ -107,6 +251,14 @@ fn generate_session_token() -> String {
 
 fn main() {
     let cli = parse_args();
+    let _single_instance = if !cli.smoke_test && cli.data_dir.is_none() && cli.config_path.is_none() {
+        match acquire_single_instance_or_focus() {
+            Some(guard) => Some(guard),
+            None => return,
+        }
+    } else {
+        None
+    };
     let paths = config::discover_runtime_paths(cli.config_path.clone(), cli.data_dir.clone());
     let fallback_data = cli
         .data_dir
@@ -207,6 +359,7 @@ fn main() {
     }
 
     let window = builder.build(&event_loop).expect("create desktop window");
+    apply_window_and_taskbar_icon(&window, &cfg.app_icon);
     let is_light_initial = cfg.theme.eq_ignore_ascii_case("light");
     apply_titlebar_theme(&window, !is_light_initial);
 
@@ -248,9 +401,7 @@ fn main() {
                 apply_titlebar_theme(&window, !theme.eq_ignore_ascii_case("light"));
             }
             Event::UserEvent(LauncherEvent::SetIcon(icon)) => {
-                if let Some(decoded) = decode_window_icon(&icon) {
-                    window.set_window_icon(Some(decoded));
-                }
+                apply_window_and_taskbar_icon(&window, &icon);
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

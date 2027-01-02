@@ -12,13 +12,13 @@ use axum::{
     Router,
     body::Bytes,
     extract::{ConnectInfo, DefaultBodyLimit, OriginalUri, State},
-    http::{HeaderValue, Method, StatusCode},
+    http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
-    routing::{any, post},
+    routing::{any, get, post},
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -532,10 +532,44 @@ impl AppState {
         self.runner.kick();
     }
 }
+const FAVICON_DARK_ICO: &[u8] = include_bytes!("../../assets/pierogi-dark.ico");
+const FAVICON_LIGHT_ICO: &[u8] = include_bytes!("../../assets/pierogi-light.ico");
+
+fn read_pc_app_icon(data_dir: &std::path::Path) -> &'static str {
+    if let Ok(raw) = std::fs::read_to_string(data_dir.join("app-icon.txt"))
+        && raw.trim().eq_ignore_ascii_case("light")
+    {
+        return "light";
+    }
+    "dark"
+}
+
+async fn serve_favicon(State(state): State<AppState>) -> Response {
+    let icon = if state.config.is_android() {
+        "dark"
+    } else {
+        read_pc_app_icon(&state.config.data_dir)
+    };
+    let bytes = if icon == "light" {
+        FAVICON_LIGHT_ICO
+    } else {
+        FAVICON_DARK_ICO
+    };
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/x-icon")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
 pub fn router(state: AppState) -> Router {
     let static_service = ServeDir::new(&state.config.dist)
         .not_found_service(ServeFile::new(state.config.dist.join("index.html")));
     Router::new()
+        .route("/favicon.ico", get(serve_favicon))
         .route(
             "/api/import",
             post(dispatch).layer(DefaultBodyLimit::max(crate::store::IMPORT_LIMIT)),
@@ -1065,6 +1099,7 @@ async fn dispatch(
             let mut out = json!({"ok":true,"name":"modularchat","version":2,"release":"2.7.2","runtime":"rust","encrypted":state.store.encrypted});
             if !state.config.is_android() {
                 attach_pc_host_identity(&mut out);
+                out["appIcon"] = json!(read_pc_app_icon(&state.config.data_dir));
             }
             out
         }
@@ -2438,6 +2473,102 @@ mod tests {
         assert!(state.auth.verify(&tok_old1).await.unwrap().is_null());
         assert!(state.auth.verify(&tok_old2).await.unwrap().is_null());
         assert_eq!(state.auth.verify(&tok_cur).await.unwrap()["id"], id_cur);
+
+        state.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pc_health_and_favicon_follow_app_icon_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            data_dir: dir.path().into(),
+            dist: dir.path().join("absent"),
+            address: "127.0.0.1:0".parse().unwrap(),
+            require_pairing: true,
+            providers: None,
+            max_generations: 1,
+            production: false,
+            native_lib_dir: None,
+            review: false,
+        };
+        let state = AppState::new(config).await.unwrap();
+        state.runner.stop();
+
+        let peer = ConnectInfo("127.0.0.1:42000".parse::<SocketAddr>().unwrap());
+
+        // Default (no marker file yet) -> dark
+        let res = router(state.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/health")
+                    .extension(peer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        let body: Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["appIcon"], "dark");
+
+        let fav = router(state.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/favicon.ico")
+                    .extension(peer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fav.status(), 200);
+        assert_eq!(
+            fav.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/x-icon"
+        );
+        assert_eq!(
+            fav.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+        let fav_dark = fav.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(fav_dark.as_ref(), FAVICON_DARK_ICO);
+
+        // Switch marker to light -> health & /favicon.ico reflect immediately without restart
+        std::fs::write(dir.path().join("app-icon.txt"), "light\n").unwrap();
+
+        let res2 = router(state.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/health")
+                    .extension(peer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body2: Value =
+            serde_json::from_slice(&res2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body2["appIcon"], "light");
+
+        let fav2 = router(state.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/favicon.ico")
+                    .extension(peer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fav2.status(), 200);
+        let fav_light = fav2.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(fav_light.as_ref(), FAVICON_LIGHT_ICO);
+        assert_ne!(fav_dark.as_ref(), fav_light.as_ref());
 
         state.shutdown().await;
     }

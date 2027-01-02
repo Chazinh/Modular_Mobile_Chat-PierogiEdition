@@ -26,6 +26,10 @@ use std::sync::{Arc, RwLock};
 pub const LOGO_DARK_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-dark-tile-192.png");
 pub const LOGO_LIGHT_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-light-tile-192.png");
 pub const LOGO_PNG: &[u8] = LOGO_DARK_PNG;
+pub const WINDOW_ICON_DARK_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-dark-512.png");
+pub const WINDOW_ICON_LIGHT_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-light-512.png");
+pub const ICO_DARK: &[u8] = include_bytes!("../../assets/pierogi-dark.ico");
+pub const ICO_LIGHT: &[u8] = include_bytes!("../../assets/pierogi-light.ico");
 pub const DEFAULT_CORE_PROMPT: &str = include_str!("../../server-rust/src/core-prompt.example.txt");
 pub const UI_HTML: &str = include_str!("ui/index.html");
 
@@ -35,6 +39,27 @@ pub fn logo_png_for(variant: &str) -> &'static [u8] {
     } else {
         LOGO_DARK_PNG
     }
+}
+
+pub fn window_icon_png_for(variant: &str) -> &'static [u8] {
+    if variant.trim().eq_ignore_ascii_case("light") {
+        WINDOW_ICON_LIGHT_PNG
+    } else {
+        WINDOW_ICON_DARK_PNG
+    }
+}
+
+pub fn ico_for(variant: &str) -> &'static [u8] {
+    if variant.trim().eq_ignore_ascii_case("light") {
+        ICO_LIGHT
+    } else {
+        ICO_DARK
+    }
+}
+
+pub fn sync_app_icon_marker(data_dir: &std::path::Path, variant: &str) {
+    let norm = config::normalize_variant(variant);
+    let _ = config::atomic_write(&data_dir.join("app-icon.txt"), format!("{norm}\n").as_bytes());
 }
 
 /// Wraps a square PNG (192x192) into a standards-compliant Vista+ Windows `.ico` container.
@@ -78,6 +103,7 @@ impl AppState {
         logs: LogBuffer,
     ) -> Self {
         let server = ServerManager::new(logs.clone(), &cfg);
+        sync_app_icon_marker(&PathBuf::from(&cfg.data_dir), &cfg.app_icon);
         let http = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(8))
@@ -453,6 +479,7 @@ async fn api_appearance(
         cb(cfg.theme.clone());
     }
     if cfg.app_icon != prev_icon {
+        sync_app_icon_marker(&PathBuf::from(&cfg.data_dir), &cfg.app_icon);
         if let Some(ref cb) = state.on_icon_change {
             cb(cfg.app_icon.clone());
         }
@@ -1164,38 +1191,47 @@ fn update_windows_shortcut_icons(exe_dir: &std::path::Path, variant: &str, logs:
     } else {
         "pierogi-dark.ico"
     };
-    let ico_bytes = wrap_png_as_ico(logo_png_for(variant), 192, 192);
+    // Use proper 7-size multi-resolution Windows ICO (16..256px) built from 512x512 padded masters.
+    let ico_bytes = ico_for(variant);
     let ico_dir = config::default_localappdata_dir().join("assets");
     let ico_path = ico_dir.join(file_name);
-    let written_ico = if config::atomic_write(&ico_path, &ico_bytes).is_ok() {
+    let written_ico = if config::atomic_write(&ico_path, ico_bytes).is_ok() {
         ico_path
     } else {
         let fallback = exe_dir.join("assets").join(file_name);
-        if config::atomic_write(&fallback, &ico_bytes).is_ok() {
+        if config::atomic_write(&fallback, ico_bytes).is_ok() {
             fallback
         } else {
             return;
         }
     };
     let escaped = written_ico.to_string_lossy().replace('\'', "''");
-    // Update existing ModularChat desktop & Start Menu shortcuts cleanly (only ones pointing to ModularChat.exe).
+    // Update existing ModularChat shortcuts on Desktop, Start Menu, AND pinned Taskbar cleanly.
     let script = format!(
         "$ico = '{escaped}'; \
          $ws = New-Object -ComObject WScript.Shell; \
-         $dirs = @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\ModularChat')); \
+         $dirs = @( \
+           [Environment]::GetFolderPath('Desktop'), \
+           (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\ModularChat'), \
+           (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs'), \
+           (Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar') \
+         ); \
+         Add-Type -Namespace MC -Name Shell -MemberDefinition '[System.Runtime.InteropServices.DllImport(\"shell32.dll\", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern void SHChangeNotify(int wEventId, uint uFlags, string dwItem1, System.IntPtr dwItem2);' -ErrorAction SilentlyContinue; \
          foreach ($d in $dirs) {{ \
            if ($d -and (Test-Path -LiteralPath $d)) {{ \
-             Get-ChildItem -LiteralPath $d -Filter 'ModularChat*.lnk' -File -ErrorAction SilentlyContinue | ForEach-Object {{ \
-               $s = $ws.CreateShortcut($_.FullName); \
-               if ($s.TargetPath -like '*ModularChat.exe') {{ \
-                 $s.IconLocation = \"$ico,0\"; \
-                 $s.Save(); \
-               }} \
+             Get-ChildItem -LiteralPath $d -Filter '*.lnk' -File -ErrorAction SilentlyContinue | ForEach-Object {{ \
+               try {{ \
+                 $s = $ws.CreateShortcut($_.FullName); \
+                 if ($s.TargetPath -like '*ModularChat.exe') {{ \
+                   $s.IconLocation = \"$ico,0\"; \
+                   $s.Save(); \
+                   [MC.Shell]::SHChangeNotify(0x00002000, 0x0005, $_.FullName, [IntPtr]::Zero); \
+                 }} \
+               }} catch {{}} \
              }}; \
            }} \
          }}; \
-         Add-Type -Namespace MC -Name Shell -MemberDefinition '[System.Runtime.InteropServices.DllImport(\"shell32.dll\")] public static extern void SHChangeNotify(int wEventId, int uFlags, System.IntPtr dwItem1, System.IntPtr dwItem2);' -ErrorAction SilentlyContinue; \
-         [MC.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)"
+         [MC.Shell]::SHChangeNotify(0x08000000, 0, $null, [IntPtr]::Zero)"
     );
     let _ = std::process::Command::new("powershell.exe")
         .args([
@@ -1490,12 +1526,18 @@ mod tests {
             LOGO_DARK_PNG
         );
 
-        // ICO wrapper emits valid Vista+ PNG-in-ICO header.
-        let ico = wrap_png_as_ico(LOGO_LIGHT_PNG, 192, 192);
-        assert_eq!(&ico[0..6], &[0, 0, 1, 0, 1, 0]);
-        assert_eq!(ico[6], 192);
-        assert_eq!(ico[7], 192);
-        assert_eq!(&ico[22..], LOGO_LIGHT_PNG);
+        // Embedded multi-resolution ICOs (dark & light) have 7 frames (16..256px) and marker syncs to DATA_DIR/app-icon.txt.
+        for (name, bytes) in [("dark", ico_for("dark")), ("light", ico_for("light"))] {
+            assert_eq!(&bytes[0..4], &[0, 0, 1, 0], "invalid ICO header for {name}");
+            let count = u16::from_le_bytes([bytes[4], bytes[5]]);
+            assert_eq!(count, 7, "expected 7 multi-res frames in {name} ICO");
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("data").join("app-icon.txt"))
+                .unwrap()
+                .trim(),
+            "light"
+        );
     }
 
     #[tokio::test]

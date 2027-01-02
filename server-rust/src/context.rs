@@ -553,9 +553,9 @@ pub fn assemble(
         ),
         _ => (
             "- Narração, ações, movimentos, expressões e reações dos personagens em terceira pessoa, sempre entre *asteriscos*, em parágrafos curtos ou junto ao diálogo — NUNCA entre parênteses (), colchetes [] ou chaves {}.
-- Falas em texto claro, sempre com o nome do personagem: \"Nome: fala\". Não coloque tom, reação ou movimento entre parênteses nem chaves; escreva-os sempre entre *asteriscos*.
+- Falas em texto claro, sempre com o nome do personagem: \"Nome: fala\". Evite rótulos repetitivos com a palavra \"tom\" (como \"tom divertido\", \"tom bravo\", \"em tom sério\"); expresse nuances da voz e emoção de forma natural e variada entre *asteriscos* (ex.: *a voz embarga*, *voz animada*, *solta um riso curto*, *a voz sai baixa e tensa*).
 - Ações e falas podem se alternar livremente na mesma resposta. Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite.",
-            "formato *ação/reação* / Nome: fala (nunca () ou {})",
+            "formato *ação/reação* / Nome: fala (nunca () ou {}; varie nuances de voz sem repetir \"tom\")",
         ),
     };
     let bot_chars = gs["botChars"]
@@ -1879,6 +1879,7 @@ mod core_prompt_tests {
         let sys = ctx.messages[0]["content"].as_str().unwrap_or_default();
         assert!(sys.contains("sempre entre *asteriscos*"));
         assert!(sys.contains("NUNCA entre parênteses ()"));
+        assert!(sys.contains("Evite rótulos repetitivos com a palavra \"tom\""));
         assert!(!sys.contains("Indicação de tom é opcional, entre parênteses"));
         let last_user = ctx
             .messages
@@ -1887,6 +1888,6 @@ mod core_prompt_tests {
             .find(|m| m["role"] == "user")
             .and_then(|m| m["content"].as_str())
             .unwrap_or_default();
-        assert!(last_user.contains("formato *ação/reação* / Nome: fala (nunca () ou {})"));
+        assert!(last_user.contains("formato *ação/reação* / Nome: fala (nunca () ou {}; varie nuances de voz sem repetir \"tom\")"));
     }
 }

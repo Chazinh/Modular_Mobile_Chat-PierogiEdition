@@ -12,6 +12,7 @@ import ServerSetup from './components/ServerSetup.jsx';
 import { useResume, useNativeLifecycle } from './lifecycle.js';
 import { privacyNeedsPairing } from './private-storage.js';
 import { useEvent, useIsDesktop } from './ui.jsx';
+import { faviconHref, useAppIcon } from './app-icon.js';
 import { MessageSquarePlus } from 'lucide-react';
 import { transitionTo } from './press-feedback.js';
 import AutoHostStatus from './components/AutoHostStatus.jsx';
@@ -89,6 +90,7 @@ export default function App() {
   const retryHostController = useRef(null);
   const wasOnPcRef = useRef(config.kind === 'pc');
   const [fontSize, setFontSize] = useFontSize();
+  const activeAppIcon = useAppIcon();
   const isDesktop = useIsDesktop(960);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     try {
@@ -664,7 +666,7 @@ export default function App() {
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-                <img src="/icons/pierogi-dark-tile-192.png?v=5.1.2" alt="" className="mb-4 h-16 w-16 rounded-2xl opacity-90 shadow-xl" />
+                <img src={faviconHref(activeAppIcon)} alt="" className="mb-4 h-16 w-16 rounded-2xl opacity-90 shadow-xl" />
                 <h2 className="text-lg font-semibold text-white">{tr("ModularChat")}</h2>
                 <p className="mt-1 max-w-xs text-sm text-textMuted">
                   {tr("Selecione uma conversa na barra lateral ou inicie um novo chat.")}
