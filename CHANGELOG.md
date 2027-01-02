@@ -5,6 +5,9 @@ implemented features.
 
 ## Unreleased
 
+- **Keep `*asterisk*` Reactions Strictly in Narration & Protect Dialogue Volume (`server-rust/src/{context.rs,style-examples.json}`)**:
+  - Moved reaction/voice-nuance examples out of `Name: speech` lines into dedicated `*asterisk*` narration paragraphs, and explicitly instructed models that everything inside `*asterisks*` counts solely toward the narration percentage (`100 - dialogue%`), never toward spoken dialogue (`dialogue%`), preventing models from shrinking spoken lines by stuffing inline `*reactions*` inside dialogue blocks.
+
 ## Released
 
 ### ModularChat 5.1.3 (Pierogi Edition): Notepad Caret Fix, Single-Instance PC Manager, Live Core Prompt Editor, Multi-Resolution Pierogi ICOs & Natural `*asterisk*` Reactions — 2027-01-02

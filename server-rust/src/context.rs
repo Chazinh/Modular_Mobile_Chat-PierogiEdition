@@ -540,22 +540,30 @@ pub fn assemble(
         .unwrap();
     let style_detail = style["detail"].as_str().unwrap();
     // 0% and 100% do not allow the mixed format: rules and reminder follow the same restriction as the example and the check.
+    let narration = 100 - dialogue;
     let (format_rules, format_short) = match dialogue {
         0 => (
             "- Somente narração, ações e reações em terceira pessoa, entre *asteriscos*, em parágrafos curtos — nunca entre parênteses () nem chaves {}. Não escreva falas diretas nem blocos \"Nome: fala\".
-- Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite.",
-            "somente narração e reações entre *asteriscos* (nunca () ou {})",
+- Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite."
+                .to_string(),
+            "somente narração e reações entre *asteriscos* (nunca () ou {})".to_string(),
         ),
         100 => (
             "- Somente falas em texto claro, sempre com o nome do personagem: \"Nome: fala\". Não escreva narração, ações entre asteriscos nem rubricas entre parênteses () ou chaves {}.
-- Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite.",
-            "somente falas Nome: fala (sem () ou {})",
+- Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite."
+                .to_string(),
+            "somente falas Nome: fala (sem () ou {})".to_string(),
         ),
         _ => (
-            "- Narração, ações, movimentos, expressões e reações dos personagens em terceira pessoa, sempre entre *asteriscos*, em parágrafos curtos ou junto ao diálogo — NUNCA entre parênteses (), colchetes [] ou chaves {}.
-- Falas em texto claro, sempre com o nome do personagem: \"Nome: fala\". Evite rótulos repetitivos com a palavra \"tom\" (como \"tom divertido\", \"tom bravo\", \"em tom sério\"); expresse nuances da voz e emoção de forma natural e variada entre *asteriscos* (ex.: *a voz embarga*, *voz animada*, *solta um riso curto*, *a voz sai baixa e tensa*).
-- Ações e falas podem se alternar livremente na mesma resposta. Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite.",
-            "formato *ação/reação* / Nome: fala (nunca () ou {}; varie nuances de voz sem repetir \"tom\")",
+            format!(
+                "- Narração, ações, movimentos, expressões, reações e jeito da voz em terceira pessoa, sempre entre *asteriscos* em parágrafos próprios — NUNCA entre parênteses (), colchetes [] ou chaves {{}}. Evite rótulos repetitivos com a palavra \"tom\" (como \"tom divertido\", \"tom bravo\", \"em tom sério\"); descreva a voz e emoção de forma natural e variada na narração (ex.: *a voz embarga*, *voz animada*, *solta um riso curto*, *a voz sai baixa e tensa*).
+- Falas puras em texto claro, sempre com o nome do personagem: \"Nome: fala\". Mantenha cada linha \"Nome: fala\" dedicada apenas ao que o personagem diz em voz alta — não insira blocos de *asteriscos* dentro da fala nem conte *asteriscos* como diálogo.
+- Tudo entre *asteriscos* (ações, reações e nuances da voz) conta exclusivamente como narração ({narration}%), nunca como fala ({dialogue}%). O volume de palavras realmente ditas em \"Nome: fala\" (fora de *asteriscos*) deve cumprir integralmente os {dialogue}% configurados.
+- Parágrafos de narração e falas podem se alternar livremente na mesma resposta. Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite."
+            ),
+            format!(
+                "formato *narração/reação* (conta nos {narration}%) / Nome: fala pura (conta nos {dialogue}%; sem *asteriscos* dentro da fala, nunca () ou {{}}; varie a voz sem repetir \"tom\")"
+            ),
         ),
     };
     let bot_chars = gs["botChars"]
@@ -616,7 +624,7 @@ pub fn assemble(
         )
         .replace("{{dialogue}}", &dialogue.to_string())
         .replace("{{narration}}", &(100 - dialogue).to_string())
-        .replace("{{format_rules}}", format_rules)
+        .replace("{{format_rules}}", &format_rules)
         .replace("{{format_example}}", style["example"].as_str().unwrap())
         .replace("{{style_detail}}", style_detail)
         .replace("{{creativity_rule}}", creativity_rule)
@@ -671,8 +679,7 @@ pub fn assemble(
         0 => "0% falas / 100% narração (somente *asteriscos*)".to_string(),
         100 => "100% falas (somente \"Nome: fala\") / 0% narração".to_string(),
         _ => format!(
-            "~{dialogue}% falas (\"Nome: fala\") e ~{}% narração (*asteriscos*)",
-            100 - dialogue
+            "~{dialogue}% falas puras ditas em \"Nome: fala\" e ~{narration}% narração (tudo entre *asteriscos*, incluindo reações e jeito da voz, conta como narração)"
         ),
     };
     let pacing_reminder = match gs["turnPacing"].as_str() {
@@ -1833,14 +1840,34 @@ mod core_prompt_tests {
 
     #[test]
     fn reactions_and_actions_use_asterisks_never_parentheses_or_braces() {
-        let examples = include_str!("style-examples.json");
+        let examples_raw = include_str!("style-examples.json");
         assert!(
-            !examples.contains("(Tom divertido)"),
+            !examples_raw.contains("(Tom divertido)"),
             "style-examples.json must not teach parenthetical tone/reaction tags"
         );
+        let examples: Value = serde_json::from_str(examples_raw).unwrap();
+        let mixed = examples
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["max"] == 79)
+            .unwrap()["example"]
+            .as_str()
+            .unwrap();
         assert!(
-            examples.contains("*Ela solta um riso curto"),
-            "default mixed style example should demonstrate reactions in *asterisks*"
+            mixed.contains("*Nora solta um riso curto"),
+            "default mixed style example should demonstrate reactions in their own *asterisk* narration paragraph"
+        );
+        for line in mixed.lines().map(str::trim).filter(|l| l.starts_with("Mira:") || l.starts_with("Nora:")) {
+            assert!(
+                !line.contains('*'),
+                "dialogue lines in style-examples.json must contain pure speech without inline *asterisks*: {line}"
+            );
+        }
+        let assessed = style_policy::assess(mixed, 1000, 65.0);
+        assert_eq!(
+            assessed["ratioOk"], true,
+            "mixed example must match ~65% pure dialogue ratio: {assessed}"
         );
         assert!(
             !DEFAULT_CORE_PROMPT.contains("indicações de tom"),
@@ -1877,9 +1904,11 @@ mod core_prompt_tests {
         };
         let ctx = assemble(&data, &json!({}), "send", &plan, None).unwrap();
         let sys = ctx.messages[0]["content"].as_str().unwrap_or_default();
-        assert!(sys.contains("sempre entre *asteriscos*"));
+        assert!(sys.contains("sempre entre *asteriscos* em parágrafos próprios"));
         assert!(sys.contains("NUNCA entre parênteses ()"));
         assert!(sys.contains("Evite rótulos repetitivos com a palavra \"tom\""));
+        assert!(sys.contains("conta exclusivamente como narração (35%), nunca como fala (65%)"));
+        assert!(sys.contains("não insira blocos de *asteriscos* dentro da fala"));
         assert!(!sys.contains("Indicação de tom é opcional, entre parênteses"));
         let last_user = ctx
             .messages
@@ -1888,6 +1917,8 @@ mod core_prompt_tests {
             .find(|m| m["role"] == "user")
             .and_then(|m| m["content"].as_str())
             .unwrap_or_default();
-        assert!(last_user.contains("formato *ação/reação* / Nome: fala (nunca () ou {}; varie nuances de voz sem repetir \"tom\")"));
+        assert!(last_user.contains("conta nos 35%"));
+        assert!(last_user.contains("conta nos 65%; sem *asteriscos* dentro da fala"));
+        assert!(last_user.contains("tudo entre *asteriscos*, incluindo reações e jeito da voz, conta como narração"));
     }
 }
