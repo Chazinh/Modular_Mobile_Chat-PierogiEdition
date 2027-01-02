@@ -30,4 +30,4 @@ ModularChat 5.1.2 (Pierogi Edition) eliminates mobile chat-open frame drops with
 
 - Windows Installer: `ModularChat-5.1.2-Setup.exe` (`SHA256: 3C174A92D8C98B16CF4BC865CAC6F8B3EE68FA45877F5111E3731C436ED03D9F`, 11.66 MB)
 - Windows Standalone PC Server Manager: `ModularChat.exe` (`SHA256: 05E9EB007A2B557D74D92AB0F59AEA7521C75AE58E3332C3310B388203901B76`, 5.20 MB)
-- Android APK (`arm64-v8a`, `versionCode=133`, signed): `ModularChat-5.1.2-android.apk` (`SHA256: 2898BF563ABCDBAD4753205925D7CE86FDFD296E88C6367F0B88F3AB8055B67E`, 14.58 MB, `15286343` bytes)
+- Android APK (`arm64-v8a`, `versionCode=133`, signed): `ModularChat-5.1.2-android.apk` (`SHA256: 3C1E0BF2C214B2254F988D9AF25B76ADD87A6063B34E4AE12E64A880E207E077`, 14.58 MB, `15286347` bytes)
