@@ -1646,7 +1646,7 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
               <button
                 type="button"
                 onClick={expand}
-                className="mc-composer-capsule mc-glass-pill pointer-events-auto rounded-[28px] shadow-xl"
+                className="mc-composer-capsule mc-glass-pill absolute pointer-events-auto rounded-[28px] shadow-xl"
                 aria-label={tr('Expandir mensagem')}
                 aria-expanded={!isCollapsed}
                 tabIndex={isCollapsed ? 0 : -1}
@@ -1697,7 +1697,7 @@ const Composer = forwardRef(function Composer({ chatId, busy, offline, onSend, o
             </button>
             </div>
           </div>
-          {value.length > (maxChars * 0.8) && (
+          {!isCollapsed && value.length > (maxChars * 0.8) && (
             <p className="pointer-events-auto px-4 pt-1 text-right text-xs text-textMuted">
               {value.length.toLocaleString('pt-BR')}{tr(maxChars === 64000 ? " / 64.000 caracteres\n            " : " / 6.000 caracteres\n            ")}</p>
           )}

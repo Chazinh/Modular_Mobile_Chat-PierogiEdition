@@ -433,10 +433,12 @@ button.mc-glass-pill:active::after { opacity: .6; }
   min-height: 44px;
   pointer-events: none;
 }
-.mc-composer-capsule {
+.mc-composer-stage > .mc-composer-capsule {
   position: absolute;
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: 0;
+  margin-inline: auto;
   z-index: 2;
   width: 66px;
   height: 44px;
@@ -448,14 +450,14 @@ button.mc-glass-pill:active::after { opacity: .6; }
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translate3d(-50%, 0, 0) scale(.84);
+  transform: scale(.84);
   transition: transform .15s cubic-bezier(.22, 1, .36, 1), opacity .11s ease, visibility 0s linear .15s;
 }
-.mc-composer-collapsed .mc-composer-capsule {
+.mc-composer-stage.mc-composer-collapsed > .mc-composer-capsule {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transform: translate3d(-50%, 0, 0) scale(1);
+  transform: scale(1);
   transition: transform .16s cubic-bezier(.22, 1.12, .36, 1), opacity .12s ease, visibility 0s linear 0s;
 }
 .mc-composer-shell.mc-composer-content {

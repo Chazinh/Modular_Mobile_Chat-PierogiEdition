@@ -8,6 +8,7 @@ implemented features.
 - **Fix Confirmation Sheet Layering Over Modals & Assistant Footer Alignment (`client/src/{components/ConfirmProvider.jsx,components/Sheet.jsx,components/ChatView.jsx,drawer.css,index.css}`)**:
   - Raised `ConfirmProvider` bottom sheets via `overlayClassName="mc-confirm-overlay"` (`z-index: 110`) so delete/action confirmation dialogs always render interactively above `z-[90]`/`z-[95]` portal modals such as `SceneImageModal`, and elevated `ChatView` toast notices to `z-[105]`.
   - Vertically centered assistant footer actions (`padding-top: 7px` / `padding-bottom: 7px`) and added a subtle vertical hairline divider (`.mc-chat-action-divider`) centered between the scene-image button and Continue / Regenerate actions.
+  - Fixed the mobile collapsed keyboard capsule (`.mc-composer-capsule`) floating `44–168 px` above the bottom edge over the last message footer because `.mc-glass-pill:not(.fixed):not(.absolute):not(.sticky)` overrode `position: absolute` with `position: relative`; added `absolute`, centered with `left: 0; right: 0; margin-inline: auto;` (also avoiding horizontal tap-jump on `:active`), and hid the collapsed character counter.
 
 ## Released
 
