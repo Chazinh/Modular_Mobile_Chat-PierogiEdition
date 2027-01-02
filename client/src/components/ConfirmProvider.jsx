@@ -17,7 +17,7 @@ export function ConfirmProvider({ children }) {
   useEffect(() => () => { resolve.current?.(false); resolve.current = null; }, []);
   return <Confirmation.Provider value={ask}>
     {children}
-    {pending && <Sheet title={tr('Confirmar ação')} onClose={() => finish(false)} className="mc-control-sheet">
+    {pending && <Sheet title={tr('Confirmar ação')} onClose={() => finish(false)} className="mc-control-sheet" overlayClassName="mc-confirm-overlay">
       <p className="whitespace-pre-wrap break-words px-3 py-4 text-[16px]">{pending.message}</p>
       <div className="flex gap-3 px-2 pb-2">
         <button type="button" data-autofocus onClick={() => finish(false)} className="flex-1 rounded-full bg-composer py-3">{tr('Cancelar')}</button>

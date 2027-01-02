@@ -135,6 +135,10 @@
   justify-content: center;
   animation: none;
 }
+/* Confirmation sheets must always sit above z-[90]/z-[95] portal modals (e.g. SceneImageModal). */
+.mc-sheet-overlay.mc-confirm-overlay {
+  z-index: 110;
+}
 .mc-sheet-overlay .mc-sheet-scrim { position: absolute; inset: 0; background: rgb(calc(8 * var(--mc-tr, 1)) calc(4 * var(--mc-tg, 1)) calc(10 * var(--mc-tb, 1)) / .64); opacity: 0; }
 .mc-sheet {
   position: relative;

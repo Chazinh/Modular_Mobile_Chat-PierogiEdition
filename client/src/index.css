@@ -62,15 +62,15 @@ video::-webkit-media-controls-start-playback-button {
   box-shadow: inset 0 1px 0 rgba(var(--mc-white-rgb, 255, 255, 255), .07);
 }
 .mc-assistant-card.mc-assistant-card-footer {
-  padding-bottom: 9px;
+  padding-bottom: 7px;
 }
 .mc-assistant-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-top: 7px;
-  padding-top: 5px;
+  margin-top: 8px;
+  padding-top: 7px;
   border-top: 1px solid rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .08);
 }
 .mc-user-bubble {
@@ -85,6 +85,15 @@ video::-webkit-media-controls-start-playback-button {
   align-items: center;
   gap: 6px;
   margin-left: auto;
+}
+.mc-chat-actions .mc-chat-actions { margin-left: 0; }
+.mc-chat-action-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 5px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: rgb(calc(255 * var(--mc-tr, 1)) calc(226 * var(--mc-tg, 1)) calc(244 * var(--mc-tb, 1)) / .14);
 }
 .mc-chat-action {
   position: relative;
@@ -109,7 +118,6 @@ video::-webkit-media-controls-start-playback-button {
 .mc-chat-action:enabled:active { background: transparent; }
 /* Tap feedback: shrinks and gains a soft plum ring */
 .mc-chat-action { transition: transform .12s ease, box-shadow .12s ease, color .12s ease, background-color .12s ease; }
-.mc-chat-action-image:not(:last-child) { margin-right: 14px; }
 .mc-chat-action:enabled:active { transform: scale(.88); box-shadow: inset 0 0 0 1.5px rgb(calc(230 * var(--mc-tr, 1)) calc(146 * var(--mc-tg, 1)) calc(196 * var(--mc-tb, 1))); border-radius: 8px; }
 /* Scene image micro-badge (attached count) & one-shot +1 float feedback (GPU transform+opacity only) */
 .mc-img-count-badge {

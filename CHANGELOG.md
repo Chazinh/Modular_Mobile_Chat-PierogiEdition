@@ -5,6 +5,10 @@ implemented features.
 
 ## Unreleased
 
+- **Fix Confirmation Sheet Layering Over Modals & Assistant Footer Alignment (`client/src/{components/ConfirmProvider.jsx,components/Sheet.jsx,components/ChatView.jsx,drawer.css,index.css}`)**:
+  - Raised `ConfirmProvider` bottom sheets via `overlayClassName="mc-confirm-overlay"` (`z-index: 110`) so delete/action confirmation dialogs always render interactively above `z-[90]`/`z-[95]` portal modals such as `SceneImageModal`, and elevated `ChatView` toast notices to `z-[105]`.
+  - Vertically centered assistant footer actions (`padding-top: 7px` / `padding-bottom: 7px`) and added a subtle vertical hairline divider (`.mc-chat-action-divider`) centered between the scene-image button and Continue / Regenerate actions.
+
 ## Released
 
 ### ModularChat 5.1.2 (Pierogi Edition): 120 Hz GPU Chat-Open Animation, Scene Image `+1` Feedback Badge, Anti-Misclick Spacing & Modern Icon Viewer with Delete — 2027-01-01

@@ -9,7 +9,7 @@ import '../drawer.css';
 
 // Glass bottom sheet. Springs up and is dragged down by its handle (rubber band when pulled up).
 // The Back button closes the sheet before anything else.
-export function Sheet({ onClose, title, children, full = false, className = '' }) {
+export function Sheet({ onClose, title, children, full = false, className = '', overlayClassName = '' }) {
   useLanguage();
   const titleId = useId();
   const panelRef = useRef(null);
@@ -55,7 +55,7 @@ export function Sheet({ onClose, title, children, full = false, className = '' }
     return () => { document.removeEventListener('keydown', onKey); if (previous?.isConnected) previous.focus({ preventScroll: true }); };
   }, []);
   return createPortal(
-    <div className="mc-sheet-overlay">
+    <div className={`mc-sheet-overlay ${overlayClassName}`.trim()}>
       <div ref={scrimRef} className="mc-sheet-scrim" onClick={close} />
       <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={title ? titleId : undefined} aria-label={title ? undefined : tr('Opções')} tabIndex={-1} className={`mc-sheet mc-glass ${full ? 'mc-sheet-full' : ''} ${className}`}>
         <div ref={grabRef} className="mc-sheet-grab">
