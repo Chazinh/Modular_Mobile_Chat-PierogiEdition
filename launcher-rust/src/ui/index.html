@@ -118,7 +118,8 @@
   :root[data-theme="light"] input[type="text"],
   :root[data-theme="light"] input[type="password"],
   :root[data-theme="light"] input[type="number"],
-  :root[data-theme="light"] select {
+  :root[data-theme="light"] select,
+  :root[data-theme="light"] textarea {
     border-color: rgba(130, 34, 87, 0.22);
   }
   :root[data-theme="light"] select option { background: #fbf6fa; color: #251320; }
@@ -173,41 +174,13 @@
   }
   .theme-btn:hover { border-color: var(--plum-soft); color: var(--text); }
   :root[data-theme="light"] .theme-btn { background: rgba(255, 255, 255, 0.88); }
-
-  .icon-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .icon-choice {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    padding: 10px 12px;
-    border-radius: 14px;
-    border: 1px solid var(--hairline);
-    background: var(--gl-input);
-    color: var(--text);
-    text-align: left;
-    cursor: pointer;
-    transition: border-color .16s ease, box-shadow .16s ease, transform .12s ease;
-  }
-  .icon-choice:hover { border-color: var(--plum-soft); }
-  .icon-choice:active { transform: scale(0.98); }
-  .icon-choice.active {
-    border-color: var(--plum-soft);
-    box-shadow: 0 0 0 1px rgba(230, 146, 196, 0.42), 0 8px 18px -10px var(--shadow);
-  }
-  .icon-choice img {
-    width: 48px;
-    height: 48px;
-    border-radius: 12px;
+  .icon-toggle-img {
+    width: 17px;
+    height: 17px;
+    border-radius: 5px;
     object-fit: cover;
-    flex-shrink: 0;
-    box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.45);
+    display: block;
   }
-  .icon-choice-name { font-size: 12.5px; font-weight: 700; display: block; line-height: 1.25; }
-  .icon-choice-sub { font-size: 11px; color: var(--text-muted); display: block; line-height: 1.25; margin-top: 2px; }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
@@ -682,7 +655,22 @@
     outline: none;
     transition: border-color .15s ease;
   }
-  input:focus, select:focus { border-color: var(--plum-soft); }
+  input:focus, select:focus, textarea:focus { border-color: var(--plum-soft); }
+  textarea.core-prompt-area {
+    width: 100%;
+    min-height: 220px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 226, 244, 0.14);
+    background: var(--gl-input);
+    color: var(--text);
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11.5px;
+    line-height: 1.5;
+    resize: vertical;
+    outline: none;
+    transition: border-color .15s ease;
+  }
   select option { background: #1a0f19; color: #f5eef3; }
 
   .switch-row {
@@ -969,6 +957,10 @@
         <span id="hdr-status">Stopped</span>
         <span id="hdr-port" style="color:var(--text-muted);font-family:monospace;">:3000</span>
       </div>
+      <button id="btn-icon-toggle" class="theme-btn" type="button" title="Switch desktop app icon">
+        <img id="hdr-icon-preview" class="icon-toggle-img" src="/assets/logo-dark.png" alt="" />
+        <span id="hdr-icon-label" data-i18n="header.iconDark">Dark Icon</span>
+      </button>
       <button id="btn-theme-toggle" class="theme-btn" type="button" title="Switch theme">
         <span id="hdr-theme-icon" aria-hidden="true">🌙</span>
         <span id="hdr-theme-label" data-i18n="header.themeDark">Dark</span>
@@ -1389,45 +1381,6 @@
           </div>
 
           <div class="glass card">
-            <h2 class="card-title" data-i18n="settings.appearanceCard">Appearance &amp; App Icon</h2>
-            <div class="grid-2">
-              <div class="field">
-                <label data-i18n="settings.themeLabel">Interface Theme</label>
-                <div class="btn-row">
-                  <button class="btn theme-choice" data-theme-choice="dark" type="button" style="flex:1;">
-                    <span>🌙</span>
-                    <span data-i18n="settings.themeDark">Plum Dark</span>
-                  </button>
-                  <button class="btn theme-choice" data-theme-choice="light" type="button" style="flex:1;">
-                    <span>☀️</span>
-                    <span data-i18n="settings.themeLight">Plum Light</span>
-                  </button>
-                </div>
-              </div>
-              <div class="field">
-                <label data-i18n="settings.iconLabel">Desktop App Icon</label>
-                <div class="icon-grid">
-                  <button class="icon-choice" data-app-icon="dark" type="button" aria-pressed="true">
-                    <img src="/assets/logo-dark.png" alt="Pierogi Dark" />
-                    <span>
-                      <span class="icon-choice-name" data-i18n="settings.iconDark">Pierogi Dark</span>
-                      <span class="icon-choice-sub" data-i18n="settings.iconDarkSub">Dark iridescent acrylic</span>
-                    </span>
-                  </button>
-                  <button class="icon-choice" data-app-icon="light" type="button" aria-pressed="false">
-                    <img src="/assets/logo-light.png" alt="Pierogi Light" />
-                    <span>
-                      <span class="icon-choice-name" data-i18n="settings.iconLight">Pierogi Light</span>
-                      <span class="icon-choice-sub" data-i18n="settings.iconLightSub">Translucent light acrylic</span>
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-            <span class="field-hint" data-i18n="settings.iconHint">Updates the window, taskbar, and Desktop/Start Menu shortcut icons immediately.</span>
-          </div>
-
-          <div class="glass card">
             <h2 class="card-title" data-i18n="settings.storageCard">Data Directory &amp; Safety</h2>
             <div class="field">
               <label data-i18n="settings.dataDir">Data Directory (DATA_DIR)</label>
@@ -1437,6 +1390,26 @@
               </div>
             </div>
             <div class="note" data-i18n="settings.dataWarn"></div>
+          </div>
+
+          <div class="glass card">
+            <div class="card-head">
+              <h2 class="card-title" data-i18n="settings.corePromptCard">Core Prompt (Runtime Override)</h2>
+              <span id="cp-badge" class="badge" data-i18n="settings.corePromptDefaultBadge">Built-in default</span>
+            </div>
+            <p class="desc" data-i18n="settings.corePromptDesc"></p>
+            <div class="field">
+              <button id="cp-path" class="path-link" type="button" disabled>—</button>
+              <textarea id="cp-text" class="core-prompt-area" spellcheck="false"></textarea>
+              <span class="field-hint" data-i18n="settings.corePromptHint"></span>
+            </div>
+            <div class="btn-row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;">
+              <span id="cp-chars" class="field-hint" style="font-family:monospace;">0 chars</span>
+              <div class="btn-row">
+                <button id="btn-cp-reset" class="btn" type="button" data-i18n="settings.corePromptReset">Restore Default</button>
+                <button id="btn-cp-save" class="btn btn-primary" type="button" data-i18n="settings.corePromptSave">Save Core Prompt</button>
+              </div>
+            </div>
           </div>
 
           <div class="grid-2">
@@ -1570,6 +1543,7 @@
     });
     $("btn-terminal").title = t("header.terminalTooltip");
     $("btn-theme-toggle").title = t("header.themeTooltip");
+    $("btn-icon-toggle").title = t("header.iconTooltip");
     $("p-key").placeholder = t("models.lan.apiKeyPlaceholder");
     $("c-key").placeholder = t("models.lan.apiKeyPlaceholder");
     $("img-key").placeholder = t("models.lan.apiKeyPlaceholder");
@@ -1580,7 +1554,10 @@
     });
     renderAppearance();
     renderCliModels();
-    if (appState) renderDynamic(appState);
+    if (appState) {
+      renderCorePromptMeta(appState.corePrompt);
+      renderDynamic(appState);
+    }
   }
 
   function renderAppearance() {
@@ -1588,17 +1565,29 @@
     const isLight = uiTheme === "light";
     $("hdr-theme-icon").textContent = isLight ? "☀️" : "🌙";
     $("hdr-theme-label").textContent = t(isLight ? "header.themeLight" : "header.themeDark");
-    document.querySelectorAll(".theme-choice").forEach((b) => {
-      const active = b.dataset.themeChoice === uiTheme;
-      b.classList.toggle("btn-primary", active);
-      b.setAttribute("aria-pressed", active ? "true" : "false");
-    });
-    $("brand-logo").src = uiIcon === "light" ? "/assets/logo-light.png" : "/assets/logo-dark.png";
-    document.querySelectorAll(".icon-choice").forEach((b) => {
-      const active = b.dataset.appIcon === uiIcon;
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-pressed", active ? "true" : "false");
-    });
+    const iconLight = uiIcon === "light";
+    const logoSrc = iconLight ? "/assets/logo-light.png" : "/assets/logo-dark.png";
+    $("brand-logo").src = logoSrc;
+    $("hdr-icon-preview").src = logoSrc;
+    $("hdr-icon-label").textContent = t(iconLight ? "header.iconLight" : "header.iconDark");
+  }
+
+  function renderCorePromptMeta(cp) {
+    if (!cp) return;
+    const badge = $("cp-badge");
+    badge.textContent = t(cp.isCustom ? "settings.corePromptCustomBadge" : "settings.corePromptDefaultBadge");
+    badge.className = "badge" + (cp.isCustom ? " ok" : "");
+    const len = ($("cp-text").value || "").length;
+    $("cp-chars").textContent = `${len.toLocaleString()} ${t("settings.corePromptChars")}`;
+    const openTarget = cp.isCustom ? cp.path : ((appState && appState.config && appState.config.dataDir) || "");
+    setPathLink($("cp-path"), openTarget, cp.path || "—");
+    $("btn-cp-reset").disabled = !cp.isCustom;
+  }
+
+  function hydrateCorePrompt(cp) {
+    if (!cp) return;
+    $("cp-text").value = cp.content || "";
+    renderCorePromptMeta(cp);
   }
 
   async function saveAppearance(patch) {
@@ -1756,6 +1745,9 @@
       : "";
     $("img-style").value = img.stylePrompt || "";
     syncImageProviderFields();
+
+    // Core Prompt (DATA_DIR/core-prompt.txt)
+    hydrateCorePrompt(st.corePrompt);
   }
 
   function syncImageProviderFields() {
@@ -2118,6 +2110,7 @@
     try {
       const res = await api("/api/config/save", "POST", collectFullConfig());
       appState = res.state;
+      hydrateCorePrompt(appState.corePrompt);
       renderDynamic(appState);
       if (appState.server.state === "running") {
         $("s-restart-note").classList.remove("hidden");
@@ -2149,7 +2142,7 @@
     $("ov-runtime-label").textContent = open ? t("overview.hideDetails") : t("overview.showDetails");
   };
 
-  ["ov-binary", "ov-dist", "ov-datadir"].forEach((id) => {
+  ["ov-binary", "ov-dist", "ov-datadir", "cp-path"].forEach((id) => {
     $(id).onclick = async () => {
       const target = $(id).dataset.path;
       if (!target) return;
@@ -2160,6 +2153,37 @@
       }
     };
   });
+
+  $("cp-text").oninput = () => {
+    const len = ($("cp-text").value || "").length;
+    $("cp-chars").textContent = `${len.toLocaleString()} ${t("settings.corePromptChars")}`;
+  };
+  $("btn-cp-save").onclick = async () => {
+    try {
+      const res = await api("/api/core-prompt/save", "POST", { content: $("cp-text").value });
+      if (res.corePrompt) {
+        if (appState) appState.corePrompt = res.corePrompt;
+        hydrateCorePrompt(res.corePrompt);
+      }
+      showToast(t("settings.corePromptSaved"));
+      pollLogs();
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  };
+  $("btn-cp-reset").onclick = async () => {
+    try {
+      const res = await api("/api/core-prompt/reset", "POST");
+      if (res.corePrompt) {
+        if (appState) appState.corePrompt = res.corePrompt;
+        hydrateCorePrompt(res.corePrompt);
+      }
+      showToast(t("settings.corePromptResetDone"));
+      pollLogs();
+    } catch (err) {
+      showToast(`${t("toast.error")}: ${err.message}`, true);
+    }
+  };
 
   // Event Wiring
   $("btn-terminal").onclick = () => toggleTerminal();
@@ -2173,12 +2197,9 @@
   $("btn-theme-toggle").onclick = () => {
     saveAppearance({ theme: uiTheme === "light" ? "dark" : "light" });
   };
-  document.querySelectorAll(".theme-choice").forEach((b) => {
-    b.onclick = () => saveAppearance({ theme: b.dataset.themeChoice });
-  });
-  document.querySelectorAll(".icon-choice").forEach((b) => {
-    b.onclick = () => saveAppearance({ appIcon: b.dataset.appIcon });
-  });
+  $("btn-icon-toggle").onclick = () => {
+    saveAppearance({ appIcon: uiIcon === "light" ? "dark" : "light" });
+  };
 
   document.querySelectorAll(".lang-btn").forEach((b) => {
     b.onclick = async () => {

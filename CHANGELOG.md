@@ -9,6 +9,9 @@ implemented features.
   - Raised `ConfirmProvider` bottom sheets via `overlayClassName="mc-confirm-overlay"` (`z-index: 110`) so delete/action confirmation dialogs always render interactively above `z-[90]`/`z-[95]` portal modals such as `SceneImageModal`, and elevated `ChatView` toast notices to `z-[105]`.
   - Vertically centered assistant footer actions (`padding-top: 7px` / `padding-bottom: 7px`) and added a subtle vertical hairline divider (`.mc-chat-action-divider`) centered between the scene-image button and Continue / Regenerate actions.
   - Fixed the mobile collapsed keyboard capsule (`.mc-composer-capsule`) floating `44–168 px` above the bottom edge over the last message footer because `.mc-glass-pill:not(.fixed):not(.absolute):not(.sticky)` overrode `position: absolute` with `position: relative`; added `absolute`, centered with `left: 0; right: 0; margin-inline: auto;` (also avoiding horizontal tap-jump on `:active`), and hid the collapsed character counter.
+- **PC Server Manager: Core Prompt Editor & Cleaner Server Settings (`launcher-rust/src/{api.rs,i18n.rs,ui/index.html}`)**:
+  - Added a live **Core Prompt (`DATA_DIR/core-prompt.txt`)** editor card inside **Server Settings** with status badge (`Built-in default` vs. `Custom`), Explorer path link, character counter, **Save Core Prompt** (atomic write applied immediately on the next reply without restarting the server), and **Restore Default** (`POST /api/core-prompt/{save,reset}`).
+  - Removed the redundant **Appearance & App Icon** card from **Server Settings** and moved the **Pierogi Dark / Light** desktop icon toggle to the top-right header right beside the theme toggle (`#btn-icon-toggle`), keeping Server Settings strictly focused on server configuration across EN / PT-BR / ZH-TW.
 
 ## Released
 

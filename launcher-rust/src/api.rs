@@ -26,6 +26,7 @@ use std::sync::{Arc, RwLock};
 pub const LOGO_DARK_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-dark-tile-192.png");
 pub const LOGO_LIGHT_PNG: &[u8] = include_bytes!("../../client/public/icons/pierogi-light-tile-192.png");
 pub const LOGO_PNG: &[u8] = LOGO_DARK_PNG;
+pub const DEFAULT_CORE_PROMPT: &str = include_str!("../../server-rust/src/core-prompt.example.txt");
 pub const UI_HTML: &str = include_str!("ui/index.html");
 
 pub fn logo_png_for(variant: &str) -> &'static [u8] {
@@ -136,6 +137,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/language", post(api_language))
         .route("/api/appearance", post(api_appearance))
         .route("/api/config/save", post(api_config_save))
+        .route("/api/core-prompt/save", post(api_core_prompt_save))
+        .route("/api/core-prompt/reset", post(api_core_prompt_reset))
         .route("/api/pick-folder", post(api_pick_folder))
         .route("/api/pick-file", post(api_pick_file))
         .route("/api/open-path", post(api_open_path))
@@ -213,6 +216,37 @@ async fn api_i18n(headers: HeaderMap, State(state): State<AppState>) -> Response
     .into_response()
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CorePromptView {
+    is_custom: bool,
+    path: String,
+    content: String,
+    chars: usize,
+}
+
+fn read_core_prompt_view(data_dir: &std::path::Path) -> CorePromptView {
+    let path = data_dir.join("core-prompt.txt");
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        let clean = raw.trim_start_matches('\u{feff}').trim();
+        if !clean.is_empty() {
+            return CorePromptView {
+                is_custom: true,
+                path: path.to_string_lossy().into_owned(),
+                chars: clean.chars().count(),
+                content: clean.to_owned(),
+            };
+        }
+    }
+    let default_text = DEFAULT_CORE_PROMPT.trim();
+    CorePromptView {
+        is_custom: false,
+        path: path.to_string_lossy().into_owned(),
+        chars: default_text.chars().count(),
+        content: default_text.to_owned(),
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StatePayload {
@@ -229,6 +263,7 @@ struct StatePayload {
     antigravity: AntigravityInfo,
     antigravity_models: Vec<AppCliModelEntry>,
     image_gen: ImageGenView,
+    core_prompt: CorePromptView,
     colab: ColabCliInfo,
     has_source_tree: bool,
     server_exe: Option<String>,
@@ -276,6 +311,7 @@ async fn build_state_payload(state: &AppState, probe_ag_cli: bool) -> StatePaylo
     let remote_llm = providers_io::read_remote_llm_view(&data_dir);
     let antigravity_models = cli_models::load_app_cli_models(&data_dir, paths.repo_root.as_deref());
     let image_gen = cli_models::read_image_gen_view(&data_dir);
+    let core_prompt = read_core_prompt_view(&data_dir);
     let mut antigravity =
         accounts::inspect_antigravity(&data_dir, &cfg.antigravity_bin, probe_ag_cli).await;
     antigravity.routes = antigravity_models.iter().map(|m| m.route_id.clone()).collect();
@@ -305,6 +341,7 @@ async fn build_state_payload(state: &AppState, probe_ag_cli: bool) -> StatePaylo
         antigravity,
         antigravity_models,
         image_gen,
+        core_prompt,
         colab,
         has_source_tree: paths.repo_root.is_some(),
         server_exe: paths.server_exe.map(|p| p.to_string_lossy().into_owned()),
@@ -476,6 +513,88 @@ async fn api_config_save(
         "state": build_state_payload(&state, false).await
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CorePromptSaveReq {
+    content: String,
+}
+
+async fn api_core_prompt_save(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<CorePromptSaveReq>,
+) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let clean = req.content.trim_start_matches('\u{feff}').trim();
+    if clean.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Core prompt cannot be empty. Use Restore Default to reset."})),
+        )
+            .into_response();
+    }
+    let data_dir = PathBuf::from(state.current_config().data_dir);
+    if let Err(err) = std::fs::create_dir_all(&data_dir) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("Failed to create DATA_DIR: {err}")})),
+        )
+            .into_response();
+    }
+    let target = data_dir.join("core-prompt.txt");
+    let tmp = data_dir.join(format!(".core-prompt.{}.tmp", uuid::Uuid::new_v4()));
+    let payload = format!("{clean}\n");
+    if let Err(err) = std::fs::write(&tmp, payload.as_bytes()) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("Failed to write temporary core-prompt.txt: {err}")})),
+        )
+            .into_response();
+    }
+    if let Err(err) = std::fs::rename(&tmp, &target) {
+        let _ = std::fs::remove_file(&tmp);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("Failed to save core-prompt.txt: {err}")})),
+        )
+            .into_response();
+    }
+    let view = read_core_prompt_view(&data_dir);
+    state.logs.info(
+        "launcher",
+        format!(
+            "Saved custom core prompt ({} chars) -> {}",
+            view.chars, view.path
+        ),
+    );
+    Json(json!({ "ok": true, "corePrompt": view })).into_response()
+}
+
+async fn api_core_prompt_reset(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(r) = check_auth(&headers, &state) {
+        return r;
+    }
+    let data_dir = PathBuf::from(state.current_config().data_dir);
+    let target = data_dir.join("core-prompt.txt");
+    if target.is_file()
+        && let Err(err) = std::fs::remove_file(&target)
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("Failed to remove core-prompt.txt: {err}")})),
+        )
+            .into_response();
+    }
+    let view = read_core_prompt_view(&data_dir);
+    state.logs.info(
+        "launcher",
+        "Restored built-in default core prompt (removed DATA_DIR/core-prompt.txt)",
+    );
+    Json(json!({ "ok": true, "corePrompt": view })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1276,12 +1395,19 @@ mod tests {
         assert!(extract_px(".qr-zoom-box {", "width:") >= 280);
         assert!(extract_px(".qr-zoom-box {", "height:") >= 280);
 
-        // Light mode theme, dual Pierogi icon switcher, and auto-open terminal on start must be present.
+        // Light mode theme, header Pierogi icon toggle, and auto-open terminal on start must be present.
         assert!(UI_HTML.contains(":root[data-theme=\"light\"]"));
         assert!(UI_HTML.contains("id=\"btn-theme-toggle\""));
-        assert!(UI_HTML.contains("data-app-icon=\"dark\""));
-        assert!(UI_HTML.contains("data-app-icon=\"light\""));
+        assert!(UI_HTML.contains("id=\"btn-icon-toggle\""));
         assert!(UI_HTML.contains("if (!running) toggleTerminal(true);"));
+
+        // Aesthetic appearance card must NOT clutter Server Settings; Core Prompt editor must be in Server Settings.
+        assert!(!UI_HTML.contains("settings.appearanceCard"));
+        assert!(!UI_HTML.contains("data-theme-choice="));
+        assert!(!UI_HTML.contains("data-app-icon="));
+        assert!(UI_HTML.contains("id=\"cp-text\""));
+        assert!(UI_HTML.contains("id=\"btn-cp-save\""));
+        assert!(UI_HTML.contains("id=\"btn-cp-reset\""));
 
         // Verify every data-i18n attribute in index.html resolves in all 3 locales.
         let dicts = i18n::all_dictionaries();
@@ -1370,5 +1496,85 @@ mod tests {
         assert_eq!(ico[6], 192);
         assert_eq!(ico[7], 192);
         assert_eq!(&ico[22..], LOGO_LIGHT_PNG);
+    }
+
+    #[tokio::test]
+    async fn core_prompt_endpoints_read_default_save_custom_and_reset_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let cfg_path = dir.path().join("launcher-config.json");
+        let cfg = LauncherConfig::default_with_data_dir(data_dir.clone());
+        let paths = RuntimePaths {
+            config_path: cfg_path,
+            exe_dir: dir.path().to_path_buf(),
+            repo_root: None,
+            server_exe: None,
+            client_dist: None,
+            colab_script: None,
+            webview_data_dir: dir.path().join("wv2"),
+        };
+        let state = AppState::new("tok-cp".into(), cfg, paths, LogBuffer::new());
+        let app = router(state);
+
+        // Initial state reports built-in default (not custom).
+        let init_view = read_core_prompt_view(&data_dir);
+        assert!(!init_view.is_custom);
+        assert!(init_view.content.contains("[REGRAS DA CENA]"));
+
+        // Save custom core prompt into DATA_DIR/core-prompt.txt.
+        let custom = "[CUSTOM CORE PROMPT]\nRegras do usuário {{persona}}.";
+        let save_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/core-prompt/save")
+                    .header("x-mc-token", "tok-cp")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"content": custom}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save_resp.status(), StatusCode::OK);
+        let save_body: Value = serde_json::from_slice(&save_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(save_body["corePrompt"]["isCustom"], true);
+        assert_eq!(save_body["corePrompt"]["content"], custom);
+        assert!(data_dir.join("core-prompt.txt").is_file());
+
+        // Blank save is rejected cleanly with 400.
+        let blank_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/core-prompt/save")
+                    .header("x-mc-token", "tok-cp")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"content": "   "}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blank_resp.status(), StatusCode::BAD_REQUEST);
+
+        // Reset removes DATA_DIR/core-prompt.txt and falls back to built-in default.
+        let reset_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/core-prompt/reset")
+                    .header("x-mc-token", "tok-cp")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset_resp.status(), StatusCode::OK);
+        let reset_body: Value = serde_json::from_slice(&reset_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(reset_body["corePrompt"]["isCustom"], false);
+        assert!(!data_dir.join("core-prompt.txt").exists());
     }
 }
