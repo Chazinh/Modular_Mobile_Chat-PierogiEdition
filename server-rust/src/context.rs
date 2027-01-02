@@ -542,20 +542,20 @@ pub fn assemble(
     // 0% and 100% do not allow the mixed format: rules and reminder follow the same restriction as the example and the check.
     let (format_rules, format_short) = match dialogue {
         0 => (
-            "- Somente narração e ações em terceira pessoa, entre *asteriscos*, em parágrafos curtos. Não escreva falas diretas nem blocos \"Nome: fala\".
+            "- Somente narração, ações e reações em terceira pessoa, entre *asteriscos*, em parágrafos curtos — nunca entre parênteses () nem chaves {}. Não escreva falas diretas nem blocos \"Nome: fala\".
 - Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite.",
-            "somente narração entre *asteriscos*",
+            "somente narração e reações entre *asteriscos* (nunca () ou {})",
         ),
         100 => (
-            "- Somente falas em texto claro, sempre com o nome do personagem: \"Nome: fala\". Não escreva narração, ações entre asteriscos nem indicações de tom.
+            "- Somente falas em texto claro, sempre com o nome do personagem: \"Nome: fala\". Não escreva narração, ações entre asteriscos nem rubricas entre parênteses () ou chaves {}.
 - Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite.",
-            "somente falas Nome: fala",
+            "somente falas Nome: fala (sem () ou {})",
         ),
         _ => (
-            "- Narração e ações em terceira pessoa, entre *asteriscos*, em parágrafos curtos.
-- Falas em texto claro, sempre com o nome do personagem: \"Nome: fala\". Indicação de tom é opcional, entre parênteses, no fim da fala.
+            "- Narração, ações, movimentos, expressões e reações dos personagens em terceira pessoa, sempre entre *asteriscos*, em parágrafos curtos ou junto ao diálogo — NUNCA entre parênteses (), colchetes [] ou chaves {}.
+- Falas em texto claro, sempre com o nome do personagem: \"Nome: fala\". Não coloque tom, reação ou movimento entre parênteses nem chaves; escreva-os sempre entre *asteriscos*.
 - Ações e falas podem se alternar livremente na mesma resposta. Sem listas, sem títulos, sem marcações extras, sem emojis de enfeite.",
-            "formato *ação* / Nome: fala",
+            "formato *ação/reação* / Nome: fala (nunca () ou {})",
         ),
     };
     let bot_chars = gs["botChars"]
@@ -1829,5 +1829,64 @@ mod core_prompt_tests {
         // Source code never embeds personal core-prompt.txt at compile time.
         let ctx_src = include_str!("context.rs");
         assert!(!ctx_src.contains("include_str!(\"core-prompt.txt\")"));
+    }
+
+    #[test]
+    fn reactions_and_actions_use_asterisks_never_parentheses_or_braces() {
+        let examples = include_str!("style-examples.json");
+        assert!(
+            !examples.contains("(Tom divertido)"),
+            "style-examples.json must not teach parenthetical tone/reaction tags"
+        );
+        assert!(
+            examples.contains("*Ela solta um riso curto"),
+            "default mixed style example should demonstrate reactions in *asterisks*"
+        );
+        assert!(
+            !DEFAULT_CORE_PROMPT.contains("indicações de tom"),
+            "core prompt should refer to reações/ações in *asteriscos*, not parenthetical tone tags"
+        );
+
+        let data = json!({
+            "conversation": {
+                "id": "c-fmt",
+                "name": "Observatório",
+                "persona": "Clara",
+                "prompt": "Cena de teste.",
+                "settings": {}
+            },
+            "globalSettings": {
+                "dialoguePct": 65,
+                "botChars": 2500,
+                "lengthMode": "maximum",
+                "turnPacing": "interactive"
+            },
+            "pairs": [],
+            "current": { "seq": 1, "userText": "Olá." },
+            "pinned": [],
+            "memories": [],
+            "episodes": [],
+            "scene": {},
+            "cast": []
+        });
+        let plan = Plan {
+            body: json!({ "max_tokens": 2048 }),
+            controls: json!({}),
+            capacity: json!({ "contextWindow": 32000 }),
+            system_mode: "system".into(),
+        };
+        let ctx = assemble(&data, &json!({}), "send", &plan, None).unwrap();
+        let sys = ctx.messages[0]["content"].as_str().unwrap_or_default();
+        assert!(sys.contains("sempre entre *asteriscos*"));
+        assert!(sys.contains("NUNCA entre parênteses ()"));
+        assert!(!sys.contains("Indicação de tom é opcional, entre parênteses"));
+        let last_user = ctx
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default();
+        assert!(last_user.contains("formato *ação/reação* / Nome: fala (nunca () ou {})"));
     }
 }

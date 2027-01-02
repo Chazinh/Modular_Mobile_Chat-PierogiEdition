@@ -12,6 +12,8 @@ implemented features.
 - **PC Server Manager: Core Prompt Editor & Cleaner Server Settings (`launcher-rust/src/{api.rs,i18n.rs,ui/index.html}`)**:
   - Added a live **Core Prompt (`DATA_DIR/core-prompt.txt`)** editor card inside **Server Settings** with status badge (`Built-in default` vs. `Custom`), Explorer path link, character counter, **Save Core Prompt** (atomic write applied immediately on the next reply without restarting the server), and **Restore Default** (`POST /api/core-prompt/{save,reset}`).
   - Removed the redundant **Appearance & App Icon** card from **Server Settings** and moved the **Pierogi Dark / Light** desktop icon toggle to the top-right header right beside the theme toggle (`#btn-icon-toggle`), keeping Server Settings strictly focused on server configuration across EN / PT-BR / ZH-TW.
+- **Character Reactions & Movements Strictly in `*asterisks*` (`server-rust/src/{context.rs,style-examples.json,core-prompt.example.txt}`)**:
+  - Replaced the legacy `"Indicação de tom é opcional, entre parênteses, no fim da fala."` instruction and `(Tom divertido)` style example with explicit rules requiring all reactions, expressions, tones, and movements in `*asterisks*` — never in `()`, `[]`, or `{}` — fixing plain-white parenthetical/brace stage directions on Gemini Neon and other literal instruction-following models.
 
 ## Released
 
